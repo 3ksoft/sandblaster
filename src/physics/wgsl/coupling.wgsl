@@ -1,9 +1,9 @@
 @compute @workgroup_size(64)
 fn coupled_collision(@builtin(global_invocation_id) id: vec3<u32>) {
-    let p = id.x; if (p >= params.mpm_num_particles) { return; } 
+    let p = id.x; if (p >= params.mpm_numParticles) { return; }
     var mpm = physics_data.mpm_particles[p]; if (mpm.mass <= 0.0) { return; }
     
-    let cell = getCellIDClamp(mpm.pos); 
+    let cell = getCellIDClamp(mpm.pos);
     let mpmRadius = sqrt(mpm.volume);
     
     for (var cy = cell.y - 1; cy <= cell.y + 1; cy++) {
@@ -11,10 +11,10 @@ fn coupled_collision(@builtin(global_invocation_id) id: vec3<u32>) {
             if (cx < 0 || cy < 0 || cx >= 64 || cy >= 64) { continue; }
             var curr = atomicLoad(&grid[cx + cy * 64i]);
             while (curr >= 0) {
-                let xpbdIdx = u32(curr); curr = next_node[xpbdIdx]; 
+                let xpbdIdx = u32(curr); curr = next_node[xpbdIdx];
                 let xp = particles[xpbdIdx];
                 
-                let xp_vel = xp.pos - xp.prev_pos;
+                let xp_vel = xp.pos - xp.prevPos;
                 let px0 = xp.pos;
                 let px1 = xp.pos + xp_vel;
                 
@@ -29,16 +29,16 @@ fn coupled_collision(@builtin(global_invocation_id) id: vec3<u32>) {
                     cy_pt = px0.y + tProj * xp_vel.y;
                 }
                 
-                let dx = mpm.pos.x - cx_pt; 
-                let dy = mpm.pos.y - cy_pt; 
+                let dx = mpm.pos.x - cx_pt;
+                let dy = mpm.pos.y - cy_pt;
                 let distSq = dx * dx + dy * dy;
                 let r = xp.radius + mpmRadius;
                 
                 if (distSq < r * r && distSq > 1e-8) {
                     if (xpbdIdx * 2u + 1u >= 65536u) { continue; }
-                    let dist = sqrt(distSq); 
-                    let nx = dx / dist; 
-                    let ny = dy / dist; 
+                    let dist = sqrt(distSq);
+                    let nx = dx / dist;
+                    let ny = dy / dist;
                     let penetration = r - dist;
                     
                     let xp_vel_sec = xp_vel / params.dt;
@@ -59,7 +59,7 @@ fn coupled_collision(@builtin(global_invocation_id) id: vec3<u32>) {
                     
                     atomicAdd(&physics_data.xpbd_forces[xpbdIdx * 2u], i32(-nx * f * MPM_FP_SCALE));
                     atomicAdd(&physics_data.xpbd_forces[xpbdIdx * 2u + 1u], i32(-ny * f * MPM_FP_SCALE));
-                    mpm.vel.x += (nx * f / mpm.mass) * params.dt; 
+                    mpm.vel.x += (nx * f / mpm.mass) * params.dt;
                     mpm.vel.y += (ny * f / mpm.mass) * params.dt;
                 }
             }

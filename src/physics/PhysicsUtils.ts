@@ -97,7 +97,22 @@ export class PhysicsUtils {
                 const py = iy + (Math.random() - 0.5) * spacing * 0.5;
                 if (this.isAreaOccupied(physics, { x: px, y: py }, spacing * 0.4)) continue;
                 const i = physics.numMpmParticles++;
-                physics.state.pushCommandMpm(8, i, px, py, mass, bulk, gamma, (spacing * 0.5)**2, type_mat, color);
+                physics.state.setMpmParticle(i, {
+                    pos: [px, py],
+                    vel: [0, 0],
+                    C0: [0, 0],
+                    C1: [0, 0],
+                    F0: [1, 0],
+                    F1: [0, 1],
+                    mass,
+                    volume: (spacing * 0.5) ** 2,
+                    type_mat,
+                    J: 1.0,
+                    color,
+                    bulkModulus: bulk,
+                    gamma,
+                    _pad_volume: 0
+                });
             }
         }
     }

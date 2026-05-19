@@ -51,57 +51,6 @@ export const $ = scope({
 		gamma: "f32",
 	},
 
-	CommandType:
-		"'ADD_PARTICLE' | 'MOVE_PARTICLE' | 'SET_CONSTRAINT' | 'REM_PARTICLE' | 'REM_CONSTRAINT' | 'SET_OBSTACLE' | 'APPLY_IMPULSE' | 'SPAWN_MPM' | 'UPDATE_ANCHOR'",
-
-	ParticleCommand: {
-		cmdType:
-			"'ADD_PARTICLE' | 'MOVE_PARTICLE' | 'REM_PARTICLE' | 'APPLY_IMPULSE'",
-		index: "u32",
-		pos: "vec2f",
-		prevPos: "vec2f",
-		mass: "f32",
-		friction: "f32",
-		radius: "f32",
-		metadata: "u32",
-	},
-
-	ConstraintCommand: {
-		cmdType: "'SET_CONSTRAINT' | 'REM_CONSTRAINT' | 'UPDATE_ANCHOR'",
-		index: "u32",
-		idxA: "i32",
-		idxB: "i32",
-		idxC: "i32",
-		type_color: "u32",
-		restValue: "f32",
-		compliance: "f32",
-		extra: "vec2f",
-		breakThreshold: "f32",
-	},
-
-	ObstacleCommand: {
-		cmdType: "'SET_OBSTACLE'",
-		index: "u32",
-		pos: "vec2f",
-		rotation: "f32",
-		meta: "u32",
-		params: "vec4f",
-	},
-
-	MpmCommand: {
-		cmdType: "'SPAWN_MPM'",
-		index: "u32",
-		pos: "vec2f",
-		mass: "f32",
-		bulkModulus: "f32",
-		gamma: "f32",
-		volume: "f32",
-		type_mat: "u32",
-		color: "u32",
-	},
-
-	Command: "ParticleCommand | ConstraintCommand | ObstacleCommand | MpmCommand",
-
 	// --- SYSTEM ZAPYTAŃ (Queries) ---
 
 	Query: {

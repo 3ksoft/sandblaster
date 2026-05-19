@@ -5,7 +5,7 @@ import vue from '@vitejs/plugin-vue'
 import vueJsx from '@vitejs/plugin-vue-jsx'
 import vueDevTools from 'vite-plugin-vue-devtools'
 import { apiPlugin } from './src/viteApiPlugin'
-import ui from '@nuxt/ui/vite'
+import ui from '@nuxt/ui/vite' 
 import tailwindcss from '@tailwindcss/vite'
 
 // https://vite.dev/config/

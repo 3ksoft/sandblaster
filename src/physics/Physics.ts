@@ -65,8 +65,8 @@ export class Physics {
         });
 
         this.commandBuffer = this.device.createBuffer({
-            label: 'Physics_Commands',
-            size: this.state.commandQueue.byteLength,
+            label: 'Physics_Commands_Dummy',
+            size: 48,
             usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
         });
 
@@ -179,10 +179,12 @@ export class Physics {
     step(params: SimulationParams) {
         if (!this.ready) return;
 
-        const currentCommands = this.state.numCommands;
-        if (currentCommands > 0) {
-            this.device.queue.writeBuffer(this.commandBuffer, 0, this.state.commandQueue, 0, currentCommands * 48);
-            this.state.numCommands = 0;
+        // Upload physics data directly to GPU buffers from CPU state
+        this.device.queue.writeBuffer(this.particleBuffer, 0, this.state.particlesBuffer);
+        this.device.queue.writeBuffer(this.constraintBuffer, 0, this.state.constraintsBuffer);
+        this.device.queue.writeBuffer(this.obstacleBuffer, 0, this.state.obstaclesBuffer);
+        if (this.state.numMpmParticles > 0) {
+            this.device.queue.writeBuffer(this.physicsDataBuffer, 458752, this.state.mpmParticlesBuffer, 0, this.state.numMpmParticles * 88);
         }
 
         const pDispatch = Math.max(1, Math.ceil((this.state.highestParticleIdx + 1) / 64));
@@ -202,7 +204,7 @@ export class Physics {
                 numObstacles: this.state.numObstacles,
                 isPaused: params.isPaused ? 1 : 0,
                 phase: ph,
-                numCommands: currentCommands,
+                numCommands: 0,
                 domainOffset: [-16.0, -16.0],
                 numQueries: 0,
                 mpm_dx: 32.0 / MPM_GRID_RES,
@@ -226,14 +228,6 @@ export class Physics {
         for (let ph = 0; ph <= this.state.maxColor; ph++) writeParams(ph);
 
         const enc = this.device.createCommandEncoder();
-
-        if (currentCommands > 0) {
-            const pCmd = enc.beginComputePass();
-            pCmd.setBindGroup(0, this.bindGroups[0]!);
-            pCmd.setPipeline(this.pipelines['processCommands']!);
-            pCmd.dispatchWorkgroups(Math.ceil(currentCommands / 64));
-            pCmd.end();
-        }
 
         if (this.state.eraseActive && this.state.numMpmParticles > 0) {
             const pErase = enc.beginComputePass();

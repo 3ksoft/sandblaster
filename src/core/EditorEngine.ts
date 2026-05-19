@@ -3,6 +3,8 @@ import { getMouseWorld } from './utils';
 import { BOUNDS } from './constants';
 import { world, type Entity } from './ecs';
 import { createWorldBounds } from './EntityFactory';
+import { importMeshFromImageData } from './Import';
+import { rectBitmap } from '../test/bitmap';
 import type { ToolMode, PlacementState } from './tools/types';
 
 import { Tool } from './tools/Tool';
@@ -14,6 +16,7 @@ import { FluidTool } from './tools/FluidTool';
 import { SmokeTool } from './tools/SmokeTool';
 import { ParticleTool } from './tools/ParticleTool';
 import { ObstacleTool } from './tools/ObstacleTool';
+import { TerrainBrushTool } from './tools/TerrainBrushTool';
 import type { Vec2 } from './types';
 
 export class EditorEngine extends AppEngine {
@@ -52,12 +55,24 @@ export class EditorEngine extends AppEngine {
         this.tools['import'] = new ImportTool(this);
         this.tools['fluid'] = new FluidTool(this);
         this.tools['smoke'] = new SmokeTool(this);
+        this.tools['terrain_brush'] = new TerrainBrushTool(this);
     }
 
     override async init() {
         await super.init();
         if (world.entities.length === 0) {
             createWorldBounds();
+            // Spawn default soil/ground block for the mine sandbox
+            const rect = rectBitmap(120, 35);
+            await importMeshFromImageData(
+                this,
+                rect,
+                'coal_vein',
+                { x: 0, y: -3.5 },
+                0,
+                1.5,
+                'wood'
+            );
         }
         
         const add = (name: string, fn: any, opts?: any) => {

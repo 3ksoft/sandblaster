@@ -1,4 +1,3 @@
-
 @compute @workgroup_size(64)
 fn clearLambdas(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x; if (i >= arrayLength(&constraints)) { return; }
@@ -30,7 +29,7 @@ fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
     let w = getInvMass(i);
     if (i * 2u + 1u >= 65536u) { return; }
     if (w <= 0.0) {
-        particles[i].prev_pos = particles[i].pos;
+        particles[i].prevPos = particles[i].pos;
         atomicStore(&physics_data.xpbd_forces[i * 2u], 0);
         atomicStore(&physics_data.xpbd_forces[i * 2u + 1u], 0);
         return;
@@ -44,28 +43,28 @@ fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
     fy = clamp(fy, -max_f, max_f);
     let temp = particles[i].pos;
     // Velocity damping helps prevent energy explosions in XPBD
-    let vel = (particles[i].pos - particles[i].prev_pos) * params.global_damping;
+    let vel = (particles[i].pos - particles[i].prevPos) * params.globalDamping;
     particles[i].pos += vel + (params.gravity + vec2<f32>(fx, fy) * w) * params.dt * params.dt;
-    particles[i].prev_pos = temp;
+    particles[i].prevPos = temp;
 }
 
 @compute @workgroup_size(64)
 fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x; if (i >= arrayLength(&constraints)) { return; }
     let c = constraints[i];
-    if (c.idx_a < 0 || (c.c_type_color >> 16u) != params.phase) { return; }
+    if (c.idxA < 0 || (c.cType_color >> 16u) != params.phase) { return; }
 
-    let ia = u32(c.idx_a);
+    let ia = u32(c.idxA);
     let wA = getInvMass(ia);
     if (wA <= 0.0) { return; }
 
-    let cType = c.c_type_color & 0xFFu;
+    let cType = c.cType_color & 0xFFu;
     let alpha = c.compliance / (params.dt * params.dt);
 
     if (cType == 1u) {
         // Bending (Angle)
-        if (c.idx_b < 0 || c.idx_c < 0) { return; }
-        let ib = u32(c.idx_b); let ic = u32(c.idx_c);
+        if (c.idxB < 0 || c.idxC < 0) { return; }
+        let ib = u32(c.idxB); let ic = u32(c.idxC);
         let wB = getInvMass(ib); let wC = getInvMass(ic);
         
         let dx0 = particles[ia].pos.x - particles[ib].pos.x;
@@ -81,7 +80,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         let cross_val = dx0*dy1 - dy0*dx1;
         let angle = atan2(cross_val, dot_val);
         
-        var diff = angle - c.rest_value;
+        var diff = angle - c.restValue;
         let PI = 3.14159265359;
         while (diff > PI) { diff -= 2.0 * PI; }
         while (diff < -PI) { diff += 2.0 * PI; }
@@ -103,18 +102,18 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         particles[ic].pos.x += wC * dLambda * g_kx; particles[ic].pos.y += wC * dLambda * g_ky;
         particles[ib].pos.x += wB * dLambda * g_jx; particles[ib].pos.y += wB * dLambda * g_jy;
         
-        if (c.break_threshold > 0.0 && abs(diff) > c.break_threshold) {
-            constraints[i].idx_a = -1;
+        if (c.breakThreshold > 0.0 && abs(diff) > c.breakThreshold) {
+            constraints[i].idxA = -1;
         }
     } else if (cType == 2u) {
         // Area (Triangle Volume)
-        if (c.idx_b < 0 || c.idx_c < 0) { return; }
-        let ib = u32(c.idx_b); let ic = u32(c.idx_c);
+        if (c.idxB < 0 || c.idxC < 0) { return; }
+        let ib = u32(c.idxB); let ic = u32(c.idxC);
         let wB = getInvMass(ib); let wC = getInvMass(ic);
         
         let pA = particles[ia].pos; let pB = particles[ib].pos; let pC = particles[ic].pos;
         let currentArea = 0.5 * ((pB.x - pA.x)*(pC.y - pA.y) - (pB.y - pA.y)*(pC.x - pA.x));
-        let C_val = currentArea - c.rest_value;
+        let C_val = currentArea - c.restValue;
         
         let gradA = vec2<f32>(0.5 * (pB.y - pC.y), 0.5 * (pC.x - pB.x));
         let gradB = vec2<f32>(0.5 * (pC.y - pA.y), 0.5 * (pA.x - pC.x));
@@ -130,8 +129,8 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         particles[ib].pos += wB * dLambda * gradB;
         particles[ic].pos += wC * dLambda * gradC;
 
-        if (c.break_threshold > 0.0 && abs(C_val) > c.break_threshold) {
-            constraints[i].idx_a = -1;
+        if (c.breakThreshold > 0.0 && abs(C_val) > c.breakThreshold) {
+            constraints[i].idxA = -1;
         }
     } else {
         // Distance (0), Anchor (3), Inequality (4)
@@ -140,14 +139,14 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         if (cType == 3u) {
             xb = c.extra;
         } else {
-            if (c.idx_b < 0) { return; }
-            xb = particles[u32(c.idx_b)].pos;
-            wB = getInvMass(u32(c.idx_b));
+            if (c.idxB < 0) { return; }
+            xb = particles[u32(c.idxB)].pos;
+            wB = getInvMass(u32(c.idxB));
         }
         let d = xa - xb; let dist = length(d);
         if (dist < 1e-6) { return; }
         let n = d / dist;
-        let C_val = dist - c.rest_value;
+        let C_val = dist - c.restValue;
         
         if (cType == 4u && C_val < 0.0) { return; }
         let wSum = wA + wB;
@@ -157,10 +156,10 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         constraints[i].lambda += dLambda;
         
         particles[ia].pos += n * (dLambda * wA);
-        if (cType != 3u && c.idx_b >= 0) { particles[u32(c.idx_b)].pos -= n * (dLambda * wB); }
+        if (cType != 3u && c.idxB >= 0) { particles[u32(c.idxB)].pos -= n * (dLambda * wB); }
         
-        if (cType == 0u && c.break_threshold > 0.0 && abs(C_val) > c.break_threshold) {
-            constraints[i].idx_a = -1;
+        if (cType == 0u && c.breakThreshold > 0.0 && abs(C_val) > c.breakThreshold) {
+            constraints[i].idxA = -1;
         }
     }
 }
@@ -169,7 +168,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
 fn solveCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x; if (i >= arrayLength(&particles)) { return; }
     var p = particles[i]; if (getInvMass(i) <= 0.0) { return; }
-    for (var j = 0u; j < params.num_obstacles; j++) {
+    for (var j = 0u; j < params.numObstacles; j++) {
         let obs = obstacles[j];
         
         // Fast AABB check
@@ -194,7 +193,7 @@ fn solveCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
             p.pos += n * depth;
             
             // 2. Coulomb Friction (Force proportional to normal pressure/depth)
-            let dp = p.pos - p.prev_pos;
+            let dp = p.pos - p.prevPos;
             let dp_n = dot(dp, n);
             let dp_t = dp - dp_n * n;
             let dp_t_len = length(dp_t);
@@ -213,11 +212,11 @@ fn solveCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
 
             // 3. Normal Velocity Correction (Inelastic collision)
             // Re-calculate velocity after friction adjustment
-            let new_vel = p.pos - p.prev_pos;
+            let new_vel = p.pos - p.prevPos;
             let vn = dot(new_vel, n);
             if (vn < 0.0) {
                 // Remove velocity component directed into the wall
-                p.prev_pos += n * vn;
+                p.prevPos += n * vn;
             }
         }
     }
@@ -226,13 +225,13 @@ fn solveCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
 
 @compute @workgroup_size(64)
 fn solveParticleCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
-    if (params.enable_particle_collisions == 0u) { return; }
+    if (params.enableParticleCollisions == 0u) { return; }
     let i = id.x; if (i >= arrayLength(&particles)) { return; }
     let pi = particlesSnap[i]; 
     if (pi.mass <= 0.0) { return; }
     
     var pos = pi.pos;
-    var prevPos = particles[i].prev_pos;
+    var prevPos = particles[i].prevPos;
     let invMass_i = 1.0 / pi.mass;
     let cell = getCellIDClamp(pos);
     for (var cy = -1; cy <= 1; cy++) {
@@ -268,18 +267,18 @@ fn solveParticleCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
 
 @compute @workgroup_size(64)
 fn solveEdgeCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
-    if (params.enable_edge_collisions == 0u) { return; }
+    if (params.enableEdgeCollisions == 0u) { return; }
     let i = id.x; if (i >= arrayLength(&particles)) { return; }
     var p = particles[i];
     if (p.mass <= 0.0) { return; }
 
-    for (var ci = 0u; ci < params.num_constraints; ci++) {
+    for (var ci = 0u; ci < params.numConstraints; ci++) {
         let c = constraints[ci];
-        if ((c.c_type_color & 0x100u) == 0u) { continue; }
-        if (c.idx_a < 0 || c.idx_b < 0) { continue; }
+        if ((c.cType_color & 0x100u) == 0u) { continue; }
+        if (c.idxA < 0 || c.idxB < 0) { continue; }
 
-        let ia = u32(c.idx_a);
-        let ib = u32(c.idx_b);
+        let ia = u32(c.idxA);
+        let ib = u32(c.idxB);
         if (ia == i || ib == i) { continue; }
 
         let A = particlesSnap[ia].pos;
@@ -300,5 +299,5 @@ fn solveEdgeCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     particles[i].pos = p.pos;
-    particles[i].prev_pos = p.prev_pos;
+    particles[i].prevPos = p.prevPos;
 }

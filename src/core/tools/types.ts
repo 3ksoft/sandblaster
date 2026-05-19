@@ -1,4 +1,4 @@
-export type ToolMode = 'manipulate' | 'rope' | 'obstacle' | 'particle' | 'cut_link' | 'edit_obj' | 'joint' | 'import' | 'fluid' | 'smoke';
+export type ToolMode = 'manipulate' | 'rope' | 'obstacle' | 'particle' | 'cut_link' | 'edit_obj' | 'joint' | 'import' | 'fluid' | 'smoke' | 'terrain_brush';
 
 export type PlacementState = {
     

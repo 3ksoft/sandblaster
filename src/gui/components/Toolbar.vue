@@ -65,6 +65,13 @@ const items = computed((): NavigationMenuItem[] => {
       ]
     },
     {
+      label: 'Terrain', icon: 'i-heroicons-globe-europe-africa',
+      active: tool.value === 'terrain_brush',
+      children: [
+        { label: 'Brush', icon: 'i-heroicons-paint-brush', onSelect: () => setTool('terrain_brush', { type: 'dynamic' }) },
+      ]
+    },
+    {
       label: 'Special', icon: 'i-heroicons-beaker',
       active: tool.value === 'smoke' || tool.value === 'fluid',
       children: [
