@@ -1,0 +1,15 @@
+@import "tailwindcss";
+@import "@nuxt/ui";
+
+#app {
+    height: 100vh;
+}   
+
+span[data-slot="leading"] {
+    font-size: 7px;
+    opacity: 0.6;
+}
+
+:root {
+  --ui-radius: 0.125rem;
+}
