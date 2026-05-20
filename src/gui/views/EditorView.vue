@@ -11,39 +11,38 @@ import type { ToolMode, PlacementState } from '@/core/tools/types';
 import { importMesh } from '@/core/Import';
 import { loadLevel } from '@/core/LevelSystem';
 import EngineSettings from '@/gui/components/EngineSettings.vue';
+import DevTools from '@/gui/components/DevTools.vue';
 
 const props = defineProps<{
   initialLevelName: string;
 }>();
 
+const activeTab = ref<'hierarchy' | 'devtools'>('devtools');
+
 const canvasRef = ref<HTMLDivElement | null>(null);
-const engine = ref<EditorEngine | null>(null);
+const engine = shallowRef<EditorEngine | null>(null);
 const fps = ref(0);
 const selectedEntities = shallowRef<Entity[]>([]);
 const selectedEntity = computed(() => selectedEntities.value[0] || null);
 const isPaused = ref(true);
 const levelName = ref(props.initialLevelName);
-const ropeState = ref<{ mode: string, segments: number } | null>(null);
+const particleCount = ref(0);
+const currentTool = ref<ToolMode>('manipulate');
 
 
 onMounted(async () => {
   if (!canvasRef.value) return;
   
   const editor = new EditorEngine(canvasRef.value);
-  editor.onFpsUpdate = (val) => fps.value = val;
-  editor.onSelectionChanged = (ents) => selectedEntities.value = ents;
-  editor.onRopeStateChange = () => {
-    const ropeTool = editor.tools['rope'] as any;
-    if (ropeTool && ropeTool.activeRope) {
-      ropeState.value = { 
-        mode: ropeTool.ropeMode.toUpperCase(), 
-        segments: ropeTool.activeRope.physicsRope?.segments.length || 0 
-      };
-    } else {
-      ropeState.value = null;
+  editor.onFpsUpdate = (val) => {
+    fps.value = val;
+    if (editor.physics) {
+      particleCount.value = editor.physics.activeParticleIndices.length;
     }
   };
-  
+  editor.onSelectionChanged = (ents) => selectedEntities.value = ents;
+  editor.onToolChange = (t) => { currentTool.value = t; };
+
   await editor.init();
   engine.value = editor;
   editor.isPaused = isPaused.value;
@@ -111,6 +110,7 @@ const handleUpdateTool = async (tool: ToolMode, state?: PlacementState) => {
   if (engine.value) {
     engine.value.tool = tool;
     engine.value.placement = state ?? null;
+    currentTool.value = tool;
   }
 }
 
@@ -138,30 +138,61 @@ const open = ref(true);
         :engine="engine" />
     </template>
 
-    <!-- <template #default="{ collapsed }">
-      <ObjectList      
-        :selected-entity="selectedEntity" 
-        @select="(ent) => { if(engine) { engine.selectedEntities.clear(); if(ent) engine.selectedEntities.add(ent); engine.onSelectionChanged?.(Array.from(engine.selectedEntities)); } }"
-        @delete="handleDelete" />
-    </template> -->
-<!-- 
-    <template #footer="{ collapsed }">
+    <template #default="{ collapsed }">
       <div class="flex flex-col h-full overflow-hidden">
-        <ObjectProperties v-if="selectedEntity" class="flex-1 overflow-y-auto"
-          :selected-entity="selectedEntity" @update="handleUpdate" @delete="handleDelete" />
-        <EngineSettings :engine="engine" />
+        <!-- Tab Selectors -->
+        <div class="flex border-b border-zinc-200 dark:border-zinc-800 shrink-0 p-1 bg-zinc-50 dark:bg-zinc-950">
+          <button 
+            @click="activeTab = 'hierarchy'" 
+            :class="[
+              'flex-1 py-1 text-[10px] font-bold uppercase tracking-widest text-center transition-colors',
+              activeTab === 'hierarchy' ? 'bg-zinc-200 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 rounded' : 'text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200'
+            ]"
+          >
+            Hierarchia
+          </button>
+          <button 
+            @click="activeTab = 'devtools'" 
+            :class="[
+              'flex-1 py-1 text-[10px] font-bold uppercase tracking-widest text-center transition-colors',
+              activeTab === 'devtools' ? 'bg-zinc-200 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 rounded' : 'text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200'
+            ]"
+          >
+            DevTools
+          </button>
+        </div>
+
+        <!-- Tab Content -->
+        <div class="flex-1 overflow-y-auto">
+          <!-- HIERARCHY TAB -->
+          <div v-if="activeTab === 'hierarchy'" class="flex flex-col h-full justify-between">
+            <ObjectList      
+              :selected-entity="selectedEntity" 
+              @select="(ent) => { if(engine) { engine.selectedEntities.clear(); if(ent) engine.selectedEntities.add(ent); engine.onSelectionChanged?.(Array.from(engine.selectedEntities)); } }"
+              @delete="handleDelete" 
+              class="flex-1 overflow-y-auto"
+            />
+            <ObjectProperties v-if="selectedEntity" class="border-t border-zinc-200 dark:border-zinc-800 shrink-0 bg-zinc-50 dark:bg-zinc-950"
+              :selected-entity="selectedEntity" @update="handleUpdate" @delete="handleDelete" />
+          </div>
+
+          <!-- DEV TOOLS TAB -->
+          <div v-else class="h-full">
+            <DevTools :engine="engine" />
+          </div>
+        </div>
       </div>
-    </template> -->
+    </template>
   </UDashboardSidebar>
   <div class="absolute top-8 left-1/2 -translate-x-1/2 z-10">
     <div class="flex flex-row gap-1 justify-start items-start">
-      <ToolOptions :engine="engine" />
+      <ToolOptions :engine="engine" :tool="currentTool" />
       <Toolbar @import="handleImportAsset" @update:tool="handleUpdateTool" @insert-procedural="handleInsertProcedural" />
     </div>
   </div>
 
   <div class="absolute right-5 top-1 z-10 text-xs font-mono">
-    ROPE: {{ ropeState ? `${ropeState.mode} (${ropeState.segments})` : 'OFF' }} | FPS: {{ fps }} | [V] vel | [.] step
+    PARTICLES: {{ particleCount }} | FPS: {{ fps }} | [V] vel | [.] step
   </div>
   <div ref="canvasRef" class="w-full h-full" />
 </UDashboardGroup>

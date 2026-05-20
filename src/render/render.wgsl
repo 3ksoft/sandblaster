@@ -1,54 +1,44 @@
 struct Particle {
+	pos: vec2<f32>,
+	prevPos: vec2<f32>,
 	friction: f32,
 	mass: f32,
 	object_data: u32,
-	_pad_object_data: u32,
-	pos: vec2<f32>,
-	prev_pos: vec2<f32>,
 	radius: f32,
-	_pad_radius: u32,
 };
 
 struct Obstacle {
-	object_data: u32,
-	_pad_object_data: array<u32, 3>,
 	params: vec4<f32>,
 	pos: vec2<f32>,
+	object_data: u32,
 	rotation: f32,
-	_pad_rotation: u32,
 };
 
 struct Constraint {
-	break_threshold: f32,
-	c_type_color: u32,
-	compliance: f32,
-	_pad_compliance: u32,
 	extra: vec2<f32>,
-	idx_a: i32,
-	idx_b: i32,
-	idx_c: i32,
+	breakThreshold: f32,
+	cType_color: u32,
+	compliance: f32,
+	idxA: i32,
+	idxB: i32,
+	idxC: i32,
 	lambda: f32,
-	pad1: f32,
-	pad2: f32,
-	rest_value: f32,
-	_pad_rest_value: u32,
+	restValue: f32,
 };
 
 struct MpmParticle {
-	c0: vec2<f32>,
-	c1: vec2<f32>,
-	f0: vec2<f32>,
-	f1: vec2<f32>,
-	j: f32,
-	bulk_modulus: f32,
+	C0: vec2<f32>,
+	C1: vec2<f32>,
+	F0: vec2<f32>,
+	F1: vec2<f32>,
+	pos: vec2<f32>,
+	vel: vec2<f32>,
+	J: f32,
+	bulkModulus: f32,
 	color: u32,
 	gamma: f32,
 	mass: f32,
-	pad0: f32,
-	pos: vec2<f32>,
 	type_mat: u32,
-	_pad_type_mat: u32,
-	vel: vec2<f32>,
 	volume: f32,
 	_pad_volume: u32,
 };
@@ -71,6 +61,13 @@ struct GizmoData {
 
 @group(1) @binding(0) var tex: texture_2d<f32>;
 @group(1) @binding(1) var samp: sampler;
+
+struct OverlayParams {
+    bounds: vec2<f32>,
+    opacity: f32,
+    _pad: f32,
+};
+@group(1) @binding(2) var<uniform> overlayParams: OverlayParams;
 
 struct VertexOutput {
     @builtin(position) pos: vec4<f32>,
@@ -95,8 +92,11 @@ fn vs(@builtin(vertex_index) vertexIdx: u32, @builtin(instance_index) instanceId
         let obs = obstacles[instanceIdx];
         let shape = obs.object_data & 0xFFu;
         scale = select(obs.params.xy, vec2<f32>(obs.params.x), shape == 0u);
+        var localPos = uv * (scale + 0.05);
+        if (shape == 2u) {
+            localPos = uv * (scale + 30.0);
+        }
         let c = cos(obs.rotation); let s = sin(obs.rotation);
-        let localPos = uv * (scale + 0.05);
         worldPos = vec2<f32>(localPos.x * c - localPos.y * s, localPos.x * s + localPos.y * c) + obs.pos;
         out.typeIdx = 0u;
     } else if (instanceIdx >= 9216u) {
@@ -114,9 +114,9 @@ fn vs(@builtin(vertex_index) vertexIdx: u32, @builtin(instance_index) instanceId
 @vertex
 fn vs_lines(@builtin(vertex_index) vertexIdx: u32, @builtin(instance_index) instanceIdx: u32) -> @builtin(position) vec4<f32> {
     let c = constraints[instanceIdx];
-    if (c.idx_a < 0) { return vec4<f32>(-100.0, -100.0, -100.0, 1.0); }
-    let pA = particles[u32(c.idx_a)].pos;
-    let pB = select(c.extra, particles[u32(c.idx_b)].pos, c.idx_b >= 0);
+    if (c.idxA < 0) { return vec4<f32>(-100.0, -100.0, -100.0, 1.0); }
+    let pA = particles[u32(c.idxA)].pos;
+    let pB = select(c.extra, particles[u32(c.idxB)].pos, c.idxB >= 0);
     return viewProj * vec4<f32>(select(pA, pB, vertexIdx == 1u), 0.0, 1.0);
 }
 
@@ -141,8 +141,12 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
     var d = 1000.0; var color = vec3<f32>(0.5); var data_val: u32; var alpha = 1.0;
     if (in.typeIdx == 0u) {
         let obs = obstacles[in.instanceIdx]; let shape = obs.object_data & 0xFFu; data_val = obs.object_data;
+        var localPos = in.uv * (obs.params.xy + 0.05);
+        if (shape == 2u) {
+            localPos = in.uv * (obs.params.xy + 30.0);
+        }
         if (shape == 0u) { d = length(in.uv * (obs.params.x + 0.05)) - obs.params.x; } 
-        else { let q = abs(in.uv * (obs.params.xy + 0.05)) - obs.params.xy; d = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0); }
+        else { let q = abs(localPos) - obs.params.xy; d = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0); }
         if (shape == 2u) { d = -d; }
     } else if (in.typeIdx == 1u) {
         let p = particles[in.instanceIdx - 1024u]; data_val = p.object_data; d = length(in.uv * (p.radius + 0.05)) - p.radius;
@@ -154,7 +158,22 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
     let appearance = (data_val >> 8u) & 255u; let flags = (data_val >> 16u) & 255u;
     if (appearance == 0u) { discard; }
     if (appearance == 1u) { color = vec3<f32>(0.2); } else if (appearance == 2u) { color = vec3<f32>(0.0, 1.0, 0.5); } 
-    else if (appearance == 7u) { color = vec3<f32>(0.16, 0.16, 0.19); } else if (appearance == 6u) { color = vec3<f32>(0.0); alpha = 0.4; }
+    else if (appearance == 7u) {
+        color = vec3<f32>(0.13, 0.13, 0.16);
+        let obs = obstacles[in.instanceIdx];
+        let shape = obs.object_data & 0xFFu;
+        if (shape == 2u) {
+            let localPos = in.uv * (obs.params.xy + 30.0);
+            if (d < 0.0 && d > -0.2) {
+                color = vec3<f32>(0.95, 0.65, 0.1);
+            } else if (d <= -0.2) {
+                let pattern = sin(localPos.x * 2.0 + localPos.y * 2.0);
+                if (pattern > 0.6) {
+                    color = vec3<f32>(0.18, 0.18, 0.22);
+                }
+            }
+        }
+    } else if (appearance == 6u) { color = vec3<f32>(0.0); alpha = 0.4; }
     alpha *= smoothstep(0.01, -0.01, d);
     if ((flags & 1u) != 0u) { color = mix(color, vec3<f32>(1.0, 1.0, 0.0), smoothstep(0.02, 0.0, abs(d + 0.01))); }
     return vec4<f32>(color, alpha);
@@ -188,6 +207,36 @@ fn fs_textured(in: TexturedVertexOutput) -> @location(0) vec4<f32> {
     let col = textureSample(tex, samp, in.uv); return vec4(col.rgb, col.a * in.opacity);
 }
 
+struct OverlayOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_terrain_overlay(@builtin(vertex_index) vIdx: u32) -> OverlayOut {
+    let bw = overlayParams.bounds.x;
+    let bh = overlayParams.bounds.y;
+    let quad = array<vec2<f32>, 6>(
+        vec2<f32>(-bw, -bh), vec2<f32>( bw, -bh), vec2<f32>(-bw,  bh),
+        vec2<f32>(-bw,  bh), vec2<f32>( bw, -bh), vec2<f32>( bw,  bh)
+    );
+    // UV (0,0) = top-left of canvas (world: -bw, +bh), (1,1) = bottom-right (world: +bw, -bh)
+    let uvs = array<vec2<f32>, 6>(
+        vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 1.0), vec2<f32>(0.0, 0.0),
+        vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 1.0), vec2<f32>(1.0, 0.0)
+    );
+    var out: OverlayOut;
+    out.pos = viewProj * vec4<f32>(quad[vIdx], 0.0, 1.0);
+    out.uv = uvs[vIdx];
+    return out;
+}
+
+@fragment
+fn fs_terrain_overlay(in: OverlayOut) -> @location(0) vec4<f32> {
+    let col = textureSample(tex, samp, in.uv);
+    return vec4<f32>(col.rgb, col.a * overlayParams.opacity);
+}
+
 struct VelOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) speed: f32,
@@ -202,7 +251,7 @@ fn vs_vel(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) pIdx: u32) 
         out.speed = 0.0;
         return out;
     }
-    let vel = p.pos - p.prev_pos;
+    let vel = p.pos - p.prevPos;
     out.speed = length(vel);
     let wp = select(p.pos, p.pos + vel * 50.0, vIdx == 1u);
     out.pos = viewProj * vec4<f32>(wp, 0.0, 1.0);

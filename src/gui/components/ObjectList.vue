@@ -34,7 +34,6 @@ const iconFor = (ent: Entity) => {
   if (ent.collider && ent.mass === 0) return 'i-heroicons-stop';
   if (ent.physicsParticle) return 'i-heroicons-sparkles';
   if (ent.fluidEmitter) return 'i-heroicons-beaker';
-  if (ent.smokeGenerator) return 'i-heroicons-cloud';
   return 'i-heroicons-cube';
 };
 

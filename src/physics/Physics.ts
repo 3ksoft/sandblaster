@@ -13,6 +13,7 @@ export class Physics {
 
     state = new PhysicsState();
     queries = new PhysicsQueries(this);
+    stateVersion = 0;
 
     // GPU Buffers
     particleBuffer!: GPUBuffer;
@@ -217,7 +218,7 @@ export class Physics {
                 mpm_damping: params.mpmDamping ?? 1.0,
                 numConstraints: this.state.highestConstraintIdx + 1,
                 globalDamping: params.globalDamping ?? 0.995,
-                enableParticleCollisions: params.enableParticleCollisions ?? true ? 1 : 0,
+                enableParticleCollisions: 0,
                 enableEdgeCollisions: params.enableEdgeCollisions ?? false ? 1 : 0,
                 padding: [0, 0, 0]
             }, view, 0);
@@ -362,9 +363,13 @@ export class Physics {
             this.device.queue.submit([enc.finish()]);
             this.isReadingBack = true;
 
+            const expectedVersion = this.stateVersion;
+
             this.stagingBuffer.mapAsync(GPUMapMode.READ).then(() => {
                 try {
-                    new Uint8Array(this.state.particlesBuffer).set(new Uint8Array(this.stagingBuffer.getMappedRange()));
+                    if (this.stateVersion === expectedVersion) {
+                        new Uint8Array(this.state.particlesBuffer).set(new Uint8Array(this.stagingBuffer.getMappedRange()));
+                    }
                     this.stagingBuffer.unmap();
                 } finally {
                     this.isReadingBack = false;
@@ -377,8 +382,8 @@ export class Physics {
 
     // --- FACADE API FOR EXTERNAL COMPATIBILITY ---
 
-    getParticle(idx: number) { return deserializeParticle(this.state.particlesView, idx * 40); }
-    getConstraint(idx: number) { return deserializeConstraint(this.state.constraintsView, idx * 56); }
+    getParticle(idx: number) { return deserializeParticle(this.state.particlesView, idx * 32); }
+    getConstraint(idx: number) { return deserializeConstraint(this.state.constraintsView, idx * 40); }
     get particleAlloc() { return this.state.particleAlloc; }
     get constraintAlloc() { return this.state.constraintAlloc; }
     get activeParticleIndices() { return this.state.activeParticleIndices; }

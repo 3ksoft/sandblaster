@@ -5,3 +5,8 @@ declare module "*.vue" {
     const component: DefineComponent<{}, {}, any>;
     export default component;
 }
+
+declare module "earcut" {
+    function earcut(vertices: number[], holes?: number[], dimensions?: number): number[];
+    export default earcut;
+}

@@ -2,6 +2,7 @@ import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import App from './App.vue'
 import { router } from './router'
+// @ts-ignore
 import './styles.css'
 import ui from '@nuxt/ui/vue-plugin'
 import { useColorMode } from '@vueuse/core'

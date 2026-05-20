@@ -2,32 +2,55 @@ import simplify from "simplify-js";
 import { contours } from "d3-contour";
 import { generateGridMeshWithHoles } from "./Mesh";
 import { polygonArea, type Vec2 } from "./Polygon";
+import { reactive } from "vue";
 
 // --- KONFIGURACJA DLA NISKIEJ SZCZEGÓŁOWOŚCI (LEKKIE MESHE) ---
-const CONFIG = {
+export const TERRAIN_CONFIG = reactive({
     CHROMA_KEY: { r: 0, g: 255, b: 255 },
     COLOR_TOLERANCE: 80,
     // Znaczące uproszczenie krawędzi (im więcej, tym mniej punktów na obwodzie)
-    SIMPLIFY_TOLERANCE: 4.5, 
+    SIMPLIFY_TOLERANCE: 4.5,
     // Całkowite ignorowanie małych, nieznaczących skrawków
-    MIN_AREA_THRESHOLD: 100, 
+    MIN_AREA_THRESHOLD: 100,
     // Znacząco większe trójkąty wewnątrz (było 10, teraz 35 - bardzo luźna siatka)
-    H_TARGET: 35 
-};
-
-function colorDistance(r1: number, g1: number, b1: number, r2: number, g2: number, b2: number) {
-    return Math.sqrt((r1 - r2) ** 2 + (g1 - g2) ** 2 + (b1 - b2) ** 2);
-}
+    H_TARGET: 35,
+    // Max wymiar bitmapy przekazywanej do d3-contour. Wszystko powyżej downsamplowane
+    // nearest-neighbor — kontur i tak operuje na grubszej skali niż piksel.
+    CONTOUR_MAX_DIM: 256
+});
 
 function processRing(points: number[][]): Vec2[] {
     const vecPoints = points.map(p => ({ x: p[0], y: p[1] }));
-    return simplify(vecPoints, CONFIG.SIMPLIFY_TOLERANCE, true);
+    return simplify(vecPoints, TERRAIN_CONFIG.SIMPLIFY_TOLERANCE, false);
+}
+
+function downsampleImageData(img: ImageData, scale: number): ImageData {
+    const sw = Math.max(1, Math.floor(img.width * scale));
+    const sh = Math.max(1, Math.floor(img.height * scale));
+    const src = img.data;
+    const out = new Uint8ClampedArray(sw * sh * 4);
+    const xStep = img.width / sw;
+    const yStep = img.height / sh;
+    for (let y = 0; y < sh; y++) {
+        const sy = Math.floor(y * yStep);
+        const srcRow = sy * img.width;
+        const dstRow = y * sw;
+        for (let x = 0; x < sw; x++) {
+            const sx = Math.floor(x * xStep);
+            const si = (srcRow + sx) * 4;
+            const di = (dstRow + x) * 4;
+            out[di]     = src[si]!;
+            out[di + 1] = src[si + 1]!;
+            out[di + 2] = src[si + 2]!;
+            out[di + 3] = src[si + 3]!;
+        }
+    }
+    return new ImageData(out, sw, sh);
 }
 
 async function loadImageData(url: string): Promise<ImageData | null> {
     return new Promise((resolve) => {
         const img = new Image();
-        // Remove crossOrigin for same-origin API requests to avoid strict CORS preflights on simple local setups
         img.onload = () => {
             const canvas = document.createElement("canvas");
             canvas.width = img.width;
@@ -53,10 +76,28 @@ export type MeshData = {
 };
 
 export function extractMeshFromImageData(imgData: ImageData, maskData?: ImageData | null): MeshData | null {
-    const { width, height } = imgData;
-    const data = imgData.data;
-    const mData = maskData ? maskData.data : null;
+    let img = imgData;
+    let mask = maskData ?? null;
 
+    // Cap the contouring resolution — d3-contour scans every cell and simplify-js
+    // gets the raw zigzag ring, both are dominant in profiling. Mask gets the same
+    // treatment so the per-pixel "isHoleFromAi" test stays aligned.
+    const maxDim = Math.max(img.width, img.height);
+    const targetMax = TERRAIN_CONFIG.CONTOUR_MAX_DIM;
+    let scale = 1.0;
+    if (maxDim > targetMax) {
+        scale = targetMax / maxDim;
+        img = downsampleImageData(img, scale);
+        if (mask) mask = downsampleImageData(mask, scale);
+    }
+
+    const { width, height } = img;
+    const data = img.data;
+    const mData = mask ? mask.data : null;
+
+    const ck = TERRAIN_CONFIG.CHROMA_KEY;
+    const ckR = ck.r, ckG = ck.g, ckB = ck.b;
+    const tolSq = TERRAIN_CONFIG.COLOR_TOLERANCE * TERRAIN_CONFIG.COLOR_TOLERANCE;
     const gridValues = new Float32Array(width * height);
 
     for (let y = 0; y < height; y++) {
@@ -64,15 +105,14 @@ export function extractMeshFromImageData(imgData: ImageData, maskData?: ImageDat
             const idx = y * width + x;
             const rgbIdx = idx * 4;
 
-            const r = data[rgbIdx]!;
-            const g = data[rgbIdx + 1]!;
-            const b = data[rgbIdx + 2]!;
             const a = data[rgbIdx + 3]!;
-
             if (a < 50) { gridValues[idx] = -1; continue; }
 
-            const dist = colorDistance(r, g, b, CONFIG.CHROMA_KEY.r, CONFIG.CHROMA_KEY.g, CONFIG.CHROMA_KEY.b);
-            if (dist < CONFIG.COLOR_TOLERANCE) {
+            const dr = data[rgbIdx]! - ckR;
+            const dg = data[rgbIdx + 1]! - ckG;
+            const db = data[rgbIdx + 2]! - ckB;
+            const distSq = dr * dr + dg * dg + db * db;
+            if (distSq < tolSq) {
                 gridValues[idx] = -1;
             } else {
                 const isHoleFromAi = mData ? mData[rgbIdx]! >= 128 : false;
@@ -84,18 +124,21 @@ export function extractMeshFromImageData(imgData: ImageData, maskData?: ImageDat
     const contourGenerator = contours().size([width, height]);
     const contourData = contourGenerator.contour(gridValues, 0);
 
-    const outers: Vec2[][] = [];
-    const holes: Vec2[][] = [];
+    type RingWithArea = { ring: Vec2[]; absArea: number };
+    const outers: RingWithArea[] = [];
+    const holes: RingWithArea[] = [];
 
     for (const polygon of contourData.coordinates) {
         if (polygon.length === 0) continue;
         const outerRing = processRing(polygon[0]!);
-        if (Math.abs(polygonArea(outerRing)) > CONFIG.MIN_AREA_THRESHOLD) {
-            outers.push(outerRing);
+        const outerAbsArea = Math.abs(polygonArea(outerRing));
+        if (outerAbsArea > TERRAIN_CONFIG.MIN_AREA_THRESHOLD) {
+            outers.push({ ring: outerRing, absArea: outerAbsArea });
             for (let i = 1; i < polygon.length; i++) {
                 const holeRing = processRing(polygon[i]!);
-                if (Math.abs(polygonArea(holeRing)) > CONFIG.MIN_AREA_THRESHOLD) {
-                    holes.push(holeRing);
+                const holeAbsArea = Math.abs(polygonArea(holeRing));
+                if (holeAbsArea > TERRAIN_CONFIG.MIN_AREA_THRESHOLD) {
+                    holes.push({ ring: holeRing, absArea: holeAbsArea });
                 }
             }
         }
@@ -103,8 +146,11 @@ export function extractMeshFromImageData(imgData: ImageData, maskData?: ImageDat
 
     if (outers.length === 0) return null;
 
-    outers.sort((a, b) => Math.abs(polygonArea(b)) - Math.abs(polygonArea(a)));
-    const mesh = generateGridMeshWithHoles(outers[0]!, holes, CONFIG.H_TARGET);
+    outers.sort((a, b) => b.absArea - a.absArea);
+    // H_TARGET is in canvas-pixel units; after downsample we need to shrink it
+    // proportionally to keep grid spacing constant in world units.
+    const effectiveSpacing = TERRAIN_CONFIG.H_TARGET * scale;
+    const mesh = generateGridMeshWithHoles(outers[0]!.ring, holes.map(h => h.ring), effectiveSpacing);
 
     return {
         points: mesh.points.flatMap(p => [p.x, p.y]),

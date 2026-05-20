@@ -15,8 +15,13 @@ export const getMouseWorld = (
     const x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     const y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
     
+    const canvasAspect = rect.width / rect.height;
+    const targetHeight = 14;
+    const h = (targetHeight / 2) / zoom;
+    const w = h * canvasAspect;
+    
     return {
-        x: (x * (bounds.width / 2)) / zoom + cameraPos[0],
-        y: (y * (bounds.height / 2)) / zoom + cameraPos[1]
+        x: x * w + cameraPos[0],
+        y: y * h + cameraPos[1]
     };
 };

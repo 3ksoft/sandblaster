@@ -1,8 +1,7 @@
 import { Tool } from './Tool';
-import { world, type Entity } from '../ecs';
 import type { Vec2 } from '../types';
 import type { Schema } from './Schema';
-import { addObject } from '../EntityFactory';
+import { BOUNDS } from '../constants';
 
 export class TerrainBrushTool extends Tool {
     isDragging = false;
@@ -39,64 +38,37 @@ export class TerrainBrushTool extends Tool {
     }
 
     private applyBrush(pos: Vec2) {
-        const physics = this.engine.physics;
+        const ctx = this.engine.terrainCtx;
+        if (!ctx) return;
+
         const radius = this.options.radius;
-        const radiusSq = radius * radius;
+        const width = this.engine.terrainCanvas.width;
+        const height = this.engine.terrainCanvas.height;
+
+        const cx = ((pos.x / (BOUNDS.width / 2)) + 1) * 0.5 * width;
+        const cy = (1 - (pos.y / (BOUNDS.height / 2))) * 0.5 * height;
+        const pxRadius = (radius / BOUNDS.width) * width;
+
+        ctx.save();
+        // Unmodifiable bedrock boundary frame (10px sides, 14px bottom).
+        ctx.beginPath();
+        ctx.rect(10, 0, width - 20, height - 14);
+        ctx.clip();
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, pxRadius, 0, Math.PI * 2);
 
         if (this.options.action === 'dig') {
-            const toRemove = new Set<Entity>();
-
-            // Find all active particles within the brush radius
-            for (const idx of physics.activeParticleIndices) {
-                const p = physics.getParticle(idx);
-                const dx = p.pos[0]! - pos.x;
-                const dy = p.pos[1]! - pos.y;
-                if (dx * dx + dy * dy <= radiusSq) {
-                    const ent = world.entities.find(e => e.physicsParticle?.index === idx);
-                    if (ent) {
-                        toRemove.add(ent);
-                    }
-                }
-            }
-
-            if (toRemove.size === 0) return;
-
-            // Find and remove associated constraints
-            const toRemoveIds = new Set(Array.from(toRemove).map(e => e.id!));
-            const constraintsToRemove = world.entities.filter(e =>
-                e.physicsConstraint &&
-                (toRemoveIds.has(e.physicsConstraint.targetA) ||
-                 (typeof e.physicsConstraint.targetB === 'string' && toRemoveIds.has(e.physicsConstraint.targetB)))
-            );
-
-            for (const c of constraintsToRemove) {
-                world.remove(c);
-            }
-
-            for (const ent of toRemove) {
-                world.remove(ent);
-            }
+            ctx.globalCompositeOperation = 'destination-out';
+            ctx.fill();
         } else if (this.options.action === 'add_rock') {
-            const spacing = 0.25;
-            const px = pos.x + (Math.random() - 0.5) * radius * 1.5;
-            const py = pos.y + (Math.random() - 0.5) * radius * 1.5;
-
-            const dx = px - pos.x;
-            const dy = py - pos.y;
-            if (dx * dx + dy * dy <= radiusSq) {
-                const occupied = Array.from(world.entities).some(ent => 
-                    ent.pos && Math.hypot(ent.pos.x - px, ent.pos.y - py) < spacing
-                );
-                if (!occupied) {
-                    const ent = addObject(physics, 'dynamic', 'circle', { x: px, y: py }, 0.12, 3); // 3 = Wood (Brown) appearance
-                    if (ent) {
-                        ent.mass = 0.3;
-                        ent.friction = 0.8;
-                        ent.isDirty = true;
-                    }
-                }
-            }
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.fillStyle = 'black';
+            ctx.fill();
         }
+        ctx.restore();
+
+        this.engine.rebuildTerrainMesh();
     }
 
     override onUpdate() {
@@ -111,7 +83,7 @@ export class TerrainBrushTool extends Tool {
                     scale: { x: 1, y: 1 },
                     radius: this.options.radius
                 },
-                tint: "rgba(255, 51, 51, 0.2)"
+                tint: this.options.action === 'dig' ? "rgba(255, 80, 80, 0.25)" : "rgba(120, 90, 60, 0.3)"
             });
         }
     }

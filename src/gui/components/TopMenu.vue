@@ -86,7 +86,7 @@ onMounted(loadLevels);
       icon="i-heroicons-rocket-launch" 
       variant="ghost" 
       color="neutral"
-      @click="handleSave().then(() => levelName && window.open(`/play/${levelName}`, '_blank'))"
+      @click="handleSave().then(() => levelName && globalThis.window.open(`/play/${levelName}`, '_blank'))"
     >
      
     </UButton>

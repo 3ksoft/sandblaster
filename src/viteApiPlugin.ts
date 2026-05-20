@@ -14,7 +14,7 @@ const walk = (dir: string, files: string[] = []) => {
   return files;
 };
 
-const apiMiddleware = (req, res, next) => {
+const apiMiddleware = (req: any, res: any, next: any) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const pathname = url.pathname;
 
@@ -126,7 +126,7 @@ const apiMiddleware = (req, res, next) => {
     }
     if (req.method === 'POST') {
       let body = '';
-      req.on('data', chunk => { body += chunk; });
+      req.on('data', (chunk: any) => { body += chunk; });
       req.on('end', () => {
         const { name, data } = JSON.parse(body);
         const filePath = path.join(levelsDir, name.endsWith('.json') ? name : `${name}.json`);
@@ -140,4 +140,4 @@ const apiMiddleware = (req, res, next) => {
   res.statusCode = 404; res.end();
 };
 
-export const apiPlugin = { name: 'api-plugin', apply: 'serve', configureServer(server) { server.middlewares.use(apiMiddleware); } };
+export const apiPlugin = { name: 'api-plugin', apply: 'serve', configureServer(server: any) { server.middlewares.use(apiMiddleware); } };

@@ -6,12 +6,17 @@ import {
 	validateMeshWinding,
 } from "./Polygon";
 
-function distToSegment(p: Vec2, a: Vec2, b: Vec2): number {
+function distToSegmentSquared(p: Vec2, a: Vec2, b: Vec2): number {
 	const dx = b.x - a.x, dy = b.y - a.y;
 	const len2 = dx * dx + dy * dy;
-	if (len2 < 1e-10) return Math.hypot(p.x - a.x, p.y - a.y);
+	if (len2 < 1e-10) {
+		const ex = p.x - a.x, ey = p.y - a.y;
+		return ex * ex + ey * ey;
+	}
 	const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
-	return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+	const ex = p.x - a.x - t * dx;
+	const ey = p.y - a.y - t * dy;
+	return ex * ex + ey * ey;
 }
 
 function subdivideRing(ring: Vec2[], hTarget: number): Vec2[] {
@@ -69,9 +74,61 @@ export function generateGridMeshWithHoles(
 		minY = Math.min(minY, p.y);
 		maxY = Math.max(maxY, p.y);
 	}
-	// Keep interior points at least spacing/2 from any boundary edge so they
-	// don't land inside the solveEdgeCollisions radius at startup.
+
 	const minBoundaryDist = spacing * 0.5;
+	const minBoundaryDistSq = minBoundaryDist * minBoundaryDist;
+
+	// 3. Build Spatial Hash Grid for boundary segments to avoid O(M) checks
+	const cellSize = spacing * 2.0;
+	const spatialGrid = new Map<number, [Vec2, Vec2][]>();
+	const getBucketKey = (x: number, y: number) => {
+		const cx = Math.floor(x / cellSize);
+		const cy = Math.floor(y / cellSize);
+		// Pack signed 16-bit cell coords into a 32-bit int; covers ranges that
+		// dwarf any realistic terrain canvas at our spacings.
+		return ((cx & 0xFFFF) << 16) | (cy & 0xFFFF);
+	};
+
+	for (const seg of boundarySegments) {
+		const [a, b] = seg;
+		const sMinX = Math.min(a.x, b.x) - minBoundaryDist;
+		const sMaxX = Math.max(a.x, b.x) + minBoundaryDist;
+		const sMinY = Math.min(a.y, b.y) - minBoundaryDist;
+		const sMaxY = Math.max(a.y, b.y) + minBoundaryDist;
+
+		const startCellX = Math.floor(sMinX / cellSize);
+		const endCellX = Math.floor(sMaxX / cellSize);
+		const startCellY = Math.floor(sMinY / cellSize);
+		const endCellY = Math.floor(sMaxY / cellSize);
+
+		for (let cx = startCellX; cx <= endCellX; cx++) {
+			for (let cy = startCellY; cy <= endCellY; cy++) {
+				const key = ((cx & 0xFFFF) << 16) | (cy & 0xFFFF);
+				let bucket = spatialGrid.get(key);
+				if (!bucket) {
+					bucket = [];
+					spatialGrid.set(key, bucket);
+				}
+				bucket.push(seg);
+			}
+		}
+	}
+
+	// 4. Build AABB bounding boxes for holes to avoid expensive point-in-polygon tests
+	const holeBounds = holes.map(h => {
+		let hMinX = Infinity, hMaxX = -Infinity, hMinY = Infinity, hMaxY = -Infinity;
+		for (const p of h) {
+			hMinX = Math.min(hMinX, p.x);
+			hMaxX = Math.max(hMaxX, p.x);
+			hMinY = Math.min(hMinY, p.y);
+			hMaxY = Math.max(hMaxY, p.y);
+		}
+		return { minX: hMinX, maxX: hMaxX, minY: hMinY, maxY: hMaxY, points: h };
+	});
+
+	// AABB for outer polygon — used as a quick reject before the O(N) ray-cast.
+	const outerBounds = { minX, maxX, minY, maxY };
+
 	const interiorPoints: Vec2[] = [];
     let row = 0;
     for (let y = minY + spacing / 2; y < maxY; y += spacing) {
@@ -80,15 +137,38 @@ export function generateGridMeshWithHoles(
             // Break delauney regularity
             const offset = ((row + col) % 2 === 0) ? spacing * 0.01 : -spacing * 0.01;
             const point = { x: x + offset, y: y + offset };
-            
-            // 3. Filter grid points: inside outer, outside holes, away from all edges
-            if (
-                isPointInPolygon(point, outerPolygon) &&
-                !holes.some((hole) => isPointInPolygon(point, hole)) &&
-                boundarySegments.every(([a, b]) => distToSegment(point, a, b) >= minBoundaryDist)
-            ) {
-                interiorPoints.push(point);
+
+            // Spatial lookup for boundary segments
+            const key = getBucketKey(point.x, point.y);
+            const nearSegments = spatialGrid.get(key);
+
+            if (point.x < outerBounds.minX || point.x > outerBounds.maxX ||
+                point.y < outerBounds.minY || point.y > outerBounds.maxY) {
+                col++;
+                continue;
             }
+
+            // Fast-fail hole containment using bounding boxes
+            let isInsideAnyHole = false;
+            for (const hb of holeBounds) {
+                if (point.x < hb.minX || point.x > hb.maxX || point.y < hb.minY || point.y > hb.maxY) continue;
+                if (isPointInPolygon(point, hb.points)) { isInsideAnyHole = true; break; }
+            }
+            if (isInsideAnyHole) { col++; continue; }
+
+            if (!isPointInPolygon(point, outerPolygon)) { col++; continue; }
+
+            let tooCloseToBoundary = false;
+            if (nearSegments) {
+                for (let s = 0; s < nearSegments.length; s++) {
+                    const seg = nearSegments[s]!;
+                    if (distToSegmentSquared(point, seg[0], seg[1]) < minBoundaryDistSq) {
+                        tooCloseToBoundary = true;
+                        break;
+                    }
+                }
+            }
+            if (!tooCloseToBoundary) interiorPoints.push(point);
             col++;
         }
         row++;
@@ -100,14 +180,14 @@ export function generateGridMeshWithHoles(
 	}
 	const flatPoints: [number, number][] = allPoints.map((p) => [p.x, p.y]);
 
-	// 4. Delaunay triangulation
+	// 5. Delaunay triangulation
 	const delaunay = Delaunay.from(flatPoints);
 
 	const finalIndices: number[] = [];
 	const finalPoints: Vec2[] = [];
 	const pointIndexMap = new Map<number, number>();
 
-	// 5. Filter triangles
+	// 6. Filter triangles
 	for (let i = 0; i < delaunay.triangles.length; i += 3) {
 		const i1_orig = delaunay.triangles[i]!;
 		const i2_orig = delaunay.triangles[i + 1]!;
@@ -116,6 +196,16 @@ export function generateGridMeshWithHoles(
 		const p1 = allPoints[i1_orig]!;
 		const p2 = allPoints[i2_orig]!;
 		const p3 = allPoints[i3_orig]!;
+
+		const maxEdgeSq = (spacing * 2.5) * (spacing * 2.5);
+		const dx12 = p1.x - p2.x, dy12 = p1.y - p2.y;
+		const dx23 = p2.x - p3.x, dy23 = p2.y - p3.y;
+		const dx31 = p3.x - p1.x, dy31 = p3.y - p1.y;
+		if (dx12 * dx12 + dy12 * dy12 > maxEdgeSq ||
+			dx23 * dx23 + dy23 * dy23 > maxEdgeSq ||
+			dx31 * dx31 + dy31 * dy31 > maxEdgeSq) {
+			continue;
+		}
 
 		const centroid = {
 			x: (p1.x + p2.x + p3.x) / 3,
@@ -146,6 +236,10 @@ export function generateGridMeshWithHoles(
 
 			const signedArea =
 				(v2.x - v1.x) * (v3.y - v1.y) - (v3.x - v1.x) * (v2.y - v1.y);
+
+			if (Math.abs(signedArea) < 1e-4) {
+				continue;
+			}
 
 			if (signedArea > 0) {
 				finalIndices.push(i1, i2, i3);

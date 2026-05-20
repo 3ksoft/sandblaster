@@ -1,6 +1,7 @@
 import type { Physics } from './Physics';
 import { MPM_MAX_PARTICLES } from './types';
 import type { Vec2 } from '../core/types';
+import { deserializeObstacle } from './Codec';
 
 export class PhysicsUtils {
     static isAreaOccupied(physics: Physics, pos: Vec2, radius: number, ignoreIndices: number[] = []): boolean {
@@ -27,9 +28,9 @@ export class PhysicsUtils {
             for (let i = 0; i < pRes.count && i < 16; i++) {
                 const idx = pRes.hits[i]!;
                 if (ignoreIndices.includes(idx)) continue;
-                const off = idx * 8;
-                const dx = physics.particles[off]! - pos.x;
-                const dy = physics.particles[off + 1]! - pos.y;
+                const pObj = physics.getParticle(idx);
+                const dx = pObj.pos[0]! - pos.x;
+                const dy = pObj.pos[1]! - pos.y;
                 const d2 = dx * dx + dy * dy;
                 if (d2 < minDistSq) {
                     minDistSq = d2;
@@ -51,11 +52,11 @@ export class PhysicsUtils {
         const oRes = await physics.queryRadius(posArr, 0.6, 0xFFFFFFFF, 'obstacle');
         if (oRes.count > 0) {
             const idx = oRes.hits[0]!;
-            const off = idx * 8;
-            const obsPos = { x: physics.obstacles[off]!, y: physics.obstacles[off + 1]! };
-            const rot = physics.obstacles[off + 2]!;
-            const shapeType = new Uint32Array(physics.obstacles.buffer)[off + 3]! & 0xFF;
-            const p = [physics.obstacles[off + 4]!, physics.obstacles[off + 5]!, physics.obstacles[off + 6]!, physics.obstacles[off + 7]!];
+            const obs = deserializeObstacle(physics.state.obstaclesView, idx * 32);
+            const obsPos = { x: obs.pos[0]!, y: obs.pos[1]! };
+            const rot = obs.rotation;
+            const shapeType = obs.object_data & 0xFF;
+            const p = obs.params;
 
             const s = Math.sin(-rot), c = Math.cos(-rot);
             const dx = pos.x - obsPos.x, dy = pos.y - obsPos.y;

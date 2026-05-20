@@ -57,14 +57,6 @@ export const Game = type.module({
         compliance: "number"
     },
 
-    // Special Systems
-    Smoke: {
-        density: "number",
-        radius: "number",
-        color: "Vec2", // RGB as Vec2 (x=r, y=g) is a bit limited, maybe define Vec3 later, but sticking to Vec2/Float for now
-        mode: "'emitter' | 'absorber'"
-    },
-
     Fluid: {
         radius: "number",
         rate: "number",
@@ -108,7 +100,6 @@ export const Entity = Id.and(Name)
     .and(Particle)
     .and({ physicsConstraint: Game.Constraint })
     .and({ physicsRope: Game.Rope })
-    .and({ smokeGenerator: Game.Smoke })
     .and({ fluidEmitter: Game.Fluid })
     .and({ mesh: Game.Mesh })
     .and(EditorUI)
@@ -129,8 +120,7 @@ export const Renderable = type({
     "frame?": { x: "number", y: "number", w: "number", h: "number" },
     "textureUrl?": "string",
     "opacity?": "number",
-    "tint?": "string",
-    "smokeGenerator?": Game.Smoke
+    "tint?": "string"
 });
 export type Renderable = typeof Renderable.infer;
 

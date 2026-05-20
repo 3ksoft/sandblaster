@@ -33,8 +33,8 @@ const codecContent =
 save(path.join(PHYSICS, "Codec.ts"), codecContent);
 
 const wgslPlugin = wgsl({ fieldNaming: "original" });
-save(path.join(PHYSICS, "wgsl/structs.wgsl"), wgslPlugin.generate(gpuIR));
+save(path.join(PHYSICS, "wgsl/structs.wgsl"), (typeof wgslPlugin.generate(gpuIR) === 'string' ? wgslPlugin.generate(gpuIR) : Object.values(wgslPlugin.generate(gpuIR)).join('\n')));
 
-save(path.join(SCHEMA, "gpu.md"), md({}).generate(gpuIR));
+save(path.join(SCHEMA, "gpu.md"), (typeof md({}).generate(gpuIR) === 'string' ? md({}).generate(gpuIR) : Object.values(md({}).generate(gpuIR)).join('\n')));
 
 console.log("✨ Schema build complete.");

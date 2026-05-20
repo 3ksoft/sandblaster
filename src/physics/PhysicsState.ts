@@ -2,13 +2,13 @@ import { MAX_PARTICLES, MAX_CONSTRAINTS, MAX_OBSTACLES, MAX_COLORS, MPM_MAX_PART
 import { serializeParticle, serializeConstraint, serializeObstacle, serializeMpmParticle } from './Codec';
 
 export class PhysicsState {
-    particlesBuffer = new ArrayBuffer(MAX_PARTICLES * 40);
+    particlesBuffer = new ArrayBuffer(MAX_PARTICLES * 32);
     particlesView = new DataView(this.particlesBuffer);
 
-    constraintsBuffer = new ArrayBuffer(MAX_CONSTRAINTS * 56);
+    constraintsBuffer = new ArrayBuffer(MAX_CONSTRAINTS * 40);
     constraintsView = new DataView(this.constraintsBuffer);
 
-    obstaclesBuffer = new ArrayBuffer(MAX_OBSTACLES * 48);
+    obstaclesBuffer = new ArrayBuffer(MAX_OBSTACLES * 32);
     obstaclesView = new DataView(this.obstaclesBuffer);
 
     particleAlloc = new Uint8Array(MAX_PARTICLES);
@@ -21,7 +21,7 @@ export class PhysicsState {
     highestConstraintIdx = -1;
 
     numMpmParticles = 0;
-    mpmParticlesBuffer = new ArrayBuffer(MPM_MAX_PARTICLES * 88);
+    mpmParticlesBuffer = new ArrayBuffer(MPM_MAX_PARTICLES * 80);
     mpmParticlesView = new DataView(this.mpmParticlesBuffer);
 
     eraseActive = false;
@@ -33,13 +33,14 @@ export class PhysicsState {
 
     constructor() {
         // Inicjalizacja pustych constraintów jako wyłączonych (idxA = -1)
+        // idxA znajduje się na offsecie 20 w nowej strukturze Constraint
         for (let i = 0; i < MAX_CONSTRAINTS; i++) {
-            this.constraintsView.setInt32(i * 56 + 24, -1, true);
+            this.constraintsView.setInt32(i * 40 + 20, -1, true);
         }
     }
 
     setMpmParticle(idx: number, mpm: any) {
-        serializeMpmParticle(mpm, this.mpmParticlesView, idx * 88);
+        serializeMpmParticle(mpm, this.mpmParticlesView, idx * 80);
     }
 
     assignColor(a: number, b: number, c: number = -1): number {
@@ -66,11 +67,12 @@ export class PhysicsState {
     }
 
     removeConstraintColor(idx: number) {
-        const off = idx * 56;
-        const a = this.constraintsView.getInt32(off + 24, true);
-        const b = this.constraintsView.getInt32(off + 28, true);
-        const c = this.constraintsView.getInt32(off + 32, true);
-        const cTypeColor = this.constraintsView.getUint32(off + 4, true);
+        const off = idx * 40;
+        // idxA (20), idxB (24), idxC (28), cType_color (12)
+        const a = this.constraintsView.getInt32(off + 20, true);
+        const b = this.constraintsView.getInt32(off + 24, true);
+        const c = this.constraintsView.getInt32(off + 28, true);
+        const cTypeColor = this.constraintsView.getUint32(off + 12, true);
         const color = (cTypeColor >>> 16) & 0xFFFF;
 
         if (a < 0) return;
@@ -105,7 +107,7 @@ export class PhysicsState {
             if (idx === this.highestParticleIdx) needsRecalc = true;
             this.particleAlloc[idx] = 0;
             this.particleColors[idx]?.clear();
-            new Uint8Array(this.particlesBuffer, idx * 40, 40).fill(0);
+            new Uint8Array(this.particlesBuffer, idx * 32, 32).fill(0);
         }
 
         if (needsRecalc) {
@@ -134,7 +136,8 @@ export class PhysicsState {
             if (idx === this.highestConstraintIdx) needsRecalc = true;
             this.removeConstraintColor(idx);
             this.constraintAlloc[idx] = 0;
-            this.constraintsView.setInt32(idx * 56 + 24, -1, true);
+            // Dezaktywacja constraintu (idxA = -1) na offsecie 20
+            this.constraintsView.setInt32(idx * 40 + 20, -1, true);
         }
         if (needsRecalc) {
             this.highestConstraintIdx = -1;
@@ -151,9 +154,8 @@ export class PhysicsState {
             restValue, compliance: comp,
             extra: [anchor[0] ?? 0, anchor[1] ?? 0],
             lambda: 0,
-            breakThreshold,
-            pad1: 0, pad2: 0
-        }, this.constraintsView, idx * 56);
+            breakThreshold
+        }, this.constraintsView, idx * 40);
     }
 
     setParticle(idx: number, pos: Float32Array, prevPos: Float32Array, mass: number, friction: number, radius: number, appearance: number = 0, flags: number = 0) {
@@ -164,18 +166,20 @@ export class PhysicsState {
             pos: [pos[0]!, pos[1]!],
             prevPos: [prevPos[0]!, prevPos[1]!],
             radius
-        }, this.particlesView, idx * 40);
+        }, this.particlesView, idx * 32);
     }
 
     updateParticlePos(idx: number, pos: Float32Array) {
-        this.particlesView.setFloat32(idx * 40 + 0, pos[0]!, true);
-        this.particlesView.setFloat32(idx * 40 + 4, pos[1]!, true);
-        this.particlesView.setFloat32(idx * 40 + 8, pos[0]!, true);
-        this.particlesView.setFloat32(idx * 40 + 12, pos[1]!, true);
+        // pos jest na offsecie 0, prevPos jest na offsecie 8 w nowej strukturze Particle
+        this.particlesView.setFloat32(idx * 32 + 0, pos[0]!, true);
+        this.particlesView.setFloat32(idx * 32 + 4, pos[1]!, true);
+        this.particlesView.setFloat32(idx * 32 + 8, pos[0]!, true);
+        this.particlesView.setFloat32(idx * 32 + 12, pos[1]!, true);
     }
 
     applyImpulse(idx: number, vx: number, vy: number) {
-        const off = idx * 40;
+        const off = idx * 32;
+        // W fizyce Verlet, modyfikacja prevPos skutkuje natychmiastową zmianą prędkości
         const px = this.particlesView.getFloat32(off + 8, true);
         const py = this.particlesView.getFloat32(off + 12, true);
         this.particlesView.setFloat32(off + 8, px - vx, true);
@@ -183,7 +187,8 @@ export class PhysicsState {
     }
 
     updateConstraintAnchor(idx: number, x: number, y: number) {
-        const off = idx * 56;
+        const off = idx * 40;
+        // extra znajduje się na offsecie 0
         this.constraintsView.setFloat32(off, x, true);
         this.constraintsView.setFloat32(off + 4, y, true);
     }
@@ -196,6 +201,6 @@ export class PhysicsState {
             params: [params[0] ?? 0, params[1] ?? 0, params[2] ?? 0, params[3] ?? 0],
             pos: [pos[0]!, pos[1]!],
             rotation
-        }, this.obstaclesView, idx * 48);
+        }, this.obstaclesView, idx * 32);
     }
 }

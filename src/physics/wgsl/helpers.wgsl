@@ -16,7 +16,7 @@ struct PhysicsData {
 
 @group(0) @binding(0) var<storage, read_write> particles: array<Particle>;
 @group(0) @binding(1) var<storage, read_write> constraints: array<Constraint>;
-@group(0) @binding(2) var<storage, read> obstacles: array<Obstacle>;
+@group(0) @binding(2) var<storage, read_write> obstacles: array<Obstacle>;
 @group(0) @binding(3) var<uniform> params: SimulationParams;
 @group(0) @binding(4) var<storage, read> commands: array<u32>; // Dummy placeholder for backward layout compatibility
 @group(0) @binding(5) var<storage, read_write> grid: array<atomic<i32>>;

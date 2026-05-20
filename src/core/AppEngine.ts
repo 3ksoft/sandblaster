@@ -2,9 +2,9 @@ import { Physics, type SimulationParams } from '../physics/Physics';
 import { CONSTRAINT_STRIDE } from '../physics/types';
 import { BOUNDS, PHYSICS_CONFIG } from './constants';
 import { world, type Entity } from './ecs';
-import { RopeSystem } from './RopeSystem';
 import { Renderer } from '../render/Renderer';
-import { SmokeSim } from './SmokeSim';
+import { WaterSim } from './WaterSim';
+import { GasSim } from './GasSim';
 
 /**
  * AppEngine handles the main loop, GPU physics stepping, and CPU-GPU synchronization.
@@ -14,7 +14,8 @@ export class AppEngine {
     device!: GPUDevice;
     renderer!: Renderer;
     physics!: Physics;
-    smoke!: SmokeSim;
+    water!: WaterSim;
+    gas!: GasSim;
 
     alive = true;
     isPaused = true;
@@ -81,12 +82,13 @@ export class AppEngine {
         this.renderer = new Renderer(this.device, this.canvas);
         await this.renderer.init(this.physics);
 
-        this.smoke = new SmokeSim(this.device);
-        // Explicitly check for the BGL before initializing smoke
-        if (!this.renderer.smokeBgl) {
-            console.error("AppEngine: Renderer.smokeBgl is missing during smoke initialization!");
-        }
-        await this.smoke.init(this.renderer.smokeBgl);
+        this.water = new WaterSim(this.device);
+        await this.water.init(this.renderer.format, this.renderer.vpBuffer);
+        this.renderer.water = this.water;
+
+        this.gas = new GasSim(this.device);
+        await this.gas.init(this.renderer.format, this.renderer.vpBuffer);
+        this.renderer.gas = this.gas;
 
         (window as any).engine = this;
         this.animate();
@@ -310,7 +312,6 @@ export class AppEngine {
             this.fpsTimer -= 1.0;
         }
 
-        RopeSystem.update(this.physics, (this as any).mouseWorld || { x: 0, y: 0 });
         this.syncToGPU();
         
         let steps = 0;
@@ -328,9 +329,24 @@ export class AppEngine {
         }
         
         this.physics.updateQueries(this.params);
-        
-        if (this.smoke && this.renderer) {
-            this.smoke.step(this.renderer.lastVP);
+
+        // terrainCanvas lives on EditorEngine; it isn't populated until after
+        // super.init() returns, so the first few animate ticks can fire before it
+        // exists. Skip the texture upload until the subclass is ready.
+        const terrainCanvas = (this as any).terrainCanvas as OffscreenCanvas | undefined;
+
+        if (this.water && this.renderer && terrainCanvas) {
+            this.water.updateTerrainTexture(terrainCanvas);
+            if (!this.isPaused) {
+                this.water.step(this.renderer.lastVP);
+            }
+        }
+
+        if (this.gas && this.renderer && terrainCanvas) {
+            this.gas.updateTerrainTexture(terrainCanvas);
+            if (!this.isPaused) {
+                this.gas.step(this.renderer.lastVP);
+            }
         }
 
         if (!this.isPaused) {
@@ -346,9 +362,9 @@ export class AppEngine {
         }
 
         // Draw Gizmos for interactive entities that have no physical body but should be visible
-        for (const ent of world.entities.filter(e => (e.fluidEmitter || e.smokeGenerator) && e.pos)) {
-            const color = ent.fluidEmitter ? (ent.fluidEmitter.mode === 'emitter' ? "rgba(0, 153, 255, 0.3)" : "rgba(255, 51, 51, 0.3)") : "rgba(128, 128, 128, 0.3)";
-            const radius = ent.fluidEmitter?.radius || ent.smokeGenerator?.radius || 1.0;
+        for (const ent of world.entities.filter(e => e.fluidEmitter && e.pos)) {
+            const color = ent.fluidEmitter!.mode === 'emitter' ? "rgba(0, 153, 255, 0.3)" : "rgba(255, 51, 51, 0.3)";
+            const radius = ent.fluidEmitter!.radius || 1.0;
             const isSelected = this.selectedEntities.has(ent);
             
             this.renderer.addRenderable({

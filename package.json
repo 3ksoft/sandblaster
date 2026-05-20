@@ -9,6 +9,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "format": "biome check --write --unsafe",
+		"typecheck": "vue-tsc --noEmit --project tsconfig.app.json",
     "recompile": "bunx --no node-llama-cpp source download --release latest && bun run server/index.ts --force-recompile"
   },
   "dependencies": {

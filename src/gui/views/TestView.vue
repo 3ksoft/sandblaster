@@ -29,7 +29,7 @@ async function runAll() {
     selected.value = null;
     progress.value = { done: 0, total: ALL_FIXTURES.length };
 
-    const harness = new TestHarness(device.value);
+    const harness = new TestHarness(device.value as any);
     results.value = await harness.run(ALL_FIXTURES, (done, total) => {
         progress.value = { done, total };
     });
