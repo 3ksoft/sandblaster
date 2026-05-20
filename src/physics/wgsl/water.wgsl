@@ -10,6 +10,12 @@ struct WaterParams {
     brushPos: vec2<f32>,
     brushRadius: f32,
     brushActive: u32,
+    waterThreshold: f32,
+    brushStrength: f32,
+    vaporBuoyancy: f32,
+    vaporDissipation: f32,
+    renderThreshold: f32,
+    vaporThreshold: f32,
 };
 
 struct Cell {
@@ -19,7 +25,7 @@ struct Cell {
     density: f32,
     solid: f32,
     div: f32,
-    _pad1: f32,
+    vapor: f32,
     _pad2: f32,
 };
 
@@ -29,9 +35,6 @@ struct Cell {
 @group(0) @binding(3) var terrainTex: texture_2d<f32>;
 @group(0) @binding(4) var texSampler: sampler;
 
-// Threshold above which a non-rock cell is treated as water (vs air).
-// Air cells get Dirichlet p=0 in the pressure solve, water cells get gravity.
-const WATER_THRESHOLD: f32 = 0.02;
 // Saturation cap on density — without this the brush pumps cells to density 5+,
 // causing huge pressure spikes that violently advect water and accelerate dilution.
 const MAX_DENSITY: f32 = 1.0;
@@ -48,13 +51,14 @@ fn rightOf(c: vec2<u32>) -> vec2<u32>  { return vec2<u32>(min(c.x + 1u, params.g
 fn belowOf(c: vec2<u32>) -> vec2<u32>  { return vec2<u32>(c.x, select(c.y - 1u, 0u, c.y == 0u)); }
 fn aboveOf(c: vec2<u32>) -> vec2<u32>  { return vec2<u32>(c.x, min(c.y + 1u, params.gridHeight - 1u)); }
 
-fn isWater(cell: Cell) -> bool { return cell.solid > 0.5 && cell.density > WATER_THRESHOLD; }
+fn isWater(cell: Cell) -> bool { return cell.solid > 0.5 && cell.density > params.waterThreshold; }
 
 struct Sampled {
     density: f32,
     pressure: f32,
     u: f32,
     v: f32,
+    vapor: f32,
 };
 
 fn sampleGridFull(uv: vec2<f32>) -> Sampled {
@@ -77,7 +81,7 @@ fn sampleGridFull(uv: vec2<f32>) -> Sampled {
     let totalW = w00 + w10 + w01 + w11;
 
     if (totalW < 1e-4) {
-        return Sampled(0.0, 0.0, 0.0, 0.0);
+        return Sampled(0.0, 0.0, 0.0, 0.0, 0.0);
     }
 
     let v00 = vec4<f32>(c00.density, c00.pressure, c00.u, c00.v);
@@ -86,7 +90,8 @@ fn sampleGridFull(uv: vec2<f32>) -> Sampled {
     let v11 = vec4<f32>(c11.density, c11.pressure, c11.u, c11.v);
 
     let m = (v00 * w00 + v10 * w10 + v01 * w01 + v11 * w11) / totalW;
-    return Sampled(m.x, m.y, m.z, m.w);
+    let vap = (c00.vapor * w00 + c10.vapor * w10 + c01.vapor * w01 + c11.vapor * w11) / totalW;
+    return Sampled(m.x, m.y, m.z, m.w, vap);
 }
 
 fn sampleDensity(uv: vec2<f32>) -> f32 {
@@ -125,6 +130,7 @@ fn advect(@builtin(global_invocation_id) id: vec3<u32>) {
     if (cell.solid < 0.5) {
         gridOut[idx] = cell;
         gridOut[idx].density = 0.0;
+        gridOut[idx].vapor = 0.0;
         gridOut[idx].u = 0.0;
         gridOut[idx].v = 0.0;
         return;
@@ -146,6 +152,7 @@ fn advect(@builtin(global_invocation_id) id: vec3<u32>) {
 
     gridOut[idx] = cell;
     gridOut[idx].density = clamp(sampledState.density * params.densityDissipation, 0.0, MAX_DENSITY);
+    gridOut[idx].vapor = sampledState.vapor;
     gridOut[idx].u = sampledState.u * params.velocityDissipation;
     gridOut[idx].v = sampledState.v * params.velocityDissipation;
 }
@@ -164,7 +171,7 @@ fn applyForces(@builtin(global_invocation_id) id: vec3<u32>) {
     // Gravity only acts on cells with fluid — air cells stay neutral.
     // Without this gate the pressure solver enforces hydrostatic equilibrium over the
     // entire cavity and water never flows.
-    if (cell.density > WATER_THRESHOLD) {
+    if (cell.density > params.waterThreshold) {
         cell.v += params.gravity * params.dt;
     }
 
@@ -177,12 +184,23 @@ fn applyForces(@builtin(global_invocation_id) id: vec3<u32>) {
     if (params.brushActive == 1u) {
         let dist = distance(worldPos, params.brushPos);
         if (dist < params.brushRadius) {
-            cell.density += (1.0 - dist / params.brushRadius) * params.dt * 60.0;
+            cell.density += (1.0 - dist / params.brushRadius) * params.dt * params.brushStrength;
             cell.v -= 3.0 * params.dt;
         }
     }
 
     cell.density = clamp(cell.density, 0.0, MAX_DENSITY);
+
+    // Only genuinely-negligible water turns to vapor (vaporThreshold ≪ waterThreshold).
+    // Water between vaporThreshold and waterThreshold lingers as an inert thin film
+    // (no gravity/pressure, but not deleted) — this is what makes the sim less lossy.
+    if (cell.density > 0.0 && cell.density <= params.vaporThreshold) {
+        cell.vapor += cell.density;
+        cell.density = 0.0;
+    }
+    cell.v += params.vaporBuoyancy * cell.vapor * params.dt;
+    cell.vapor = cell.vapor * params.vaporDissipation;
+
     gridOut[idx] = cell;
 }
 
@@ -220,7 +238,7 @@ fn pressureSolve(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // Air: Dirichlet p=0. This is what makes water flow toward empty space — without
     // this BC the solver enforces hydrostatic equilibrium over the entire cavity.
-    if (cell.density <= WATER_THRESHOLD) {
+    if (cell.density <= params.waterThreshold) {
         cell.pressure = 0.0;
         gridOut[idx] = cell;
         return;
@@ -311,14 +329,28 @@ fn vs_water(@builtin(vertex_index) vertexIdx: u32) -> VertexOutput {
 
 @fragment
 fn fs_water(in: VertexOutput) -> @location(0) vec4<f32> {
-    let density = sampleDensity(in.uv);
-    if (density < 0.03) { discard; }
-    // Sharper surface (smoothstep window narrower) so it doesn't read as smoke.
-    let alpha = smoothstep(0.03, 0.12, density) * 0.92;
-    // Depth tint: lighter near the surface, deeper blue where water is thick.
-    let depthT = smoothstep(0.1, 0.7, density);
-    let shallow = vec3<f32>(0.35, 0.65, 0.88);
-    let deep    = vec3<f32>(0.05, 0.28, 0.6);
-    let color = mix(shallow, deep, depthT);
+    let s = sampleGridFull(in.uv);
+    let density = s.density;
+    let vapor = s.vapor;
+
+    var color = vec3<f32>(0.0);
+    var alpha = 0.0;
+
+    // Liquid water: sharp surface, depth-tinted blue. Render threshold is decoupled from
+    // the sim's free-surface threshold so thin films still draw without destabilizing the solver.
+    if (density >= params.renderThreshold) {
+        let depthT = smoothstep(0.1, 0.7, density);
+        color = mix(vec3<f32>(0.35, 0.65, 0.88), vec3<f32>(0.05, 0.28, 0.6), depthT);
+        alpha = smoothstep(params.renderThreshold, params.renderThreshold + 0.09, density) * 0.92;
+    }
+
+    // Water vapor: faint, soft white drifting above the surface.
+    if (vapor > 0.01) {
+        let va = smoothstep(0.01, 0.35, vapor) * 0.4;
+        color = mix(color, vec3<f32>(0.9, 0.93, 0.96), va);
+        alpha = max(alpha, va);
+    }
+
+    if (alpha < 0.01) { discard; }
     return vec4<f32>(color, alpha);
 }

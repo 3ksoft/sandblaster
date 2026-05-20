@@ -1,9 +1,18 @@
 <script setup lang="ts">
 import { ref, watch, onMounted } from 'vue';
 import { TestHarness, type FixtureResult, type Fixture } from '@/test/TestHarness';
+import { FluidTestHarness, type FluidFixture } from '@/test/FluidTestHarness';
 import * as fixtures from '@/test/fixtures';
+import * as fluidFixtures from '@/test/fluidFixtures';
 
 const ALL_FIXTURES = Object.values(fixtures) as Fixture[];
+const ALL_FLUID_FIXTURES = Object.values(fluidFixtures) as FluidFixture[];
+
+// Combined list for display: XPBD fixtures first, then fluid fixtures.
+const DISPLAY_FIXTURES = [
+    ...ALL_FIXTURES.map(f => ({ name: f.name })),
+    ...ALL_FLUID_FIXTURES.map(f => ({ name: f.name })),
+];
 
 const results   = ref<FixtureResult[]>([]);
 const running   = ref(false);
@@ -27,12 +36,37 @@ async function runAll() {
     running.value = true;
     results.value = [];
     selected.value = null;
-    progress.value = { done: 0, total: ALL_FIXTURES.length };
+    const total = ALL_FIXTURES.length + ALL_FLUID_FIXTURES.length;
+    progress.value = { done: 0, total };
 
-    const harness = new TestHarness(device.value as any);
-    results.value = await harness.run(ALL_FIXTURES, (done, total) => {
-        progress.value = { done, total };
-    });
+    let xpbd: FixtureResult[] = [];
+    try {
+        const harness = new TestHarness(device.value as any);
+        xpbd = await harness.run(ALL_FIXTURES, (done) => {
+            progress.value = { done, total };
+        });
+    } catch (e) {
+        // Old XPBD suite blew up — don't let it block the fluid tests.
+        xpbd = ALL_FIXTURES.map(f => ({
+            name: f.name, passed: false, message: `harness error: ${e}`,
+            durationMs: 0, summary: {}, samples: [],
+        }));
+    }
+
+    let fluid: FixtureResult[] = [];
+    try {
+        const fluidHarness = new FluidTestHarness(device.value as any);
+        fluid = await fluidHarness.run(ALL_FLUID_FIXTURES, (done) => {
+            progress.value = { done: ALL_FIXTURES.length + done, total };
+        });
+    } catch (e) {
+        fluid = ALL_FLUID_FIXTURES.map(f => ({
+            name: f.name, passed: false, message: `harness error: ${e}`,
+            durationMs: 0, summary: {}, samples: [],
+        }));
+    }
+
+    results.value = [...xpbd, ...fluid];
     running.value = false;
 }
 
@@ -84,7 +118,7 @@ const metricKeys = (r: FixtureResult) =>
         <!-- Fixture list -->
         <div class="flex flex-col gap-1">
             <div
-                v-for="(fixture, i) in ALL_FIXTURES"
+                v-for="(fixture, i) in DISPLAY_FIXTURES"
                 :key="i"
                 class="flex items-center gap-3 px-3 py-2 rounded border cursor-pointer"
                 :class="results[i]

@@ -1,7 +1,11 @@
 import { BOUNDS } from './constants';
 
-const GRID_W = 128;
-const GRID_H = 512;
+export const WATER_GRID_W = 128;
+export const WATER_GRID_H = 512;
+export const WATER_CELL_FLOATS = 8; // u, v, pressure, density, solid, div, _pad1, _pad2
+
+const GRID_W = WATER_GRID_W;
+const GRID_H = WATER_GRID_H;
 
 export class WaterSim {
     device: GPUDevice;
@@ -23,6 +27,18 @@ export class WaterSim {
     brushRadius = 1.0;
     brushActive = 0;
 
+    // Tunable sim params (exposed in DevTools).
+    gravity = -9.81;
+    densityDissipation = 1.0;   // 1.0 = no evaporation; water mass is conserved by advection only
+    velocityDissipation = 0.995;
+    pressureIterations = 50;
+    brushStrength = 60.0;
+    waterThreshold = 0.02;      // free-surface gate: below this a cell is "air" for the solver
+    vaporBuoyancy = 8.0;        // upward accel applied to vapor
+    vaporDissipation = 0.985;   // per-frame vapor fade
+    renderThreshold = 0.004;    // min density to DRAW water (decoupled from sim threshold)
+    vaporThreshold = 0.006;     // below this, liquid converts to vapor (≪ waterThreshold = less lossy)
+
     constructor(device: GPUDevice) {
         this.device = device;
     }
@@ -36,7 +52,7 @@ export class WaterSim {
 
         this.gridA = this.device.createBuffer({ label: 'Water_Grid_A', size: totalSize, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
         this.gridB = this.device.createBuffer({ label: 'Water_Grid_B', size: totalSize, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
-        this.paramsBuffer = this.device.createBuffer({ label: 'Water_Params', size: 128, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+        this.paramsBuffer = this.device.createBuffer({ label: 'Water_Params', size: 144, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 
         this.sampler = this.device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
         this.terrainTexture = this.device.createTexture({ size: [1, 1, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
@@ -134,18 +150,26 @@ export class WaterSim {
     step(viewProj: Float32Array) {
         if (!this.ready) return;
 
-        const params = new Float32Array(32);
+        // WaterParams layout (36 f32 = 144 B). Matches struct in water.wgsl.
+        const params = new Float32Array(36);
+        const u32 = new Uint32Array(params.buffer);
         params[0] = 1/60;
-        params[1] = -9.81;
-        params[2] = 1.0;   // densityDissipation — no evaporation
-        params[3] = 0.995; // velocityDissipation — light drag so water actually accelerates under gravity
-        params.set(viewProj, 4);
-        params.set([-BOUNDS.width/2, -BOUNDS.height/2, BOUNDS.width/2, BOUNDS.height/2], 20);
-        new Uint32Array(params.buffer)[24] = GRID_W;
-        new Uint32Array(params.buffer)[25] = GRID_H;
-        params.set(this.brushPos, 26);
+        params[1] = this.gravity;
+        params[2] = this.densityDissipation;
+        params[3] = this.velocityDissipation;
+        params.set(viewProj, 4);                                                       // 4..19
+        params.set([-BOUNDS.width/2, -BOUNDS.height/2, BOUNDS.width/2, BOUNDS.height/2], 20); // 20..23
+        u32[24] = GRID_W;
+        u32[25] = GRID_H;
+        params.set(this.brushPos, 26);                                                 // 26..27
         params[28] = this.brushRadius;
-        new Uint32Array(params.buffer)[29] = this.brushActive;
+        u32[29] = this.brushActive;
+        params[30] = this.waterThreshold;
+        params[31] = this.brushStrength;
+        params[32] = this.vaporBuoyancy;
+        params[33] = this.vaporDissipation;
+        params[34] = this.renderThreshold;
+        params[35] = this.vaporThreshold;
 
         this.device.queue.writeBuffer(this.paramsBuffer, 0, params);
 
@@ -171,7 +195,7 @@ export class WaterSim {
         enc.copyBufferToBuffer(this.gridB, 0, this.gridA, 0, GRID_W * GRID_H * 32);
 
         let readA = true;
-        for (let i = 0; i < 50; i++) {
+        for (let i = 0; i < this.pressureIterations; i++) {
             const pass = enc.beginComputePass();
             pass.setPipeline(this.pipelines['pressureSolve']!);
             pass.setBindGroup(0, readA ? this.bindGroupA : this.bindGroupB);

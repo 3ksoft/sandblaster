@@ -20,6 +20,17 @@ const SCHEMA = {
   constraintIterations: { label: "Iteracje więzów", type: "number", min: 1, max: 16, step: 1, category: "physics" },
   collisionIterations: { label: "Iteracje kolizji", type: "number", min: 1, max: 8, step: 1, category: "physics" },
   globalDamping: { label: "Tłumienie prędkości", type: "number", min: 0.90, max: 1.0, step: 0.001, category: "physics" },
+  // Water Category
+  waterGravity: { label: "Grawitacja", type: "number", min: -25, max: 0, step: 0.5, category: "water" },
+  waterDensityDissipation: { label: "Tłumienie gęstości", type: "number", min: 0.9, max: 1.0, step: 0.001, category: "water" },
+  waterVelocityDissipation: { label: "Tłumienie prędkości", type: "number", min: 0.9, max: 1.0, step: 0.001, category: "water" },
+  waterPressureIterations: { label: "Iteracje ciśnienia", type: "number", min: 4, max: 80, step: 1, category: "water" },
+  waterBrushStrength: { label: "Siła pędzla", type: "number", min: 5, max: 200, step: 5, category: "water" },
+  waterThreshold: { label: "Próg free-surface", type: "number", min: 0.005, max: 0.2, step: 0.005, category: "water" },
+  waterRenderThreshold: { label: "Próg renderowania", type: "number", min: 0.001, max: 0.1, step: 0.001, category: "water" },
+  waterVaporThreshold: { label: "Próg pary", type: "number", min: 0.0, max: 0.05, step: 0.001, category: "water" },
+  waterVaporBuoyancy: { label: "Wypór pary", type: "number", min: 0, max: 40, step: 1, category: "water" },
+  waterVaporDissipation: { label: "Zanik pary", type: "number", min: 0.9, max: 1.0, step: 0.001, category: "water" },
   // Debug Category
   terrainOpacity: { label: "Przezroczystość terenu", type: "number", min: 0.0, max: 1.0, step: 0.1, category: "debug" },
   showVelocities: { label: "Rysuj wektory prędkości", type: "boolean", category: "debug" },
@@ -40,6 +51,16 @@ const draft = reactive<Record<SchemaKey, any>>({
   constraintIterations: 6,
   collisionIterations: 4,
   globalDamping: 0.995,
+  waterGravity: -9.81,
+  waterDensityDissipation: 1.0,
+  waterVelocityDissipation: 0.995,
+  waterPressureIterations: 50,
+  waterBrushStrength: 60,
+  waterThreshold: 0.02,
+  waterRenderThreshold: 0.004,
+  waterVaporThreshold: 0.006,
+  waterVaporBuoyancy: 8,
+  waterVaporDissipation: 0.985,
   terrainOpacity: 1.0,
   showVelocities: false,
   enableParticleCollisions: false,
@@ -59,6 +80,16 @@ const getActualValues = (): Record<SchemaKey, any> => {
     constraintIterations: props.engine?.params.constraintIterations ?? 6,
     collisionIterations: props.engine?.params.collisionIterations ?? 4,
     globalDamping: props.engine?.params.globalDamping ?? 0.995,
+    waterGravity: props.engine?.water?.gravity ?? -9.81,
+    waterDensityDissipation: props.engine?.water?.densityDissipation ?? 1.0,
+    waterVelocityDissipation: props.engine?.water?.velocityDissipation ?? 0.995,
+    waterPressureIterations: props.engine?.water?.pressureIterations ?? 50,
+    waterBrushStrength: props.engine?.water?.brushStrength ?? 60,
+    waterThreshold: props.engine?.water?.waterThreshold ?? 0.02,
+    waterRenderThreshold: props.engine?.water?.renderThreshold ?? 0.004,
+    waterVaporThreshold: props.engine?.water?.vaporThreshold ?? 0.006,
+    waterVaporBuoyancy: props.engine?.water?.vaporBuoyancy ?? 8,
+    waterVaporDissipation: props.engine?.water?.vaporDissipation ?? 0.985,
     terrainOpacity: props.engine?.renderer.terrainOpacity ?? 1.0,
     showVelocities: props.engine?.renderer.showVelocities ?? false,
     enableParticleCollisions: !!props.engine?.params.enableParticleCollisions,
@@ -77,7 +108,12 @@ const loadActualIntoDraft = () => {
 watch(() => props.engine, loadActualIntoDraft, { immediate: true });
 
 // 3. Dirty Checking
+// Most engine targets (engine.params.*, engine.water.*) are plain class fields, not
+// reactive — mutating them in applyChanges won't invalidate this computed on its own.
+// `rev` is a reactive trigger bumped on apply/cancel so the dirty state re-evaluates.
+const rev = ref(0);
 const isDirty = computed(() => {
+  rev.value;
   const actual = getActualValues();
   return (Object.keys(SCHEMA) as SchemaKey[]).some(key => draft[key] !== actual[key]);
 });
@@ -112,6 +148,21 @@ const applyChanges = () => {
   props.engine.params.collisionIterations = draft.collisionIterations;
   props.engine.params.globalDamping = draft.globalDamping;
 
+  // Commit Water (takes effect next sim step — no rebuild needed)
+  const w = props.engine.water;
+  if (w) {
+    w.gravity = draft.waterGravity;
+    w.densityDissipation = draft.waterDensityDissipation;
+    w.velocityDissipation = draft.waterVelocityDissipation;
+    w.pressureIterations = draft.waterPressureIterations;
+    w.brushStrength = draft.waterBrushStrength;
+    w.waterThreshold = draft.waterThreshold;
+    w.renderThreshold = draft.waterRenderThreshold;
+    w.vaporThreshold = draft.waterVaporThreshold;
+    w.vaporBuoyancy = draft.waterVaporBuoyancy;
+    w.vaporDissipation = draft.waterVaporDissipation;
+  }
+
   // Commit Toggles
   props.engine.renderer.setTerrainOpacity(draft.terrainOpacity);
   props.engine.renderer.showVelocities = draft.showVelocities;
@@ -121,10 +172,13 @@ const applyChanges = () => {
   if (terrainChanged && !resChanged) {
     props.engine.rebuildTerrainMesh();
   }
+
+  rev.value++; // re-evaluate isDirty against the now-committed values
 };
 
 const cancelChanges = () => {
   loadActualIntoDraft();
+  rev.value++;
 };
 
 // Group schema items by category for structured rendering
@@ -132,6 +186,7 @@ const categories = computed(() => {
   const groups: Record<string, { key: SchemaKey; meta: typeof SCHEMA[SchemaKey] }[]> = {
     terrain: [],
     physics: [],
+    water: [],
     debug: []
   };
   for (const [k, meta] of Object.entries(SCHEMA)) {
@@ -142,7 +197,7 @@ const categories = computed(() => {
 });
 
 const categoryLabel = (cat: string) => {
-  return { terrain: 'Generator Terenu', physics: 'Fizyka XPBD', debug: 'Debug i Wizualizacja' }[cat] || cat;
+  return { terrain: 'Generator Terenu', physics: 'Fizyka XPBD', water: 'Symulacja Wody', debug: 'Debug i Wizualizacja' }[cat] || cat;
 };
 </script>
 

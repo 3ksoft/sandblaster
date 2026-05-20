@@ -250,9 +250,6 @@ export class EditorEngine extends AppEngine {
                 m.uvs = Array.from(uvs);
                 m.particleIndices = pIndices;
                 m.constraintIndices = cIndices;
-                if (!m.textureUrl) {
-                    m.textureUrl = '/api/assets/image?name=retro_tech_wood';
-                }
             } else {
                 this.terrainEntity = world.add(markRaw({
                     id: 'mine_terrain_mesh',
@@ -264,7 +261,6 @@ export class EditorEngine extends AppEngine {
                         vertices: Array.from(rawPoints),
                         indices: Array.from(triangles),
                         uvs: Array.from(uvs),
-                        textureUrl: '/api/assets/image?name=retro_tech_wood',
                         particleIndices: pIndices,
                         constraintIndices: cIndices
                     },
