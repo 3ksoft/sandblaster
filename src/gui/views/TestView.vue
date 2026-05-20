@@ -1,17 +1,21 @@
 <script setup lang="ts">
 import { ref, watch, onMounted } from 'vue';
 import { TestHarness, type FixtureResult, type Fixture } from '@/test/TestHarness';
-import { FluidTestHarness, type FluidFixture } from '@/test/FluidTestHarness';
+import { MpmTestHarness, type MpmFixture } from '@/test/MpmTestHarness';
+import { UnifiedTestHarness, type UnifiedFixture } from '@/test/UnifiedTestHarness';
 import * as fixtures from '@/test/fixtures';
-import * as fluidFixtures from '@/test/fluidFixtures';
+import * as mpmFixtures from '@/test/mpmFixtures';
+import * as unifiedFixtures from '@/test/unifiedFixtures';
 
 const ALL_FIXTURES = Object.values(fixtures) as Fixture[];
-const ALL_FLUID_FIXTURES = Object.values(fluidFixtures) as FluidFixture[];
+const ALL_MPM_FIXTURES = Object.values(mpmFixtures) as MpmFixture[];
+const ALL_UNIFIED_FIXTURES = Object.values(unifiedFixtures) as UnifiedFixture[];
 
-// Combined list for display: XPBD fixtures first, then fluid fixtures.
+// Combined list for display: XPBD, then MPM, then unified-engine fixtures.
 const DISPLAY_FIXTURES = [
     ...ALL_FIXTURES.map(f => ({ name: f.name })),
-    ...ALL_FLUID_FIXTURES.map(f => ({ name: f.name })),
+    ...ALL_MPM_FIXTURES.map(f => ({ name: f.name })),
+    ...ALL_UNIFIED_FIXTURES.map(f => ({ name: f.name })),
 ];
 
 const results   = ref<FixtureResult[]>([]);
@@ -36,37 +40,61 @@ async function runAll() {
     running.value = true;
     results.value = [];
     selected.value = null;
-    const total = ALL_FIXTURES.length + ALL_FLUID_FIXTURES.length;
+    const total = ALL_FIXTURES.length + ALL_MPM_FIXTURES.length + ALL_UNIFIED_FIXTURES.length;
     progress.value = { done: 0, total };
+
+    console.log(`[TestView] runAll: ${ALL_FIXTURES.length} xpbd, ${ALL_MPM_FIXTURES.length} mpm, ${ALL_UNIFIED_FIXTURES.length} unified`);
 
     let xpbd: FixtureResult[] = [];
     try {
+        console.log('[TestView] starting XPBD suite');
         const harness = new TestHarness(device.value as any);
         xpbd = await harness.run(ALL_FIXTURES, (done) => {
             progress.value = { done, total };
         });
+        console.log('[TestView] XPBD suite done');
     } catch (e) {
-        // Old XPBD suite blew up — don't let it block the fluid tests.
+        console.error('[TestView] XPBD suite threw:', e);
         xpbd = ALL_FIXTURES.map(f => ({
             name: f.name, passed: false, message: `harness error: ${e}`,
             durationMs: 0, summary: {}, samples: [],
         }));
     }
 
-    let fluid: FixtureResult[] = [];
+    let mpm: FixtureResult[] = [];
     try {
-        const fluidHarness = new FluidTestHarness(device.value as any);
-        fluid = await fluidHarness.run(ALL_FLUID_FIXTURES, (done) => {
+        console.log('[TestView] starting MPM suite');
+        const mpmHarness = new MpmTestHarness(device.value as any);
+        mpm = await mpmHarness.run(ALL_MPM_FIXTURES, (done) => {
             progress.value = { done: ALL_FIXTURES.length + done, total };
         });
+        console.log('[TestView] MPM suite done');
     } catch (e) {
-        fluid = ALL_FLUID_FIXTURES.map(f => ({
+        console.error('[TestView] MPM suite threw:', e);
+        mpm = ALL_MPM_FIXTURES.map(f => ({
             name: f.name, passed: false, message: `harness error: ${e}`,
             durationMs: 0, summary: {}, samples: [],
         }));
     }
 
-    results.value = [...xpbd, ...fluid];
+    let unified: FixtureResult[] = [];
+    try {
+        console.log('[TestView] starting unified suite');
+        const unifiedHarness = new UnifiedTestHarness(device.value as any);
+        unified = await unifiedHarness.run(ALL_UNIFIED_FIXTURES, (done) => {
+            progress.value = { done: ALL_FIXTURES.length + ALL_MPM_FIXTURES.length + done, total };
+        });
+        console.log('[TestView] unified suite done');
+    } catch (e) {
+        console.error('[TestView] unified suite threw:', e);
+        unified = ALL_UNIFIED_FIXTURES.map(f => ({
+            name: f.name, passed: false, message: `harness error: ${e}`,
+            durationMs: 0, summary: {}, samples: [],
+        }));
+    }
+
+    results.value = [...xpbd, ...mpm, ...unified];
+    console.log(`[TestView] runAll complete: ${results.value.length} results`);
     running.value = false;
 }
 

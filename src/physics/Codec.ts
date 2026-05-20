@@ -10,8 +10,6 @@ export const SIZEOF_Query = 32;
 export const SIZEOF_QueryResult = 96;
 export const SIZEOF_SimulationParams = 128;
 
-import type { Particle, Constraint, Obstacle, MpmParticle, Query, QueryResult, SimulationParams } from './Schema';
-
 export function deserializeParticle(view: DataView, offset: number, outObj?: any): Particle {
 	if (!outObj) {
 		return {

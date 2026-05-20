@@ -1,7 +1,7 @@
 import { PhysicsState } from './PhysicsState';
 import { PhysicsQueries } from './PhysicsQueries';
 import { PhysicsUtils } from './PhysicsUtils';
-import { type SimulationParams, MPM_MAX_PARTICLES, MPM_GRID_RES, MAX_COLORS, PARTICLE_STRIDE } from './types';
+import { type SimulationParams, MPM_MAX_PARTICLES, MPM_GRID_RES, MPM_DOMAIN, MAX_COLORS, PARTICLE_STRIDE } from './types';
 export * from './types';
 import { shaderCode } from './wgsl';
 import type { Vec2 } from '@/core/types';
@@ -28,6 +28,7 @@ export class Physics {
     queryResultBuffer!: GPUBuffer;
     queryStagingBuffer!: GPUBuffer;
     physicsDataBuffer!: GPUBuffer;
+    private mpmUploadedCount = 0; // how many MPM particles the GPU already holds (incremental upload)
 
     paramsBuffers: GPUBuffer[] = [];
     bindGroups: GPUBindGroup[] = [];
@@ -105,7 +106,7 @@ export class Physics {
         this.physicsDataBuffer = this.device.createBuffer({
             label: 'Physics_Data',
             size: 458752 + MPM_MAX_PARTICLES * 88,
-            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
+            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC
         });
 
         const bgl = this.device.createBindGroupLayout({
@@ -184,8 +185,22 @@ export class Physics {
         this.device.queue.writeBuffer(this.particleBuffer, 0, this.state.particlesBuffer);
         this.device.queue.writeBuffer(this.constraintBuffer, 0, this.state.constraintsBuffer);
         this.device.queue.writeBuffer(this.obstacleBuffer, 0, this.state.obstaclesBuffer);
-        if (this.state.numMpmParticles > 0) {
-            this.device.queue.writeBuffer(this.physicsDataBuffer, 458752, this.state.mpmParticlesBuffer, 0, this.state.numMpmParticles * 88);
+        // MPM particles are GPU-authoritative once uploaded (g2p mutates them on-device).
+        // Only upload NEWLY spawned particles — re-uploading the whole CPU mirror every
+        // frame would overwrite the GPU's integration and freeze the sim.
+        if (this.state.numMpmParticles < this.mpmUploadedCount) {
+            // count shrank (cleared) — re-sync from the start
+            this.mpmUploadedCount = 0;
+        }
+        if (this.state.numMpmParticles > this.mpmUploadedCount) {
+            const start = this.mpmUploadedCount;
+            const count = this.state.numMpmParticles - start;
+            // MpmParticle stride is 80 bytes (SIZEOF_MpmParticle), NOT 88 — both the CPU
+            // mirror and the GPU struct are 80-packed. Using 88 here misaligns every
+            // uploaded batch and feeds garbage fields to the solver.
+            const STRIDE = 80;
+            this.device.queue.writeBuffer(this.physicsDataBuffer, 458752 + start * STRIDE, this.state.mpmParticlesBuffer, start * STRIDE, count * STRIDE);
+            this.mpmUploadedCount = this.state.numMpmParticles;
         }
 
         const pDispatch = Math.max(1, Math.ceil((this.state.highestParticleIdx + 1) / 64));
@@ -206,10 +221,10 @@ export class Physics {
                 isPaused: params.isPaused ? 1 : 0,
                 phase: ph,
                 numCommands: 0,
-                domainOffset: [-16.0, -16.0],
+                domainOffset: [-MPM_DOMAIN / 2, -MPM_DOMAIN / 2],
                 numQueries: 0,
-                mpm_dx: 32.0 / MPM_GRID_RES,
-                mpm_invDx: MPM_GRID_RES / 32.0,
+                mpm_dx: MPM_DOMAIN / MPM_GRID_RES,
+                mpm_invDx: MPM_GRID_RES / MPM_DOMAIN,
                 mpm_gridRes: MPM_GRID_RES,
                 mpm_numParticles: this.state.numMpmParticles,
                 eraseActive: this.state.eraseActive ? 1 : 0,
@@ -250,12 +265,10 @@ export class Physics {
                 pMpmClear.dispatchWorkgroups(gridDispatch);
                 pMpmClear.end();
 
-                const pMpmCpl = enc.beginComputePass();
-                pMpmCpl.setBindGroup(0, this.bindGroups[0]!);
-                pMpmCpl.setPipeline(this.pipelines['coupled_collision']!);
-                pMpmCpl.dispatchWorkgroups(mpmDispatch);
-                pMpmCpl.end();
-                
+                // coupled_collision (MPM↔XPBD) disabled: it walks the XPBD spatial-hash
+                // linked list (`while curr >= 0`), which hangs the GPU when that grid isn't
+                // populated (e.g. no XPBD particles), and injected spurious forces in-app.
+                // Terrain collision will be done directly against the terrain bitmap instead.
 
                 const pMpmP2G = enc.beginComputePass();
                 pMpmP2G.setBindGroup(0, this.bindGroups[0]!);

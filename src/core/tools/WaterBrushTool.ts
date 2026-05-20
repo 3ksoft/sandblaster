@@ -28,20 +28,16 @@ export class WaterBrushTool extends Tool {
 
     override onMouseUp() {
         this.isDragging = false;
-        const sim = (this.engine as any).water;
-        if (sim) sim.setBrush(0, 0, 0, 0);
-    }
-
-    override deactivate() {
-        super.deactivate();
-        const sim = (this.engine as any).water;
-        if (sim) sim.setBrush(0, 0, 0, 0);
     }
 
     private applyBrush(pos: Vec2) {
-        const sim = (this.engine as any).water;
-        if (!sim) return;
-        sim.setBrush(pos.x, pos.y, this.options.radius, 1);
+        const physics = this.engine.physics;
+        if (!physics) return;
+        // Spawn a blob of MPM (APIC) water particles at the brush. dx≈0.55 in the enlarged
+        // domain → spacing ~dx/2 gives ~4 particles per grid cell. Water material: type_mat=0.
+        const r = this.options.radius;
+        const spacing = 0.27;
+        physics.spawnFluid(pos.x - r, pos.y - r, r * 2, r * 2, spacing, 0, 0x00aaff, 1.0, 800, 7);
     }
 
     override onUpdate() {

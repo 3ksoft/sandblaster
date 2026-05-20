@@ -35,6 +35,16 @@ fn mpm_p2g(@builtin(global_invocation_id) id: vec3<u32>) {
     let invDx = params.mpm_invDx;
     let dx = params.mpm_dx;
     let domain_offset = params.domainOffset;
+
+    // Zabezpieczenie cząstek przed wyjściem poza bezpieczny obszar interpolacji B-spline
+    let margin = 2.0 * dx;
+    let min_x = domain_offset.x + margin;
+    let max_x = domain_offset.x + f32(gridRes) * dx - margin;
+    let min_y = domain_offset.y + margin;
+    let max_y = domain_offset.y + f32(gridRes) * dx - margin;
+    pt.pos.x = clamp(pt.pos.x, min_x, max_x);
+    pt.pos.y = clamp(pt.pos.y, min_y, max_y);
+
     let base_x = clamp(i32((pt.pos.x - domain_offset.x) * invDx - 0.5), 0, gridRes - 3);
     let base_y = clamp(i32((pt.pos.y - domain_offset.y) * invDx - 0.5), 0, gridRes - 3);
     let fx = (pt.pos.x - domain_offset.x) * invDx - f32(base_x);
@@ -45,12 +55,17 @@ fn mpm_p2g(@builtin(global_invocation_id) id: vec3<u32>) {
     var buoyancy_impulse = 0.0;
     if (pt.type_mat == 0u || pt.type_mat == 1u) {
         let J_clamp = clamp(pt.J, 0.1, 2.0);
-        let pressure = pt.bulkModulus * (pow(J_clamp, -pt.gamma) - 1.0);
+        // Cap the EOS pressure: with gamma=7 a transient over-compression (J→0.5) sends
+        // pressure to ~1e5 and at the J=0.1 clamp to ~1e9, which launches particles
+        // ("explosion" when water slams into the floor after a tall fall). Capping at a
+        // few × bulkModulus keeps incompressible feel at normal compression but bounds the spike.
+        var pressure = pt.bulkModulus * (pow(J_clamp, -pt.gamma) - 1.0);
+        pressure = clamp(pressure, -pt.bulkModulus, pt.bulkModulus * 5.0);
         let volDt = params.dt * 4.0 * invDx * invDx * pt.volume;
         stress00 = volDt * pressure;
         stress11 = volDt * pressure;
 
-        // Artificial Buoyancy for Oil
+        // Sztuczna pływalność dla ropy
         if (pt.type_mat == 1u && pt.J < 1.0) {
             let up_accel = min((1.0 - pt.J) * 150.0, 18.0);
             buoyancy_impulse = up_accel * pt.mass * params.dt;
@@ -115,6 +130,16 @@ fn mpm_g2p(@builtin(global_invocation_id) id: vec3<u32>) {
     let invDx = params.mpm_invDx;
     let dx = params.mpm_dx;
     let domain_offset = params.domainOffset;
+
+    // Zabezpieczenie przed ekstrapolacją na granicach siatki wejściowej
+    let margin = 2.0 * dx;
+    let min_x = domain_offset.x + margin;
+    let max_x = domain_offset.x + f32(gridRes) * dx - margin;
+    let min_y = domain_offset.y + margin;
+    let max_y = domain_offset.y + f32(gridRes) * dx - margin;
+    pt.pos.x = clamp(pt.pos.x, min_x, max_x);
+    pt.pos.y = clamp(pt.pos.y, min_y, max_y);
+
     let base_x = clamp(i32((pt.pos.x - domain_offset.x) * invDx - 0.5), 0, gridRes - 3);
     let base_y = clamp(i32((pt.pos.y - domain_offset.y) * invDx - 0.5), 0, gridRes - 3);
     let fx = (pt.pos.x - domain_offset.x) * invDx - f32(base_x);
@@ -142,9 +167,41 @@ fn mpm_g2p(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     var blend = select(1.0, 0.01, pt.type_mat == 1u); // 99% numerycznej lepkosci (PIC) dla ropy
     pt.vel = vec2<f32>(new_vx, new_vy);
+
+    // CFL velocity clamp: never let a particle cross more than ~0.4 cell per substep.
+    // A tall free fall + EOS pressure spikes can otherwise rocket particles fast enough
+    // that the next P2G scatters them across the grid and the whole sim diverges.
+    // Scale the affine velocity field (C) by the same factor to stay consistent.
+    let maxV = 0.4 * dx / params.dt;
+    let spd = length(pt.vel);
+    if (spd > maxV) {
+        let velScale = maxV / spd;
+        pt.vel = pt.vel * velScale;
+        blend = blend * velScale;
+    }
+
     pt.C0 = vec2<f32>(c00 * blend, c01 * blend);
     pt.C1 = vec2<f32>(c10 * blend, c11 * blend);
     pt.pos += pt.vel * params.dt;
+
+    // Bezpośredni twardy "bounce" / zatrzymanie na granicach samej siatki MPM w fazie adwekcji cząstek
+    if (pt.pos.x < min_x) {
+        pt.pos.x = min_x;
+        pt.vel.x = max(0.0, pt.vel.x) * -0.5;
+    }
+    if (pt.pos.x > max_x) {
+        pt.pos.x = max_x;
+        pt.vel.x = min(0.0, pt.vel.x) * -0.5;
+    }
+    if (pt.pos.y < min_y) {
+        pt.pos.y = min_y;
+        pt.vel.y = max(0.0, pt.vel.y) * -0.5;
+    }
+    if (pt.pos.y > max_y) {
+        pt.pos.y = max_y;
+        pt.vel.y = min(0.0, pt.vel.y) * -0.5;
+    }
+
     var minD = 1000.0; var bestN = vec2<f32>(0.0, 1.0);
     for (var i = 0u; i < params.numObstacles; i++) {
         let info = getSDFInfo(pt.pos, obstacles[i]);
