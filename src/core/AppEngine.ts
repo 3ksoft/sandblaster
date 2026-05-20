@@ -3,8 +3,6 @@ import { CONSTRAINT_STRIDE } from '../physics/types';
 import { BOUNDS, PHYSICS_CONFIG } from './constants';
 import { world, type Entity } from './ecs';
 import { Renderer } from '../render/Renderer';
-import { WaterSim } from './WaterSim';
-import { GasSim } from './GasSim';
 
 /**
  * AppEngine handles the main loop, GPU physics stepping, and CPU-GPU synchronization.
@@ -14,8 +12,6 @@ export class AppEngine {
     device!: GPUDevice;
     renderer!: Renderer;
     physics!: Physics;
-    water!: WaterSim;
-    gas!: GasSim;
 
     alive = true;
     isPaused = true;
@@ -81,14 +77,6 @@ export class AppEngine {
         
         this.renderer = new Renderer(this.device, this.canvas);
         await this.renderer.init(this.physics);
-
-        this.water = new WaterSim(this.device);
-        await this.water.init(this.renderer.format, this.renderer.vpBuffer);
-        this.renderer.water = this.water;
-
-        this.gas = new GasSim(this.device);
-        await this.gas.init(this.renderer.format, this.renderer.vpBuffer);
-        this.renderer.gas = this.gas;
 
         (window as any).engine = this;
         this.animate();
@@ -272,7 +260,7 @@ export class AppEngine {
     }
 
     private syncFromGPU() {
-        if(this.frameCount % 30 !== 0) return // sync gui, every 1/2 second
+        if(this.frameCount % 30 !== 0) return
 
         for (const ent of world.entities.filter(e => e.physicsParticle && e.pos)) {
             const p = this.physics.getParticle(ent.physicsParticle!.index);
@@ -300,7 +288,7 @@ export class AppEngine {
 
         const now = performance.now();
         let frameTime = (now - this.lastTime) / 1000;
-        if (frameTime > 0.25) frameTime = 0.25; // Prevents spiral of death
+        if (frameTime > 0.25) frameTime = 0.25; 
         this.lastTime = now;
         this.accumulator += frameTime;
 
@@ -330,25 +318,6 @@ export class AppEngine {
         
         this.physics.updateQueries(this.params);
 
-        // terrainCanvas lives on EditorEngine; it isn't populated until after
-        // super.init() returns, so the first few animate ticks can fire before it
-        // exists. Skip the texture upload until the subclass is ready.
-        const terrainCanvas = (this as any).terrainCanvas as OffscreenCanvas | undefined;
-
-        if (this.water && this.renderer && terrainCanvas) {
-            this.water.updateTerrainTexture(terrainCanvas);
-            if (!this.isPaused) {
-                this.water.step(this.renderer.lastVP);
-            }
-        }
-
-        if (this.gas && this.renderer && terrainCanvas) {
-            this.gas.updateTerrainTexture(terrainCanvas);
-            if (!this.isPaused) {
-                this.gas.step(this.renderer.lastVP);
-            }
-        }
-
         if (!this.isPaused) {
             for (const ent of world.entities.filter(e => e.fluidEmitter && e.pos)) {
                 const em = ent.fluidEmitter!;
@@ -361,7 +330,6 @@ export class AppEngine {
             }
         }
 
-        // Draw Gizmos for interactive entities that have no physical body but should be visible
         for (const ent of world.entities.filter(e => e.fluidEmitter && e.pos)) {
             const color = ent.fluidEmitter!.mode === 'emitter' ? "rgba(0, 153, 255, 0.3)" : "rgba(255, 51, 51, 0.3)";
             const radius = ent.fluidEmitter!.radius || 1.0;

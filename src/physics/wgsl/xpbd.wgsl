@@ -200,13 +200,15 @@ fn solveCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
             
             if (dp_t_len > 1e-6) {
                 let friction_max = p.friction * depth;
+                // Relax friction correction across loop iterations to prevent torque-pumping oscillations
+                let relaxation = 0.25;
                 
                 if (dp_t_len < friction_max) {
                     // Static friction
-                    p.pos -= dp_t; 
+                    p.pos -= dp_t * relaxation; 
                 } else {
                     // Kinetic friction
-                    p.pos -= (dp_t / dp_t_len) * friction_max; 
+                    p.pos -= (dp_t / dp_t_len) * friction_max * relaxation; 
                 }
             }
 

@@ -5,15 +5,9 @@ export const MAX_QUERIES = 128;
 export const MPM_MAX_PARTICLES = 30000;
 export const MPM_GRID_RES = 128;
 
-// --- Unified engine (target architecture) ---
-// 1 unit = 1 m², Profile A. Shared Eulerian GridCell grid (water MAC + gas + thermo).
-export const UNIFIED_GRID_W = 256;
-export const UNIFIED_GRID_H = 512;
-export const UNIFIED_CELL_M = 1; // metres per cell
 // MPM simulation domain size in world units (square). Must cover the world BOUNDS
-// (24×70) so fluid works everywhere; we use the larger dimension. Grid stays
-// MPM_GRID_RES² cells, so enlarging the domain only coarsens dx (no buffer change).
-export const MPM_DOMAIN = 70;
+// (51.2×102.4) so fluid works everywhere; we use the larger dimension.
+export const MPM_DOMAIN = 103;
 
 export const MAX_COLORS = 32;
 

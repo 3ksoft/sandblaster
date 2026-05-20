@@ -6,8 +6,13 @@ const MPM_OFFSET = 458752;     // byte offset of mpm_particles inside physicsDat
 const MPM_STRIDE = 80;         // SIZEOF_MpmParticle
 const FLOATS = MPM_STRIDE / 4; // 20 floats per particle
 
-// Float offsets within an MpmParticle (schema: pos, vel, C0, C1, F0, F1, mass, volume, type_mat, J, ...)
-const O_POSX = 0, O_POSY = 1, O_VELX = 2, O_VELY = 3, O_MASS = 12, O_J = 15;
+// Float offsets within an MpmParticle (matching auto-generated gpu.md layout exactly)
+const O_POSX = 8;   // pos is at offset 32 bytes = float index 8
+const O_POSY = 9;
+const O_VELX = 10;  // vel is at offset 40 bytes = float index 10
+const O_VELY = 11;
+const O_MASS = 16;  // mass is at offset 64 bytes = float index 16
+const O_J = 12;     // J is at offset 48 bytes = float index 12
 
 export interface MpmParticleView {
     x: number; y: number; vx: number; vy: number; mass: number; j: number;
@@ -16,6 +21,8 @@ export interface MpmParticleView {
 export interface MpmFixture {
     name: string;
     frames: number;
+    gravity?: [number, number];
+    params?: Record<string, any>;
     setup: (physics: Physics) => void;
     collect: (particles: MpmParticleView[], frame: number) => Omit<FrameMetrics, 'frame'>;
     assert?: (samples: FrameMetrics[]) => string | null;
@@ -80,6 +87,25 @@ export class MpmTestHarness {
         return out;
     }
 
+    private async debugSolid(physics: Physics) {
+        const GRID = 128;
+        const SOLID_OFFSET = 458752 + 30000 * 80 + GRID * GRID * 12; // after xpbd_forces + mpm_particles + mpm_grid
+        const bytes = GRID * GRID * 4;
+        const stg = this.device.createBuffer({ size: bytes, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+        const enc = this.device.createCommandEncoder();
+        enc.copyBufferToBuffer(physics.physicsDataBuffer, SOLID_OFFSET, stg, 0, bytes);
+        this.device.queue.submit([enc.finish()]);
+        await this.device.queue.onSubmittedWorkDone();
+        await stg.mapAsync(GPUMapMode.READ);
+        const f32 = new Float32Array(stg.getMappedRange().slice(0));
+        stg.unmap(); stg.destroy();
+        let solid = 0, minR = 1e9, maxR = -1, minC = 1e9, maxC = -1;
+        for (let i = 0; i < f32.length; i++) {
+            if (f32[i]! < 0.5) { solid++; const r = Math.floor(i / GRID), c = i % GRID; minR = Math.min(minR, r); maxR = Math.max(maxR, r); minC = Math.min(minC, c); maxC = Math.max(maxC, c); }
+        }
+        console.log(`DIAG mpm_solid: ${solid} solid cells, rows[${minR}..${maxR}] cols[${minC}..${maxC}]`);
+    }
+
     private async runOne(fixture: MpmFixture): Promise<FixtureResult> {
         console.log(`[MPM]   init Physics…`);
         const physics = new Physics(this.device);
@@ -96,6 +122,8 @@ export class MpmTestHarness {
 
         const summary: Record<string, number> = { particles: count };
         const params = baseParams();
+        if (fixture.gravity) params.gravity = new Float32Array(fixture.gravity);
+        if (fixture.params) Object.assign(params, fixture.params);
         const samples: FrameMetrics[] = [];
         const t0 = performance.now();
 
@@ -103,6 +131,7 @@ export class MpmTestHarness {
             physics.step(params);
             const parts = await this.readMpm(physics, staging, count);
             samples.push({ frame: f, ...fixture.collect(parts, f) });
+            if (f === 1) await this.debugSolid(physics);
         }
 
         const durationMs = performance.now() - t0;

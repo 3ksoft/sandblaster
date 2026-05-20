@@ -122,7 +122,7 @@ export function extractMeshFromImageData(imgData: ImageData, maskData?: ImageDat
     }
 
     const contourGenerator = contours().size([width, height]);
-    const contourData = contourGenerator.contour(gridValues, 0);
+    const contourData = contourGenerator.contour(Array.from(gridValues), 0);
 
     type RingWithArea = { ring: Vec2[]; absArea: number };
     const outers: RingWithArea[] = [];

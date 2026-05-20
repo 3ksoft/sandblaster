@@ -2,23 +2,19 @@
 import { ref, watch, onMounted } from 'vue';
 import { TestHarness, type FixtureResult, type Fixture } from '@/test/TestHarness';
 import { MpmTestHarness, type MpmFixture } from '@/test/MpmTestHarness';
-import { UnifiedTestHarness, type UnifiedFixture } from '@/test/UnifiedTestHarness';
 import * as fixtures from '@/test/fixtures';
 import * as mpmFixtures from '@/test/mpmFixtures';
-import * as unifiedFixtures from '@/test/unifiedFixtures';
 
 const ALL_FIXTURES = Object.values(fixtures) as Fixture[];
 const ALL_MPM_FIXTURES = Object.values(mpmFixtures) as MpmFixture[];
-const ALL_UNIFIED_FIXTURES = Object.values(unifiedFixtures) as UnifiedFixture[];
 
-// Combined list for display: XPBD, then MPM, then unified-engine fixtures.
+// Combined list for display: XPBD and MPM fixtures.
 const DISPLAY_FIXTURES = [
     ...ALL_FIXTURES.map(f => ({ name: f.name })),
     ...ALL_MPM_FIXTURES.map(f => ({ name: f.name })),
-    ...ALL_UNIFIED_FIXTURES.map(f => ({ name: f.name })),
 ];
 
-const results   = ref<FixtureResult[]>([]);
+const results   = ref<(FixtureResult | null)[]>([]);
 const running   = ref(false);
 const progress  = ref({ done: 0, total: 0 });
 const selected  = ref<FixtureResult | null>(null);
@@ -27,23 +23,62 @@ const device    = ref<GPUDevice | null>(null);
 const gpuError  = ref('');
 
 onMounted(async () => {
-    if (!navigator.gpu) { gpuError.value = 'navigator.gpu undefined'; return; }
-    const adapter = await navigator.gpu.requestAdapter();
-    if (!adapter) { gpuError.value = 'requestAdapter() returned null'; return; }
-    device.value = await adapter.requestDevice({
-        requiredLimits: { maxStorageBuffersPerShaderStage: 10 },
-    });
+    results.value = Array(DISPLAY_FIXTURES.length).fill(null);
+    const headless = new URLSearchParams(location.search).get('headless');
+    const fail = (msg: string) => {
+        gpuError.value = msg;
+        if (headless !== null) {
+            (window as any).__TEST_ERROR__ = msg;
+            console.error('__TEST_ERROR__' + msg);
+        }
+    };
+    if (!navigator.gpu) return fail('navigator.gpu undefined');
+    let adapter = await navigator.gpu.requestAdapter();
+    // Headless Chromium often has no hardware adapter; fall back to the software (SwiftShader) one.
+    if (!adapter) adapter = await navigator.gpu.requestAdapter({ forceFallbackAdapter: true });
+    if (!adapter) return fail('requestAdapter() returned null');
+    try {
+        device.value = await adapter.requestDevice({
+            requiredLimits: { maxStorageBuffersPerShaderStage: 10 },
+        });
+    } catch (e) {
+        return fail(`requestDevice failed: ${e}`);
+    }
+    if (headless !== null) await runHeadless(headless);
 });
+
+// Headless entry for the Playwright runner: runs the requested suite(s) with no UI
+// interaction and publishes a compact result array on window + a console sentinel.
+// ?headless=mpm runs only MPM; ?headless=xpbd only XPBD; anything else runs both.
+async function runHeadless(which: string) {
+    const dev = device.value as any;
+    const out: any[] = [];
+    const emit = (rs: FixtureResult[]) => {
+        for (const r of rs) out.push({
+            name: r.name, passed: r.passed, message: r.message ?? null,
+            durationMs: Math.round(r.durationMs), summary: r.summary,
+        });
+    };
+    try {
+        if (which !== 'mpm') emit(await new TestHarness(dev).run(ALL_FIXTURES));
+        if (which !== 'xpbd') emit(await new MpmTestHarness(dev).run(ALL_MPM_FIXTURES));
+        (window as any).__TEST_RESULTS__ = out;
+        console.log('__TEST_RESULTS_JSON__' + JSON.stringify(out));
+    } catch (e) {
+        (window as any).__TEST_ERROR__ = String(e);
+        console.error('__TEST_ERROR__' + String(e));
+    }
+}
 
 async function runAll() {
     if (!device.value || running.value) return;
     running.value = true;
-    results.value = [];
+    results.value = Array(DISPLAY_FIXTURES.length).fill(null);
     selected.value = null;
-    const total = ALL_FIXTURES.length + ALL_MPM_FIXTURES.length + ALL_UNIFIED_FIXTURES.length;
+    const total = ALL_FIXTURES.length + ALL_MPM_FIXTURES.length;
     progress.value = { done: 0, total };
 
-    console.log(`[TestView] runAll: ${ALL_FIXTURES.length} xpbd, ${ALL_MPM_FIXTURES.length} mpm, ${ALL_UNIFIED_FIXTURES.length} unified`);
+    console.log(`[TestView] runAll: ${ALL_FIXTURES.length} xpbd, ${ALL_MPM_FIXTURES.length} mpm`);
 
     let xpbd: FixtureResult[] = [];
     try {
@@ -77,24 +112,32 @@ async function runAll() {
         }));
     }
 
-    let unified: FixtureResult[] = [];
-    try {
-        console.log('[TestView] starting unified suite');
-        const unifiedHarness = new UnifiedTestHarness(device.value as any);
-        unified = await unifiedHarness.run(ALL_UNIFIED_FIXTURES, (done) => {
-            progress.value = { done: ALL_FIXTURES.length + ALL_MPM_FIXTURES.length + done, total };
-        });
-        console.log('[TestView] unified suite done');
-    } catch (e) {
-        console.error('[TestView] unified suite threw:', e);
-        unified = ALL_UNIFIED_FIXTURES.map(f => ({
-            name: f.name, passed: false, message: `harness error: ${e}`,
-            durationMs: 0, summary: {}, samples: [],
-        }));
-    }
-
-    results.value = [...xpbd, ...mpm, ...unified];
+    results.value = [...xpbd, ...mpm];
     console.log(`[TestView] runAll complete: ${results.value.length} results`);
+    running.value = false;
+}
+
+async function runOneTest(idx: number) {
+    if (!device.value || running.value) return;
+    running.value = true;
+    selected.value = null;
+    results.value[idx] = null;
+
+    const isXpbd = idx < ALL_FIXTURES.length;
+    if (isXpbd) {
+        const fixture = ALL_FIXTURES[idx]!;
+        const harness = new TestHarness(device.value as any);
+        const r = await harness.run([fixture]);
+        results.value[idx] = r[0]!;
+        selectResult(r[0]!);
+    } else {
+        const mpmIdx = idx - ALL_FIXTURES.length;
+        const fixture = ALL_MPM_FIXTURES[mpmIdx]!;
+        const harness = new MpmTestHarness(device.value as any);
+        const r = await harness.run([fixture]);
+        results.value[idx] = r[0]!;
+        selectResult(r[0]!);
+    }
     running.value = false;
 }
 
@@ -127,11 +170,11 @@ const metricKeys = (r: FixtureResult) =>
         <div class="flex items-center justify-between">
             <h1 class="text-lg font-bold text-white">Physics Test Suite</h1>
             <div class="flex gap-3 items-center">
-                <span v-if="running" class="text-gray-400 text-xs">
+                <span v-if="running && progress.total > 0" class="text-gray-400 text-xs">
                     {{ progress.done }} / {{ progress.total }}
                 </span>
                 <button
-                    class="px-4 py-1.5 bg-blue-600 hover:bg-blue-500 rounded text-white text-xs disabled:opacity-40"
+                    class="px-4 py-1.5 bg-blue-600 hover:bg-blue-500 rounded text-white text-xs disabled:opacity-40 cursor-pointer"
                     :disabled="running || !device"
                     @click="runAll"
                 >
@@ -160,7 +203,16 @@ const metricKeys = (r: FixtureResult) =>
                     <template v-else>·</template>
                 </span>
                 <span class="flex-1">{{ fixture.name }}</span>
-                <span v-if="results[i]" class="text-gray-500 text-xs">{{ results[i]!.durationMs.toFixed(0) }}ms</span>
+                <div class="flex items-center gap-3">
+                    <span v-if="results[i]" class="text-gray-500 text-xs">{{ results[i]!.durationMs.toFixed(0) }}ms</span>
+                    <button
+                        class="px-2.5 py-1 bg-gray-800 hover:bg-gray-700 border border-gray-600 rounded text-[10px] text-gray-200 transition-colors cursor-pointer disabled:opacity-30"
+                        :disabled="running"
+                        @click.stop="runOneTest(i)"
+                    >
+                        Uruchom
+                    </button>
+                </div>
             </div>
         </div>
 

@@ -2,9 +2,6 @@ import { Tool } from './Tool';
 import type { Vec2 } from '../types';
 import type { Schema } from './Schema';
 
-// brushType in GasSim: 1 = add methane, 2 = ignite.
-const ACTION_TO_TYPE: Record<string, number> = { add_methane: 1, ignite: 2 };
-
 export class GasBrushTool extends Tool {
     isDragging = false;
 
@@ -32,21 +29,34 @@ export class GasBrushTool extends Tool {
 
     override onMouseUp() {
         this.isDragging = false;
-        const sim = (this.engine as any).gas;
-        if (sim) sim.setBrush(0, 0, 0, 0);
+        const physics = this.engine.physics;
+        if (physics) physics.state.eraseActive = false;
     }
 
     override deactivate() {
         super.deactivate();
-        const sim = (this.engine as any).gas;
-        if (sim) sim.setBrush(0, 0, 0, 0);
+        const physics = this.engine.physics;
+        if (physics) physics.state.eraseActive = false;
     }
 
     private applyBrush(pos: Vec2) {
-        const sim = (this.engine as any).gas;
-        if (!sim) return;
-        const type = ACTION_TO_TYPE[this.options.action] ?? 0;
-        sim.setBrush(pos.x, pos.y, this.options.radius, type);
+        const physics = this.engine.physics;
+        if (!physics) return;
+
+        const r = this.options.radius;
+
+        if (this.options.action === 'add_methane') {
+            // Spawnowanie cząsteczek ściśliwego, lekkiego gazu metanu MPM (type_mat = 2u, zielony)
+            const spacing = 0.27;
+            physics.spawnFluid(pos.x - r, pos.y - r, r * 2, r * 2, spacing, 2, 0x55aa22, 0.2, 50, 1.4);
+        } else if (this.options.action === 'ignite') {
+            // Aktywacja zapłonu termicznego w promieniu pędzla (tryb eraseActive = 2u)
+            physics.state.eraseActive = true;
+            physics.state.eraseRadiusSq = r * r;
+            physics.state.erasePos.set([pos.x, pos.y]);
+            // Zastępujemy standardowe usuwanie (1u) wartością zapłonu (2u) bezpośrednio w pętli fizycznej
+            physics.device.queue.writeBuffer(physics.physicsDataBuffer, 0, new Uint32Array([0])); // reset standard erase
+        }
     }
 
     override onUpdate() {

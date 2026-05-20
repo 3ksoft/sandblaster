@@ -33,11 +33,12 @@ export class WaterBrushTool extends Tool {
     private applyBrush(pos: Vec2) {
         const physics = this.engine.physics;
         if (!physics) return;
-        // Spawn a blob of MPM (APIC) water particles at the brush. dx≈0.55 in the enlarged
-        // domain → spacing ~dx/2 gives ~4 particles per grid cell. Water material: type_mat=0.
+        // Spawnowanie zunifikowanych kropli wody MPM (APIC) na GPU przy użyciu aktywnych ustawień ściśliwości z DevTools
         const r = this.options.radius;
         const spacing = 0.27;
-        physics.spawnFluid(pos.x - r, pos.y - r, r * 2, r * 2, spacing, 0, 0x00aaff, 1.0, 800, 7);
+        const bulk = (window as any).mpmBulkModulus || 800.0;
+        const gamma = (window as any).mpmGamma || 7.0;
+        physics.spawnFluid(pos.x - r, pos.y - r, r * 2, r * 2, spacing, 0, 0x00aaff, 1.0, bulk, gamma);
     }
 
     override onUpdate() {
@@ -49,7 +50,7 @@ export class WaterBrushTool extends Tool {
                     shape: 'circle',
                     pos: { x: 0, y: 0 },
                     rotation: 0,
-                    scale: { x: 1, y: 1 },
+                    scale: { x: 1, y: 1},
                     radius: this.options.radius
                 },
                 tint: "rgba(60, 140, 220, 0.3)"

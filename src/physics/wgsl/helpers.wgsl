@@ -3,15 +3,34 @@
 // ==========================================
 
 struct MpmGridNode {
-    mass: atomic<i32>,
-    velX: atomic<i32>,
-    velY: atomic<i32>,
+    mass: atomic<u32>,
+    velX: atomic<u32>,
+    velY: atomic<u32>,
 };
+
+fn atomicAddF32(addr: ptr<storage, atomic<u32>, read_write>, val: f32) {
+    var old_val = atomicLoad(addr);
+    loop {
+        let old_float = bitcast<f32>(old_val);
+        let new_float = old_float + val;
+        let new_uint  = bitcast<u32>(new_float);
+        
+        let res = atomicCompareExchangeWeak(addr, old_val, new_uint);
+        if (res.exchanged) {
+            break;
+        }
+        old_val = res.old_value;
+    }
+}
 
 struct PhysicsData {
     xpbd_forces: array<atomic<i32>, 114688>,
     mpm_particles: array<MpmParticle, 30000>,
+    // NOTE: both arrays must equal MPM_GRID_RES² (constants in src/physics/types.ts).
+    // WGSL array sizes are compile-time constants, so they cannot read the uniform —
+    // keep them in sync by hand. Physics.ts asserts this at init. Currently 128² = 16384.
     mpm_grid: array<MpmGridNode, 16384>,
+    mpm_solid: array<f32, 16384>,
 };
 
 @group(0) @binding(0) var<storage, read_write> particles: array<Particle>;
@@ -26,7 +45,7 @@ struct PhysicsData {
 @group(0) @binding(9) var<storage, read> particlesSnap: array<Particle>;
 @group(0) @binding(10) var<storage, read_write> physics_data: PhysicsData;
 
-const MPM_FP_SCALE: f32 = 1000.0;
+const MPM_FP_SCALE: f32 = 1048576.0;
 
 // ==========================================
 // HELPER FUNCTIONS

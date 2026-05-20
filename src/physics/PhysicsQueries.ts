@@ -60,7 +60,6 @@ export class PhysicsQueries {
                 origin: [b.origin[0]!, b.origin[1]!],
                 dir_or_radius: [b.dirOrRadius[0]!, b.dirOrRadius[1]!],
                 maxDist: b.maxDist,
-                pad: [0, 0, 0]
             }, qView, i * 64);
         }
 

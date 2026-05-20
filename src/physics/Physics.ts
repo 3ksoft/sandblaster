@@ -5,7 +5,7 @@ import { type SimulationParams, MPM_MAX_PARTICLES, MPM_GRID_RES, MPM_DOMAIN, MAX
 export * from './types';
 import { shaderCode } from './wgsl';
 import type { Vec2 } from '@/core/types';
-import { deserializeParticle, deserializeConstraint, serializeSimulationParams } from './Codec';
+import { deserializeParticle, deserializeConstraint, serializeSimulationParams, SIZEOF_MpmParticle } from './Codec';
 
 export class Physics {
     device: GPUDevice;
@@ -28,7 +28,7 @@ export class Physics {
     queryResultBuffer!: GPUBuffer;
     queryStagingBuffer!: GPUBuffer;
     physicsDataBuffer!: GPUBuffer;
-    private mpmUploadedCount = 0; // how many MPM particles the GPU already holds (incremental upload)
+    private mpmUploadedCount = 0; 
 
     paramsBuffers: GPUBuffer[] = [];
     bindGroups: GPUBindGroup[] = [];
@@ -89,12 +89,12 @@ export class Physics {
         });
 
         this.queryBuffer = this.device.createBuffer({
-            size: 128 * 64, // MAX_QUERIES * 64
+            size: 128 * 64, 
             usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
         });
 
         this.queryResultBuffer = this.device.createBuffer({
-            size: 128 * 104, // MAX_QUERIES * 104
+            size: 128 * 104, 
             usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC
         });
 
@@ -103,26 +103,43 @@ export class Physics {
             usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST
         });
 
+        // PhysicsData buffer size is derived from the struct in helpers.wgsl so it scales with
+        // MPM_GRID_RES automatically. The WGSL mpm_grid/mpm_solid array lengths are compile-time
+        // constants that must equal MPM_GRID_RES² — assert that they match before we allocate.
+        const mpmGridCells = MPM_GRID_RES * MPM_GRID_RES;
+        const wgslSolidLen = Number(shaderCode.match(/mpm_solid:\s*array<f32,\s*(\d+)>/)?.[1] ?? -1);
+        if (wgslSolidLen !== mpmGridCells) {
+            throw new Error(
+                `MPM grid size mismatch: helpers.wgsl mpm_solid=${wgslSolidLen} but MPM_GRID_RES²=${mpmGridCells}. Update the array sizes in helpers.wgsl.`
+            );
+        }
+        const XPBD_FORCES_LEN = 114688; // 2 atomic<i32> per particle slot, fixed
+        const MPM_GRID_NODE_BYTES = 12; // 3 × atomic<u32>
+        const physicsDataSize =
+            XPBD_FORCES_LEN * 4 +
+            MPM_MAX_PARTICLES * SIZEOF_MpmParticle +
+            mpmGridCells * MPM_GRID_NODE_BYTES +
+            mpmGridCells * 4;
         this.physicsDataBuffer = this.device.createBuffer({
             label: 'Physics_Data',
-            size: 458752 + MPM_MAX_PARTICLES * 88,
+            size: physicsDataSize,
             usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC
         });
 
         const bgl = this.device.createBindGroupLayout({
             label: 'Physics_BindGroupLayout',
             entries: [
-                { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },            // particles
-                { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },            // constraints
-                { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },            // obstacles
-                { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },            // params
-                { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },  // commands
-                { binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },            // grid
-                { binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },            // next_node
-                { binding: 7, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },  // queries
-                { binding: 8, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },            // queryResults
-                { binding: 9, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },   // particlesSnap
-                { binding: 10, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } }            // physics_data
+                { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },            
+                { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },            
+                { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },            
+                { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },            
+                { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },  
+                { binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },            
+                { binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },            
+                { binding: 7, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },  
+                { binding: 8, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },            
+                { binding: 9, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },   
+                { binding: 10, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } }            
             ]
         });
 
@@ -170,7 +187,8 @@ export class Physics {
             'mpm_p2g',
             'mpm_grid_solve',
             'mpm_g2p',
-            'coupled_collision'
+            'coupled_collision',
+            'mpm_voxelize_edges'
         ].forEach(e => {
             this.pipelines[e] = createPipe(e);
         });
@@ -181,23 +199,16 @@ export class Physics {
     step(params: SimulationParams) {
         if (!this.ready) return;
 
-        // Upload physics data directly to GPU buffers from CPU state
         this.device.queue.writeBuffer(this.particleBuffer, 0, this.state.particlesBuffer);
         this.device.queue.writeBuffer(this.constraintBuffer, 0, this.state.constraintsBuffer);
         this.device.queue.writeBuffer(this.obstacleBuffer, 0, this.state.obstaclesBuffer);
-        // MPM particles are GPU-authoritative once uploaded (g2p mutates them on-device).
-        // Only upload NEWLY spawned particles — re-uploading the whole CPU mirror every
-        // frame would overwrite the GPU's integration and freeze the sim.
+
         if (this.state.numMpmParticles < this.mpmUploadedCount) {
-            // count shrank (cleared) — re-sync from the start
             this.mpmUploadedCount = 0;
         }
         if (this.state.numMpmParticles > this.mpmUploadedCount) {
             const start = this.mpmUploadedCount;
             const count = this.state.numMpmParticles - start;
-            // MpmParticle stride is 80 bytes (SIZEOF_MpmParticle), NOT 88 — both the CPU
-            // mirror and the GPU struct are 80-packed. Using 88 here misaligns every
-            // uploaded batch and feeds garbage fields to the solver.
             const STRIDE = 80;
             this.device.queue.writeBuffer(this.physicsDataBuffer, 458752 + start * STRIDE, this.state.mpmParticlesBuffer, start * STRIDE, count * STRIDE);
             this.mpmUploadedCount = this.state.numMpmParticles;
@@ -227,7 +238,7 @@ export class Physics {
                 mpm_invDx: MPM_GRID_RES / MPM_DOMAIN,
                 mpm_gridRes: MPM_GRID_RES,
                 mpm_numParticles: this.state.numMpmParticles,
-                eraseActive: this.state.eraseActive ? 1 : 0,
+                eraseActive: this.state.eraseActive ? 2 : 0, // 2 indicates ignite/thermal activation
                 eraseRadiusSq: this.state.eraseRadiusSq,
                 erasePos: [this.state.erasePos[0] ?? 0, this.state.erasePos[1] ?? 0],
                 mpm_damping: params.mpmDamping ?? 1.0,
@@ -235,11 +246,9 @@ export class Physics {
                 globalDamping: params.globalDamping ?? 0.995,
                 enableParticleCollisions: 0,
                 enableEdgeCollisions: params.enableEdgeCollisions ?? false ? 1 : 0,
-                padding: [0, 0, 0]
             }, view, 0);
             this.device.queue.writeBuffer(this.paramsBuffers[ph]!, 0, data);
         };
-
 
         for (let ph = 0; ph <= this.state.maxColor; ph++) writeParams(ph);
 
@@ -265,10 +274,12 @@ export class Physics {
                 pMpmClear.dispatchWorkgroups(gridDispatch);
                 pMpmClear.end();
 
-                // coupled_collision (MPM↔XPBD) disabled: it walks the XPBD spatial-hash
-                // linked list (`while curr >= 0`), which hangs the GPU when that grid isn't
-                // populated (e.g. no XPBD particles), and injected spurious forces in-app.
-                // Terrain collision will be done directly against the terrain bitmap instead.
+                // Rasterize dynamic XPBD boundary constraints into mpm_solid co-located grid
+                const pMpmVoxelize = enc.beginComputePass();
+                pMpmVoxelize.setBindGroup(0, this.bindGroups[0]!);
+                pMpmVoxelize.setPipeline(this.pipelines['mpm_voxelize_edges']!);
+                pMpmVoxelize.dispatchWorkgroups(Math.max(1, Math.ceil((this.state.highestConstraintIdx + 1) / 64)));
+                pMpmVoxelize.end();
 
                 const pMpmP2G = enc.beginComputePass();
                 pMpmP2G.setBindGroup(0, this.bindGroups[0]!);
@@ -302,7 +313,6 @@ export class Physics {
             pClearL.end();
 
             for (let it = 0; it < params.constraintIterations; it++) {
-                // Reverse direction every other step to fix Gauss-Seidel direction bias
                 const forward = it % 2 === 0;
                 const startPh = forward ? 0 : this.state.maxColor;
                 const endPh = forward ? this.state.maxColor : 0;
@@ -318,14 +328,12 @@ export class Physics {
             }
 
             for (let it = 0; it < params.collisionIterations; it++) {
-                // 1. Snapshot current positions for Jacobi-style collision solving
                 enc.copyBufferToBuffer(this.particleBuffer, 0, this.particleSnapBuffer, 0, this.state.particlesBuffer.byteLength);
 
-                // 2. Rebuild spatial grid based on current snapshot
                 const pGridClear = enc.beginComputePass();
                 pGridClear.setBindGroup(0, this.bindGroups[0]!);
                 pGridClear.setPipeline(this.pipelines['clearGrid']!);
-                pGridClear.dispatchWorkgroups(64); // 64*64 = 4096 nodes cleared
+                pGridClear.dispatchWorkgroups(64); 
                 pGridClear.end();
 
                 const pGridBuildSnap = enc.beginComputePass();
@@ -334,21 +342,18 @@ export class Physics {
                 pGridBuildSnap.dispatchWorkgroups(pDispatch);
                 pGridBuildSnap.end();
 
-                // 3. Resolve Particle-Particle collisions
                 const pPColl = enc.beginComputePass();
                 pPColl.setBindGroup(0, this.bindGroups[0]!);
                 pPColl.setPipeline(this.pipelines['solveParticleCollisions']!);
                 pPColl.dispatchWorkgroups(pDispatch);
                 pPColl.end();
 
-                // 4. Resolve edge collisions (boundary edges of soft meshes)
                 const pEdge = enc.beginComputePass();
                 pEdge.setBindGroup(0, this.bindGroups[0]!);
                 pEdge.setPipeline(this.pipelines['solveEdgeCollisions']!);
                 pEdge.dispatchWorkgroups(pDispatch);
                 pEdge.end();
 
-                // 5. Resolve Obstacle collisions LAST so they always take priority over particle pushing
                 const pColl = enc.beginComputePass();
                 pColl.setBindGroup(0, this.bindGroups[0]!);
                 pColl.setPipeline(this.pipelines['solveCollisions']!);
@@ -392,8 +397,6 @@ export class Physics {
             this.device.queue.submit([enc.finish()]);
         }
     }
-
-    // --- FACADE API FOR EXTERNAL COMPATIBILITY ---
 
     getParticle(idx: number) { return deserializeParticle(this.state.particlesView, idx * 32); }
     getConstraint(idx: number) { return deserializeConstraint(this.state.constraintsView, idx * 40); }

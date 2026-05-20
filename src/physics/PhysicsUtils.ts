@@ -106,7 +106,9 @@ export class PhysicsUtils {
                     F0: [1, 0],
                     F1: [0, 1],
                     mass,
-                    volume: (spacing * 0.5) ** 2,
+                    // Volume = area each particle represents (spacing²), so rest density
+                    // rho0 = mass/volume matches the measured grid density at spawn (J=1).
+                    volume: spacing ** 2,
                     type_mat,
                     J: 1.0,
                     color,

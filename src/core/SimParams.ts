@@ -1,77 +1,49 @@
-import type { UnifiedSimulationParams } from '@/physics/Schema_Unified';
-
 // SINGLE SOURCE OF TRUTH for tunable runtime parameters.
 // Default lives here only — engine inits live values from `default`, serializes them into
-// the UnifiedSimulationParams uniform (so shaders read them, no WGSL `const` defaults), and
-// DevTools generates its sliders from this metadata. Grows per system (F1 water, F2 gas, F3 thermo).
+// the SimulationParams uniform (so shaders read them, no WGSL `const` defaults), and
+// DevTools generates its sliders dynamically from this metadata.
 export interface ParamMeta {
-    default: number;
-    min: number;
-    max: number;
-    step: number;
+    type: 'number' | 'boolean' | 'enum';
+    default: number | boolean | string;
+    min?: number;
+    max?: number;
+    step?: number;
+    options?: readonly string[];
     label: string;
-    category: 'physics' | 'water' | 'gas' | 'thermo';
+    category: 'terrain' | 'physics' | 'water' | 'debug';
 }
 
 export const SIM_PARAMS = {
-    gravityY:                 { default: -9.81,  min: -25,   max: 0,    step: 0.5,   label: 'Grawitacja Y',           category: 'physics' },
-    globalDamping:            { default: 0.995,  min: 0.9,   max: 1.0,  step: 0.001, label: 'Tłumienie globalne',     category: 'physics' },
-    waterDensityDissipation:  { default: 1.0,    min: 0.9,   max: 1.0,  step: 0.001, label: 'Woda: tłumienie gęstości',  category: 'water' },
-    waterVelocityDissipation: { default: 0.995,  min: 0.9,   max: 1.0,  step: 0.001, label: 'Woda: tłumienie prędkości', category: 'water' },
-    waterThreshold:           { default: 0.02,   min: 0.005, max: 0.2,  step: 0.005, label: 'Woda: próg free-surface',   category: 'water' },
-    waterRenderThreshold:     { default: 0.004,  min: 0.001, max: 0.1,  step: 0.001, label: 'Woda: próg renderu',        category: 'water' },
-    waterVaporThreshold:      { default: 0.006,  min: 0.0,   max: 0.05, step: 0.001, label: 'Woda: próg pary',           category: 'water' },
-    waterBrushStrength:       { default: 60,     min: 5,     max: 200,  step: 5,     label: 'Woda: siła pędzla',         category: 'water' },
+    // Terrain Category
+    terrainResolution:        { type: 'enum', default: '512x2048', options: ['128x512', '256x1024', '512x2048'] as const, label: 'Rozdzielczość', category: 'terrain' },
+    H_TARGET:                 { type: 'number', default: 35,     min: 15,    max: 60,   step: 1,     label: 'Gęstość (H_TARGET)',      category: 'terrain' },
+    SIMPLIFY_TOLERANCE:       { type: 'number', default: 4.5,    min: 1.0,   max: 10.0, step: 0.5,   label: 'Uproszczenie krawędzi',    category: 'terrain' },
+    MIN_AREA_THRESHOLD:       { type: 'number', default: 100,    min: 20,    max: 500,  step: 10,    label: 'Min powierzchnia wysp',   category: 'terrain' },
+
+    // Physics Category (Global & XPBD)
+    gravityY:                 { type: 'number', default: -9.81,  min: -25,   max: 0,    step: 0.5,   label: 'Grawitacja Y',           category: 'physics' },
+    substeps:                 { type: 'number', default: 8,      min: 1,     max: 16,   step: 1,     label: 'Substepy',               category: 'physics' },
+    constraintIterations:     { type: 'number', default: 6,      min: 1,     max: 16,   step: 1,     label: 'Iteracje więzów',         category: 'physics' },
+    collisionIterations:      { type: 'number', default: 4,      min: 1,     max: 8,    step: 1,     label: 'Iteracje kolizji',        category: 'physics' },
+    globalDamping:            { type: 'number', default: 0.995,  min: 0.9,   max: 1.0,  step: 0.001, label: 'XPBD: Tłumienie prędkości', category: 'physics' },
+
+    // MPM Fluid Category
+    mpmDamping:               { type: 'number', default: 0.99995, min: 0.95,  max: 1.0,  step: 0.00005, label: 'MPM: Tłumienie (lepkość)', category: 'water' },
+    mpmBulkModulus:           { type: 'number', default: 800.0,  min: 100,   max: 2000, step: 50,     label: 'MPM: Moduł ściśliwości', category: 'water' },
+    mpmGamma:                 { type: 'number', default: 7.0,    min: 1.0,   max: 10.0, step: 0.5,    label: 'MPM: Wykładnik gamma',   category: 'water' },
+
+    // Debug Category
+    terrainOpacity:           { type: 'number', default: 1.0,    min: 0.0,   max: 1.0,  step: 0.1,   label: 'Przezroczystość terenu',   category: 'debug' },
+    showVelocities:           { type: 'boolean', default: false, label: 'Rysuj wektory prędkości', category: 'debug' },
+    enableParticleCollisions: { type: 'boolean', default: false, label: 'Kolizje cząstka-cząstka', category: 'debug' },
+    enableEdgeCollisions:     { type: 'boolean', default: false, label: 'Kolizje krawędziowe', category: 'debug' },
 } as const satisfies Record<string, ParamMeta>;
 
 export type ParamKey = keyof typeof SIM_PARAMS;
-export type ParamValues = Record<ParamKey, number>;
+export type ParamValues = { [K in ParamKey]: typeof SIM_PARAMS[K]['default'] };
 
 export function defaultParamValues(): ParamValues {
-    const out = {} as ParamValues;
-    for (const k of Object.keys(SIM_PARAMS) as ParamKey[]) out[k] = SIM_PARAMS[k].default;
-    return out;
-}
-
-// Engine-managed (non-tunable) state needed to assemble the full uniform.
-export interface EngineState {
-    dt: number;
-    substeps: number;
-    worldBounds: [number, number, number, number];
-    brush: { x: number; y: number; radius: number; active: number };
-}
-
-// Tunable values + engine state → complete UnifiedSimulationParams. Fields belonging to
-// systems not yet online (mpm/constraints/queries/thermo) default to 0 and get filled as
-// those systems migrate onto the unified engine.
-export function buildSimParams(v: ParamValues, e: EngineState): UnifiedSimulationParams {
-    return {
-        dt: e.dt,
-        substeps: e.substeps,
-        gravity: [0, v.gravityY],
-        worldBounds: e.worldBounds,
-        collisionIterations: 0,
-        numObstacles: 0,
-        isPaused: 0,
-        phase: 0,
-        numCommands: 0,
-        domainOffset: [0, 0],
-        numQueries: 0,
-        mpm_dx: 0, mpm_invDx: 0, mpm_gridRes: 0, mpm_numParticles: 0,
-        eraseActive: 0, eraseRadiusSq: 0, erasePos: [0, 0], mpm_damping: 1,
-        numConstraints: 0,
-        globalDamping: v.globalDamping,
-        enableParticleCollisions: 0, enableEdgeCollisions: 0,
-        ambientTemp: 293.15, ignitionTemp: 853.15, reactionRate: 0, heatRelease: 0,
-        evaporationRate: 0, condensationRate: 0,
-        waterDensityDissipation: v.waterDensityDissipation,
-        waterVelocityDissipation: v.waterVelocityDissipation,
-        waterThreshold: v.waterThreshold,
-        waterRenderThreshold: v.waterRenderThreshold,
-        waterVaporThreshold: v.waterVaporThreshold,
-        waterBrushStrength: v.waterBrushStrength,
-        waterBrushPos: [e.brush.x, e.brush.y],
-        waterBrushRadius: e.brush.radius,
-        waterBrushActive: e.brush.active,
-    };
+    return Object.fromEntries(
+        Object.entries(SIM_PARAMS).map(([k, meta]) => [k, meta.default]),
+    ) as ParamValues;
 }

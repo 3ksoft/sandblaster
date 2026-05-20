@@ -27,6 +27,7 @@ const selectedEntity = computed(() => selectedEntities.value[0] || null);
 const isPaused = ref(true);
 const levelName = ref(props.initialLevelName);
 const particleCount = ref(0);
+const mpmCount = ref(0);
 const currentTool = ref<ToolMode>('manipulate');
 
 
@@ -38,6 +39,7 @@ onMounted(async () => {
     fps.value = val;
     if (editor.physics) {
       particleCount.value = editor.physics.activeParticleIndices.length;
+      mpmCount.value = editor.physics.state.numMpmParticles;
     }
   };
   editor.onSelectionChanged = (ents) => selectedEntities.value = ents;
@@ -192,7 +194,7 @@ const open = ref(true);
   </div>
 
   <div class="absolute right-5 top-1 z-10 text-xs font-mono">
-    PARTICLES: {{ particleCount }} | FPS: {{ fps }} | [V] vel | [.] step
+    PARTICLES: {{ particleCount }} | MPM: {{ mpmCount }} | FPS: {{ fps }} | [V] vel | [.] step
   </div>
   <div ref="canvasRef" class="w-full h-full" />
 </UDashboardGroup>

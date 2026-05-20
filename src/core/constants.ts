@@ -1,4 +1,4 @@
-export const BOUNDS = { width: 24, height: 70 };
+export const BOUNDS = { width: 51.2, height: 102.4 };
 
 export const MATERIALS = {
     STATIC: 1,

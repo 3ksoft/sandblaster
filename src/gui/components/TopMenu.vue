@@ -31,6 +31,11 @@ const handleSave = async () => {
   await saveLevel(name, props.engine.physics);
 };
 
+const handlePlay = async () => {
+  await handleSave();
+  if (props.levelName) window.open(`/play/${props.levelName}`, '_blank');
+};
+
 const loadLevels = async () => {
   const list = await listLevels();
   levels.value = list.map(name => ({
@@ -86,7 +91,7 @@ onMounted(loadLevels);
       icon="i-heroicons-rocket-launch" 
       variant="ghost" 
       color="neutral"
-      @click="handleSave().then(() => levelName && globalThis.window.open(`/play/${levelName}`, '_blank'))"
+      @click="handlePlay"
     >
      
     </UButton>
