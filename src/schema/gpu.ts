@@ -189,9 +189,9 @@ export const $ = scope({
 
 		// Debug i Wizualizacja
 		terrainOpacity:           cc("f32", 0.5,         0,      1,               "debug",   "Przezroczystość terenu"),
-		showVelocities:           cb(false,                                        "debug",   "Rysuj wektory prędkości"),
-		enableParticleCollisions: cb(false,                                        "debug",   "Kolizje cząstka-cząstka"),
-		enableEdgeCollisions:     cb(false,                                        "debug",   "Kolizje cząstka-krawędź"),
+		// showVelocities / enableParticleCollisions / enableEdgeCollisions trzymane CPU-only
+		// (SimParams.ts). Sterują wyborem passów w Physics.ts; nie wchodzą do uniforma.
+		// Przyczyna: exporter aktualnie niepoprawnie aligna pakowane u8 vs WGSL u32.
 	},
 	
 	SimulationState: {

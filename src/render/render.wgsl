@@ -3,8 +3,8 @@ struct Particle {
 	prevPos: vec2<f32>,
 	friction: f32,
 	mass: f32,
-	object_data: u32,
 	radius: f32,
+	flags: u32,  // packed: bit0=isAlwaysSimulated, bit1=isStatic, bits2-6=material_type, bit7=selected
 };
 
 struct Obstacle {
@@ -34,9 +34,7 @@ struct MpmParticle {
 	pos: vec2<f32>,
 	vel: vec2<f32>,
 	J: f32,
-	bulkModulus: f32,
 	color: u32,
-	gamma: f32,
 	mass: f32,
 	type_mat: u32,
 	volume: f32,
@@ -149,7 +147,13 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
         else { let q = abs(localPos) - obs.params.xy; d = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0); }
         if (shape == 2u) { d = -d; }
     } else if (in.typeIdx == 1u) {
-        let p = particles[in.instanceIdx - 1024u]; data_val = p.object_data; d = length(in.uv * (p.radius + 0.05)) - p.radius;
+        let p = particles[in.instanceIdx - 1024u];
+        // ParticleFlags: bits 2-6 = material_type (→ appearance), bit 7 = selected.
+        // Mapujemy je na stare object_data layout (appearance w bitach 8-15, selected w 16-23).
+        let material_type = (p.flags >> 2u) & 0x1Fu;
+        let selected = (p.flags >> 7u) & 0x1u;
+        data_val = (material_type << 8u) | (selected << 16u);
+        d = length(in.uv * (p.radius + 0.05)) - p.radius;
     } else {
         let g = gizmos[in.instanceIdx];
         if (g.shapeType == 1u) { d = length(in.uv) - 1.0; } else { d = max(abs(in.uv.x), abs(in.uv.y)) - 1.0; }

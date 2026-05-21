@@ -117,10 +117,6 @@ struct SimulationParams {
 	mpmDrag: f32,
 	substeps: u32,
 	terrainOpacity: f32,
-	enableEdgeCollisions: u32,
-	enableParticleCollisions: u32,
-	showVelocities: u32,
-	_pad_showVelocities: u32,
 };
 
 struct SimulationState {

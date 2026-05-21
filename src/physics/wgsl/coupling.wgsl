@@ -1,6 +1,6 @@
 @compute @workgroup_size(64)
 fn coupled_collision(@builtin(global_invocation_id) id: vec3<u32>) {
-    let p = id.x; if (p >= params.mpm_numParticles) { return; }
+    let p = id.x; if (p >= state.mpm_numParticles) { return; }
     var mpm = mpm_particles[p]; if (mpm.mass <= 0.0) { return; }
 
     let cell = getCellIDClamp(mpm.pos);

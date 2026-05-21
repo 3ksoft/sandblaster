@@ -9,9 +9,9 @@ import type { Physics } from "./Physics";
 
 export type QueryTarget = "xpbd" | "obstacle" | "mpm";
 
-// Offset numQueries w SimulationParams uniform (z v2 Codec.ts).
-// Sprawdzić po każdej zmianie schematu — dziś = 112.
-const OFFSET_NUM_QUERIES = 112;
+// Offset numQueries w SimulationState uniform (z auto-gen Codec.ts).
+// Sprawdzić po każdej zmianie schematu.
+const OFFSET_STATE_NUM_QUERIES = 84;
 
 export class PhysicsQueries {
 	private physics: Physics;
@@ -72,14 +72,15 @@ export class PhysicsQueries {
 		}
 		p.device.queue.writeBuffer(p.queryBuffer, 0, qData);
 
-		// numQueries → write tylko ten u32 do uniform[ph=0] (zamiast pełnej serializacji).
-		p.device.queue.writeBuffer(p.paramsBuffers[0]!, OFFSET_NUM_QUERIES, new Uint32Array([batch.length]));
+		// numQueries → write tylko ten u32 do state[ph=0] (zamiast pełnej serializacji).
+		p.device.queue.writeBuffer(p.stateBuffers[0]!, OFFSET_STATE_NUM_QUERIES, new Uint32Array([batch.length]));
 
 		const enc = p.device.createCommandEncoder();
 		const pCmd = enc.beginComputePass();
 		pCmd.setBindGroup(0, p.bindGroups0[0]!);
 		pCmd.setBindGroup(1, p.sdfBindGroup);
-		pCmd.setBindGroup(2, p.queryBindGroup);
+		pCmd.setBindGroup(2, p.mpmBindGroup);
+		pCmd.setBindGroup(3, p.queryBindGroup);
 		pCmd.setPipeline(p.pipelines["processQueries"]!);
 		pCmd.dispatchWorkgroups(Math.ceil(batch.length / 64));
 		pCmd.end();

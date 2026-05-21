@@ -46,7 +46,7 @@ export const SIZEOF_MpmParticle = 72;
 export const SIZEOF_MpmMaterial = 44;
 export const SIZEOF_Query = 32;
 export const SIZEOF_QueryResult = 96;
-export const SIZEOF_SimulationParams = 40;
+export const SIZEOF_SimulationParams = 36;
 export const SIZEOF_SimulationState = 112;
 
 export function deserializeMpmGridNode(view: DataView, offset: number, outObj?: any): MpmGridNode {
@@ -346,9 +346,6 @@ export function deserializeSimulationParams(view: DataView, offset: number, outO
 			mpmDrag: view.getFloat32(offset + 24, true),
 			substeps: view.getUint32(offset + 28, true),
 			terrainOpacity: view.getFloat32(offset + 32, true),
-			enableEdgeCollisions: (view.getUint8(offset + 36) !== 0),
-			enableParticleCollisions: (view.getUint8(offset + 37) !== 0),
-			showVelocities: (view.getUint8(offset + 38) !== 0),
 		} as any;
 	}
 	outObj.collisionIterations = view.getUint32(offset + 0, true);
@@ -360,9 +357,6 @@ export function deserializeSimulationParams(view: DataView, offset: number, outO
 	outObj.mpmDrag = view.getFloat32(offset + 24, true);
 	outObj.substeps = view.getUint32(offset + 28, true);
 	outObj.terrainOpacity = view.getFloat32(offset + 32, true);
-	outObj.enableEdgeCollisions = (view.getUint8(offset + 36) !== 0);
-	outObj.enableParticleCollisions = (view.getUint8(offset + 37) !== 0);
-	outObj.showVelocities = (view.getUint8(offset + 38) !== 0);
 	return outObj;
 }
 
@@ -376,9 +370,6 @@ export function serializeSimulationParams(val: SimulationParams, view: DataView,
 	view.setFloat32(offset + 24, val.mpmDrag, true);
 	view.setUint32(offset + 28, val.substeps, true);
 	view.setFloat32(offset + 32, val.terrainOpacity, true);
-	view.setUint8(offset + 36, (val.enableEdgeCollisions ? 1 : 0));
-	view.setUint8(offset + 37, (val.enableParticleCollisions ? 1 : 0));
-	view.setUint8(offset + 38, (val.showVelocities ? 1 : 0));
 }
 
 export function deserializeSimulationState(view: DataView, offset: number, outObj?: any): SimulationState {

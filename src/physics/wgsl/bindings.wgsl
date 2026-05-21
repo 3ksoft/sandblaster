@@ -9,12 +9,12 @@
 @group(0) @binding(5) var<uniform> state: SimulationState;
 @group(1) @binding(0) var terrainMask: texture_2d<f32>;
 @group(1) @binding(1) var<storage, read_write> terrain_sdf: array<f32>;
-@group(1) @binding(2) var<storage, read_write> jfa_seeds: array<array>;
-@group(1) @binding(3) var<storage, read_write> jfa_seeds_ping: array<array>;
+@group(1) @binding(2) var<storage, read_write> jfa_seeds: array<vec2<f32>>;
+@group(1) @binding(3) var<storage, read_write> jfa_seeds_ping: array<vec2<f32>>;
 @group(2) @binding(0) var<storage, read_write> mpm_particles: array<MpmParticle>;
 @group(2) @binding(1) var<storage, read_write> mpm_grid: array<MpmGridNode>;
-@group(2) @binding(2) var<storage, read_write> xpbd_forces: array<i32>;
-@group(2) @binding(3) var<storage, read_write> collision_grid: array<i32>;
+@group(2) @binding(2) var<storage, read_write> xpbd_forces: array<atomic<i32>>;
+@group(2) @binding(3) var<storage, read_write> collision_grid: array<atomic<i32>>;
 @group(2) @binding(4) var<storage, read_write> collision_next: array<i32>;
 @group(2) @binding(5) var<storage, read> particles_snap: array<Particle>;
 @group(3) @binding(0) var<storage, read> queries: array<Query>;

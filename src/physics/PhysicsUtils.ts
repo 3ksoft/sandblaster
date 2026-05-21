@@ -1,5 +1,6 @@
 import type { Physics } from "./Physics";
 import type { Vec2 } from "@/core/types";
+import { MPM_MAX_PARTICLES } from "../types";
 
 
 export function spawnFluid(

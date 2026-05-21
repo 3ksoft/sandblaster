@@ -1,35 +1,45 @@
 import { PhysicsState } from "./PhysicsState";
 import { PhysicsQueries } from "./PhysicsQueries";
-import { PhysicsUtils } from "./PhysicsUtils";
+import * as PhysicsUtils from "./PhysicsUtils";
 import {
 	MPM_GRID_RES,
 	MPM_DOMAIN,
+	MPM_GRID_SIZE,
+	MPM_MAX_PARTICLES,
+	MAX_PARTICLES,
+	MAX_CONSTRAINTS,
+	MAX_OBSTACLES,
 	MAX_COLORS,
 	MAX_QUERIES,
-	MPM_MAX_PARTICLES,
+	COLLISION_GRID_SIZE,
+	SDF_SIZE,
+	SDF_WIDTH,
+	SDF_HEIGHT,
 	type SimulationParams,
 } from "../types";
 import type { Vec2 } from "@/core/types";
 import { shaderCode } from "./wgsl";
 import {
 	SIZEOF_MpmParticle,
+	SIZEOF_MpmGridNode,
 	SIZEOF_SimulationParams,
-	SIZEOF_PhysicsData,
+	SIZEOF_SimulationState,
 	SIZEOF_MpmMaterial,
 	SIZEOF_Query,
 	SIZEOF_QueryResult,
+	SIZEOF_Particle,
 	serializeSimulationParams,
+	serializeSimulationState,
 	deserializeParticle,
 	deserializeConstraint,
 } from "./Codec";
 import { PHYSICS_PIPELINE_BINDINGS } from "./GpuBindings";
 import { buildMaterialsBuffer, MAX_MATERIALS } from "./Materials";
 
-// Offsety pól w PhysicsData (z auto-gen Codec.ts → serializePhysicsData).
-// Hardcoded; przy każdej zmianie schematu sprawdzić Codec.ts. Docelowo
-// schema-pop powinien emitować je jako OFFSET_*.
-const OFFSET_MPM_PARTICLES = 2097152;
-const OFFSET_TERRAIN_SDF   = 5256576;
+// Offsety pól w SimulationState dla cząstkowych updateów (małe writeBuffery
+// zamiast pełnej serializacji per phase). Z auto-gen Codec.ts.
+const OFFSET_STATE_JFA_STEP    = 52;
+const OFFSET_STATE_NUM_QUERIES = 84;
 
 export class Physics {
 	device: GPUDevice;
@@ -39,28 +49,47 @@ export class Physics {
 	queries = new PhysicsQueries(this);
 	stateVersion = 0;
 
-	// GPU buffers
+	// GPU buffers — group 0
 	particleBuffer!: GPUBuffer;
 	constraintBuffer!: GPUBuffer;
 	obstacleBuffer!: GPUBuffer;
-	physicsDataBuffer!: GPUBuffer;
+	paramsBuffer!: GPUBuffer;              // SimulationParams uniform (sliders, shared)
 	materialsBuffer!: GPUBuffer;
-	stagingBuffer!: GPUBuffer;
+	stateBuffers: GPUBuffer[] = [];        // SimulationState uniform per phase (MAX_COLORS)
+
+	// group 1 — terrain SDF
+	terrainSdfBuffer!: GPUBuffer;
+	jfaSeedsBuffer!: GPUBuffer;
+	jfaSeedsPingBuffer!: GPUBuffer;
+	private dummyMaskTexture!: GPUTexture;
+
+	// group 2 — MPM + XPBD particle-particle collision
+	mpmParticleBuffer!: GPUBuffer;
+	mpmGridBuffer!: GPUBuffer;
+	xpbdForcesBuffer!: GPUBuffer;
+	collisionGridBuffer!: GPUBuffer;
+	collisionNextBuffer!: GPUBuffer;
+	particlesSnapBuffer!: GPUBuffer;
+
+	// group 3 — queries
 	queryBuffer!: GPUBuffer;
 	queryResultBuffer!: GPUBuffer;
+
+	// staging (readback)
+	stagingBuffer!: GPUBuffer;
 	queryStagingBuffer!: GPUBuffer;
 
 	private mpmUploadedCount = 0;
 
-	paramsBuffers: GPUBuffer[] = [];
-	bindGroups0: GPUBindGroup[] = [];     // group 0, jeden na fazę (różny params buffer)
+	bindGroups0: GPUBindGroup[] = [];     // group 0, jeden na fazę (per stateBuffer)
 	sdfBindGroup!: GPUBindGroup;          // group 1; init: dummy 1×1 texture; rebuildSDF: real mask
-	queryBindGroup!: GPUBindGroup;        // group 2, queries + queryResults
-	private dummyMaskTexture!: GPUTexture;
+	mpmBindGroup!: GPUBindGroup;          // group 2
+	queryBindGroup!: GPUBindGroup;        // group 3
 
 	private bgl0!: GPUBindGroupLayout;
 	private bgl1!: GPUBindGroupLayout;
 	private bgl2!: GPUBindGroupLayout;
+	private bgl3!: GPUBindGroupLayout;
 	private pipelineLayout!: GPUPipelineLayout;
 
 	pipelines: Record<string, GPUComputePipeline> = {};
@@ -74,77 +103,112 @@ export class Physics {
 	async init() {
 		const shaderModule = this.device.createShaderModule({ code: shaderCode });
 
-		// --- Allokacja buforów (rozmiary z generated SIZEOF_*) ---
 		const usageRW = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
 		const usageRO = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
+		const usageStorage = GPUBufferUsage.STORAGE;
 
 		this.particleBuffer    = this.device.createBuffer({ label: "Physics_Particles",    size: this.state.particlesBuffer.byteLength,    usage: usageRW });
 		this.constraintBuffer  = this.device.createBuffer({ label: "Physics_Constraints",  size: this.state.constraintsBuffer.byteLength,  usage: usageRO });
 		this.obstacleBuffer    = this.device.createBuffer({ label: "Physics_Obstacles",    size: this.state.obstaclesBuffer.byteLength,    usage: usageRO });
-		this.physicsDataBuffer = this.device.createBuffer({ label: "Physics_Data",         size: SIZEOF_PhysicsData,                       usage: usageRW });
 		this.materialsBuffer   = this.device.createBuffer({ label: "Physics_Materials",    size: MAX_MATERIALS * SIZEOF_MpmMaterial,       usage: usageRO });
-		this.stagingBuffer     = this.device.createBuffer({ label: "Physics_Staging",      size: this.state.particlesBuffer.byteLength,    usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
-		this.queryBuffer       = this.device.createBuffer({ label: "Physics_Queries",      size: MAX_QUERIES * SIZEOF_Query,               usage: usageRO });
-		this.queryResultBuffer = this.device.createBuffer({ label: "Physics_QueryResults", size: MAX_QUERIES * SIZEOF_QueryResult,         usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
-		this.queryStagingBuffer = this.device.createBuffer({ label: "Physics_QueryStaging", size: MAX_QUERIES * SIZEOF_QueryResult,        usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
 
-		// Materiały: jeden upload przy starcie (DEFAULT_MATERIALS).
+		this.paramsBuffer = this.device.createBuffer({
+			label: "Physics_Params", size: SIZEOF_SimulationParams,
+			usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+		});
+
+		// group 1
+		this.terrainSdfBuffer    = this.device.createBuffer({ label: "Physics_TerrainSDF",     size: SDF_SIZE * 4,         usage: usageRW });
+		this.jfaSeedsBuffer      = this.device.createBuffer({ label: "Physics_JfaSeeds",       size: SDF_SIZE * 8,         usage: usageStorage });
+		this.jfaSeedsPingBuffer  = this.device.createBuffer({ label: "Physics_JfaSeedsPing",   size: SDF_SIZE * 8,         usage: usageStorage });
+		this.dummyMaskTexture = this.device.createTexture({
+			label: "Physics_DummyMask", size: [1, 1], format: "r8unorm",
+			usage: GPUTextureUsage.TEXTURE_BINDING,
+		});
+
+		// group 2
+		this.mpmParticleBuffer   = this.device.createBuffer({ label: "Physics_MpmParticles",   size: MPM_MAX_PARTICLES * SIZEOF_MpmParticle, usage: usageRW });
+		this.mpmGridBuffer       = this.device.createBuffer({ label: "Physics_MpmGrid",        size: MPM_GRID_SIZE     * SIZEOF_MpmGridNode, usage: usageStorage });
+		this.xpbdForcesBuffer    = this.device.createBuffer({ label: "Physics_XpbdForces",     size: MAX_PARTICLES * 7 * 4,                  usage: usageStorage });
+		this.collisionGridBuffer = this.device.createBuffer({ label: "Physics_CollisionGrid",  size: COLLISION_GRID_SIZE * 4,                usage: usageStorage });
+		this.collisionNextBuffer = this.device.createBuffer({ label: "Physics_CollisionNext",  size: MAX_PARTICLES * 4,                      usage: usageStorage });
+		this.particlesSnapBuffer = this.device.createBuffer({ label: "Physics_ParticlesSnap",  size: MAX_PARTICLES * SIZEOF_Particle,        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+
+		// group 3
+		this.queryBuffer        = this.device.createBuffer({ label: "Physics_Queries",       size: MAX_QUERIES * SIZEOF_Query,             usage: usageRO });
+		this.queryResultBuffer  = this.device.createBuffer({ label: "Physics_QueryResults",  size: MAX_QUERIES * SIZEOF_QueryResult,       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+
+		// staging
+		this.stagingBuffer      = this.device.createBuffer({ label: "Physics_Staging",       size: this.state.particlesBuffer.byteLength,  usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+		this.queryStagingBuffer = this.device.createBuffer({ label: "Physics_QueryStaging",  size: MAX_QUERIES * SIZEOF_QueryResult,       usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+
 		this.device.queue.writeBuffer(this.materialsBuffer, 0, buildMaterialsBuffer());
 
 		// --- Bind group layouts z generated PHYSICS_PIPELINE_BINDINGS ---
 		this.bgl0 = this.device.createBindGroupLayout({ label: "Physics_BGL0", entries: PHYSICS_PIPELINE_BINDINGS.group0 });
 		this.bgl1 = this.device.createBindGroupLayout({ label: "Physics_BGL1", entries: PHYSICS_PIPELINE_BINDINGS.group1 });
 		this.bgl2 = this.device.createBindGroupLayout({ label: "Physics_BGL2", entries: PHYSICS_PIPELINE_BINDINGS.group2 });
+		this.bgl3 = this.device.createBindGroupLayout({ label: "Physics_BGL3", entries: PHYSICS_PIPELINE_BINDINGS.group3 });
 		this.pipelineLayout = this.device.createPipelineLayout({
 			label: "Physics_PipelineLayout",
-			bindGroupLayouts: [this.bgl0, this.bgl1, this.bgl2],
+			bindGroupLayouts: [this.bgl0, this.bgl1, this.bgl2, this.bgl3],
 		});
 
-		// --- paramsBuffers + bindGroups0 (MAX_COLORS faz dla solveConstraints) ---
+		// --- per-phase stateBuffers + bindGroups0 ---
 		for (let i = 0; i < MAX_COLORS; i++) {
-			const pBuf = this.device.createBuffer({
-				label: `Physics_Params_Phase_${i}`,
-				size: SIZEOF_SimulationParams,
+			const sBuf = this.device.createBuffer({
+				label: `Physics_State_Phase_${i}`,
+				size: SIZEOF_SimulationState,
 				usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
 			});
-			this.paramsBuffers.push(pBuf);
+			this.stateBuffers.push(sBuf);
 
 			this.bindGroups0.push(this.device.createBindGroup({
 				label: `Physics_BG0_Phase_${i}`,
 				layout: this.bgl0,
 				entries: [
-					{ binding: 0,  resource: { buffer: this.particleBuffer } },
-					{ binding: 1,  resource: { buffer: this.constraintBuffer } },
-					{ binding: 2,  resource: { buffer: this.obstacleBuffer } },
-					{ binding: 3,  resource: { buffer: pBuf } },
-					{ binding: 4,  resource: { buffer: this.materialsBuffer } },
-					{ binding: 10, resource: { buffer: this.physicsDataBuffer } },
+					{ binding: 0, resource: { buffer: this.particleBuffer } },
+					{ binding: 1, resource: { buffer: this.constraintBuffer } },
+					{ binding: 2, resource: { buffer: this.obstacleBuffer } },
+					{ binding: 3, resource: { buffer: this.paramsBuffer } },
+					{ binding: 4, resource: { buffer: this.materialsBuffer } },
+					{ binding: 5, resource: { buffer: sBuf } },
 				],
 			}));
 		}
 
-		// Query bind group (group 2).
-		this.queryBindGroup = this.device.createBindGroup({
-			label: "Physics_BG2_Queries",
+		// Dummy SDF mask bind group — rebuildSDF podmieni na realną.
+		this.sdfBindGroup = this.device.createBindGroup({
+			label: "Physics_BG1_Dummy",
+			layout: this.bgl1,
+			entries: [
+				{ binding: 0, resource: this.dummyMaskTexture.createView() },
+				{ binding: 1, resource: { buffer: this.terrainSdfBuffer } },
+				{ binding: 2, resource: { buffer: this.jfaSeedsBuffer } },
+				{ binding: 3, resource: { buffer: this.jfaSeedsPingBuffer } },
+			],
+		});
+
+		this.mpmBindGroup = this.device.createBindGroup({
+			label: "Physics_BG2_Mpm",
 			layout: this.bgl2,
+			entries: [
+				{ binding: 0, resource: { buffer: this.mpmParticleBuffer } },
+				{ binding: 1, resource: { buffer: this.mpmGridBuffer } },
+				{ binding: 2, resource: { buffer: this.xpbdForcesBuffer } },
+				{ binding: 3, resource: { buffer: this.collisionGridBuffer } },
+				{ binding: 4, resource: { buffer: this.collisionNextBuffer } },
+				{ binding: 5, resource: { buffer: this.particlesSnapBuffer } },
+			],
+		});
+
+		this.queryBindGroup = this.device.createBindGroup({
+			label: "Physics_BG3_Queries",
+			layout: this.bgl3,
 			entries: [
 				{ binding: 0, resource: { buffer: this.queryBuffer } },
 				{ binding: 1, resource: { buffer: this.queryResultBuffer } },
 			],
-		});
-
-		// Dummy SDF mask: pipeline layout wymaga group 1 zawsze związanej, nawet
-		// dla passów które nie czytają terrainMask. rebuildSDF podmieni na realną.
-		this.dummyMaskTexture = this.device.createTexture({
-			label: "Physics_DummyMask",
-			size: [1, 1],
-			format: "r8unorm",
-			usage: GPUTextureUsage.TEXTURE_BINDING,
-		});
-		this.sdfBindGroup = this.device.createBindGroup({
-			label: "Physics_BG1_Dummy",
-			layout: this.bgl1,
-			entries: [{ binding: 0, resource: this.dummyMaskTexture.createView() }],
 		});
 
 		// --- Pipelines ---
@@ -181,19 +245,13 @@ export class Physics {
 		this.ready = true;
 	}
 
-	/**
-	 * Wgrywa dane SDF terenu (256×512 floats) bezpośrednio do bufora `terrain_sdf`
-	 * wewnątrz PhysicsData. Używane gdy SDF jest liczone CPU-side (legacy path).
-	 */
+	/** Wgrywa dane SDF terenu (256×512 floats) bezpośrednio do bufora `terrain_sdf`. */
 	setTerrainSDF(sdfData: Float32Array) {
 		if (!this.ready) return;
-		this.device.queue.writeBuffer(this.physicsDataBuffer, OFFSET_TERRAIN_SDF, sdfData);
+		this.device.queue.writeBuffer(this.terrainSdfBuffer, 0, sdfData);
 	}
 
-	/**
-	 * Pełny GPU JFA pipeline: init → log2(maxRes) kroków flood → finalize.
-	 * Wymaga przekazania tekstury maski terenu (group 1 binding 0).
-	 */
+	/** Pełny GPU JFA pipeline: init → log2(maxRes) kroków flood → finalize. */
 	rebuildSDF(maskTexture: GPUTexture) {
 		if (!this.ready) return;
 
@@ -202,7 +260,12 @@ export class Physics {
 			this.sdfBindGroup = this.device.createBindGroup({
 				label: "Physics_BG1_TerrainMask",
 				layout: this.bgl1,
-				entries: [{ binding: 0, resource: maskTexture.createView() }],
+				entries: [
+					{ binding: 0, resource: maskTexture.createView() },
+					{ binding: 1, resource: { buffer: this.terrainSdfBuffer } },
+					{ binding: 2, resource: { buffer: this.jfaSeedsBuffer } },
+					{ binding: 3, resource: { buffer: this.jfaSeedsPingBuffer } },
+				],
 			});
 		}
 
@@ -210,7 +273,8 @@ export class Physics {
 		const bind = (pass: GPUComputePassEncoder) => {
 			pass.setBindGroup(0, this.bindGroups0[0]!);
 			pass.setBindGroup(1, this.sdfBindGroup);
-			pass.setBindGroup(2, this.queryBindGroup);
+			pass.setBindGroup(2, this.mpmBindGroup);
+			pass.setBindGroup(3, this.queryBindGroup);
 		};
 
 		const passInit = enc.beginComputePass();
@@ -219,13 +283,10 @@ export class Physics {
 		passInit.dispatchWorkgroups(16, 32);
 		passInit.end();
 
-		// Offset jfaStep w SimulationParams (z Codec — sprawdzić po regen).
-		// Aktualnie 88 (po sdfDirty=84).
-		const OFFSET_JFA_STEP = 88;
 		let step = 256;
 		let ping = true;
 		while (step >= 1) {
-			this.device.queue.writeBuffer(this.paramsBuffers[0]!, OFFSET_JFA_STEP, new Uint32Array([step]));
+			this.device.queue.writeBuffer(this.stateBuffers[0]!, OFFSET_STATE_JFA_STEP, new Uint32Array([step]));
 
 			const passStep = enc.beginComputePass();
 			bind(passStep);
@@ -260,8 +321,8 @@ export class Physics {
 			const start = this.mpmUploadedCount;
 			const count = this.state.numMpmParticles - start;
 			this.device.queue.writeBuffer(
-				this.physicsDataBuffer,
-				OFFSET_MPM_PARTICLES + start * SIZEOF_MpmParticle,
+				this.mpmParticleBuffer,
+				start * SIZEOF_MpmParticle,
 				this.state.mpmParticlesBuffer,
 				start * SIZEOF_MpmParticle,
 				count * SIZEOF_MpmParticle,
@@ -271,8 +332,8 @@ export class Physics {
 		if (this.state.mpmDirtySlots.length > 0) {
 			for (const idx of this.state.mpmDirtySlots) {
 				this.device.queue.writeBuffer(
-					this.physicsDataBuffer,
-					OFFSET_MPM_PARTICLES + idx * SIZEOF_MpmParticle,
+					this.mpmParticleBuffer,
+					idx * SIZEOF_MpmParticle,
 					this.state.mpmParticlesBuffer,
 					idx * SIZEOF_MpmParticle,
 					SIZEOF_MpmParticle,
@@ -285,52 +346,60 @@ export class Physics {
 		const cDispatch = Math.max(1, Math.ceil((this.state.highestConstraintIdx + 1) / 64));
 		const subDt = params.substeps > 0 ? (params.dt / params.substeps) : params.dt;
 
-		const writeParams = (ph: number) => {
+		// Params uniform (shared across phases — same value every frame).
+		{
 			const data = new ArrayBuffer(SIZEOF_SimulationParams);
 			const view = new DataView(data);
 			serializeSimulationParams({
 				dt: subDt,
 				substeps: params.substeps,
-				gravity: [params.gravity[0]!, params.gravity[1]!],
 				gravityY: params.gravity[1] ?? -9.81,
-				worldBounds: [params.worldBounds[0]!, params.worldBounds[1]!, params.worldBounds[2]!, params.worldBounds[3]!],
 				constraintIterations: params.constraintIterations ?? 6,
 				collisionIterations: params.collisionIterations,
 				globalDamping: params.globalDamping ?? 0.995,
 				mpmDamping: params.mpmDamping ?? 0.99995,
 				mpmDrag: params.mpmDrag ?? 250,
-				terrainOpacity: 0.5,
-				showVelocities: 0,
-				enableParticleCollisions: params.enableParticleCollisions ? 1 : 0,
-				enableEdgeCollisions:     params.enableEdgeCollisions ? 1 : 0,
+				terrainOpacity: params.terrainOpacity ?? 0.5,
+			}, view, 0);
+			this.device.queue.writeBuffer(this.paramsBuffer, 0, data);
+		}
+
+		// State uniform per-phase — same value across phases, różniący się tylko phase.
+		const writeState = (ph: number) => {
+			const data = new ArrayBuffer(SIZEOF_SimulationState);
+			const view = new DataView(data);
+			serializeSimulationState({
 				isPaused: params.isPaused ? 1 : 0,
 				phase: ph,
+				worldBounds: [params.worldBounds[0]!, params.worldBounds[1]!, params.worldBounds[2]!, params.worldBounds[3]!],
+				domainOffset: [-MPM_DOMAIN / 2, -MPM_DOMAIN / 2],
+				erasePos: [this.state.erasePos[0] ?? 0, this.state.erasePos[1] ?? 0],
+				gravity: [params.gravity[0]!, params.gravity[1]!],
 				numCommands: 0,
 				numConstraints: this.state.highestConstraintIdx + 1,
 				numObstacles: this.state.numObstacles,
 				numQueries: 0,
-				domainOffset: [-MPM_DOMAIN / 2, -MPM_DOMAIN / 2],
-				erasePos: [this.state.erasePos[0] ?? 0, this.state.erasePos[1] ?? 0],
 				eraseActive: this.state.eraseActive ? 2 : 0,
 				eraseRadiusSq: this.state.eraseRadiusSq,
 				mpm_dx: MPM_DOMAIN / MPM_GRID_RES,
 				mpm_invDx: MPM_GRID_RES / MPM_DOMAIN,
 				mpm_gridRes: MPM_GRID_RES,
 				mpm_numParticles: this.state.numMpmParticles,
-				sdfResolutionX: 256,
-				sdfResolutionY: 512,
+				sdfResolutionX: SDF_WIDTH,
+				sdfResolutionY: SDF_HEIGHT,
 				sdfDirty: 0,
 				jfaStep: 0,
 			}, view, 0);
-			this.device.queue.writeBuffer(this.paramsBuffers[ph]!, 0, data);
+			this.device.queue.writeBuffer(this.stateBuffers[ph]!, 0, data);
 		};
-		for (let ph = 0; ph <= this.state.maxColor; ph++) writeParams(ph);
+		for (let ph = 0; ph <= this.state.maxColor; ph++) writeState(ph);
 
 		const enc = this.device.createCommandEncoder();
 		const bindAt = (pass: GPUComputePassEncoder, ph: number) => {
 			pass.setBindGroup(0, this.bindGroups0[ph]!);
 			pass.setBindGroup(1, this.sdfBindGroup);
-			pass.setBindGroup(2, this.queryBindGroup);
+			pass.setBindGroup(2, this.mpmBindGroup);
+			pass.setBindGroup(3, this.queryBindGroup);
 		};
 		const runPass = (entry: string, dispatch: number, ph: number = 0) => {
 			const p = enc.beginComputePass();
@@ -371,13 +440,23 @@ export class Physics {
 				}
 			}
 
-			// Collisions: hash → particle-particle → edge → SDF.
+			// Collisions: snap → hash → particle-particle → edge → SDF.
+			// CPU-side gating dla particle/edge collisions (bools wywalone z uniform).
 			for (let it = 0; it < params.collisionIterations; it++) {
-				runPass("clearGrid",                64);
-				runPass("buildGridSnap",            pDispatch);
-				runPass("solveParticleCollisions",  pDispatch);
-				runPass("solveEdgeCollisions",      pDispatch);
-				runPass("solveCollisions",          pDispatch);
+				if (params.enableParticleCollisions) {
+					enc.copyBufferToBuffer(
+						this.particleBuffer, 0,
+						this.particlesSnapBuffer, 0,
+						MAX_PARTICLES * SIZEOF_Particle,
+					);
+					runPass("clearGrid",               64);
+					runPass("buildGridSnap",           pDispatch);
+					runPass("solveParticleCollisions", pDispatch);
+				}
+				if (params.enableEdgeCollisions) {
+					runPass("solveEdgeCollisions", pDispatch);
+				}
+				runPass("solveCollisions", pDispatch);
 			}
 		}
 
@@ -408,7 +487,7 @@ export class Physics {
 	}
 
 	// --- Public API (proxies do PhysicsState) ---
-	getParticle(idx: number)   { return deserializeParticle(this.state.particlesView, idx * 32); }
+	getParticle(idx: number)   { return deserializeParticle(this.state.particlesView, idx * SIZEOF_Particle); }
 	getConstraint(idx: number) { return deserializeConstraint(this.state.constraintsView, idx * 40); }
 	get particleAlloc()          { return this.state.particleAlloc; }
 	get constraintAlloc()        { return this.state.constraintAlloc; }
@@ -450,8 +529,6 @@ export class Physics {
 	updateQueries(p: SimulationParams) { this.queries.updateQueries(p); }
 
 	// --- Utils ---
-	findAnchor(pos: Vec2, ignoreIndices: number[] = []) { return PhysicsUtils.findAnchor(this, pos, ignoreIndices); }
-	// v2: bulk/gamma niepotrzebne — przychodzą z materials[type_mat].
 	spawnFluid(x: number, y: number, w: number, h: number, spacing: number, type_mat: number, color: number, mass: number, avoidExisting: boolean = true) {
 		PhysicsUtils.spawnFluid(this, x, y, w, h, spacing, type_mat, color, mass, avoidExisting);
 	}
@@ -460,3 +537,6 @@ export class Physics {
 	setMpmCap(cap: number) { PhysicsUtils.setMpmCap(this, cap); }
 }
 
+// Re-exporty żeby Renderer.ts mógł nadal importować z "../physics/Physics".
+export { MAX_PARTICLES, MAX_CONSTRAINTS, MAX_OBSTACLES, MPM_MAX_PARTICLES } from "../types";
+export type { SimulationParams } from "../types";

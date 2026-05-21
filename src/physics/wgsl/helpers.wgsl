@@ -18,7 +18,7 @@ fn atomicAddF32(addr: ptr<storage, atomic<u32>, read_write>, val: f32) {
 
 fn getInvMass(i: u32) -> f32 {
     let p = particles[i];
-    if (params.isPaused == 1u && !unpack_particle_flags(p.flags).isAlwaysSimulated) { return 0.0; }
+    if (state.isPaused == 1u && !unpack_particle_flags(p.flags).isAlwaysSimulated) { return 0.0; }
     if (p.mass <= 0.0) { return 0.0; }
     return 1.0 / p.mass;
 }

@@ -5,7 +5,7 @@
 // needed later, add a `tag: u32` field to Particle.
 @compute @workgroup_size(64)
 fn processQueries(@builtin(global_invocation_id) id: vec3<u32>) {
-    let i = id.x; if (i >= params.numQueries) { return; }
+    let i = id.x; if (i >= state.numQueries) { return; }
     let q = queries[i];
     var res = QueryResult(vec2<f32>(0.0), vec2<f32>(0.0), 0u, 1000000.0, -1, 0u, array<i32, 16>());
 
@@ -47,7 +47,7 @@ fn processQueries(@builtin(global_invocation_id) id: vec3<u32>) {
             }
         }
     } else if (q.qType == 5u) {
-        for(var j=0u; j<params.numObstacles; j++) {
+        for(var j=0u; j<state.numObstacles; j++) {
             let obs = obstacles[j];
             if (q.mask != 0xFFFFFFFFu && (obs.object_data & q.mask) == 0u) { continue; }
             let info = getSDFInfo(q.origin, obs);
@@ -64,7 +64,7 @@ fn processQueries(@builtin(global_invocation_id) id: vec3<u32>) {
             var minD = 10000.0;
             var minIdx = -1;
             var minN = vec2<f32>(0.0);
-            for(var j=0u; j<params.numObstacles; j++) {
+            for(var j=0u; j<state.numObstacles; j++) {
                 let obs = obstacles[j];
                 if (q.mask != 0xFFFFFFFFu && (obs.object_data & q.mask) == 0u) { continue; }
                 let info = getSDFInfo(p, obs);
@@ -88,7 +88,7 @@ fn processQueries(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     } else if (q.qType == 7u) {
         let rSq = q.dir_or_radius.x * q.dir_or_radius.x;
-        for(var j=0u; j<params.mpm_numParticles; j++) {
+        for(var j=0u; j<state.mpm_numParticles; j++) {
             let p = mpm_particles[j];
             if (p.mass <= 0.0) { continue; }
             let dx = p.pos.x - q.origin.x; let dy = p.pos.y - q.origin.y;
@@ -99,7 +99,7 @@ fn processQueries(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     } else if (q.qType == 8u) {
         var minT = q.maxDist;
-        for(var j=0u; j<params.mpm_numParticles; j++) {
+        for(var j=0u; j<state.mpm_numParticles; j++) {
             let p = mpm_particles[j];
             if (p.mass <= 0.0) { continue; }
             let r = sqrt(p.volume);

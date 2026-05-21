@@ -1,12 +1,12 @@
 @compute @workgroup_size(64)
 fn mpm_erase(@builtin(global_invocation_id) id: vec3<u32>) {
-    let p = id.x; if (p >= params.mpm_numParticles) { return; }
+    let p = id.x; if (p >= state.mpm_numParticles) { return; }
     var pt = mpm_particles[p];
     if (pt.mass <= 0.0) { return; }
-    if (params.eraseActive == 1u) {
-        let dx = pt.pos.x - params.erasePos.x;
-        let dy = pt.pos.y - params.erasePos.y;
-        if (dx*dx + dy*dy < params.eraseRadiusSq) {
+    if (state.eraseActive == 1u) {
+        let dx = pt.pos.x - state.erasePos.x;
+        let dy = pt.pos.y - state.erasePos.y;
+        if (dx*dx + dy*dy < state.eraseRadiusSq) {
             pt.mass = 0.0;
             pt.volume = 0.0;
             pt.vel = vec2<f32>(0.0);
@@ -21,7 +21,7 @@ fn mpm_erase(@builtin(global_invocation_id) id: vec3<u32>) {
 
 @compute @workgroup_size(64)
 fn mpm_clear_grid(@builtin(global_invocation_id) id: vec3<u32>) {
-    let idx = id.x; if (idx >= params.mpm_gridRes * params.mpm_gridRes) { return; }
+    let idx = id.x; if (idx >= state.mpm_gridRes * state.mpm_gridRes) { return; }
     atomicStore(&mpm_grid[idx].mass_liquid, 0u);
     atomicStore(&mpm_grid[idx].velX_liquid, 0u);
     atomicStore(&mpm_grid[idx].velY_liquid, 0u);
@@ -32,13 +32,13 @@ fn mpm_clear_grid(@builtin(global_invocation_id) id: vec3<u32>) {
 
 @compute @workgroup_size(64)
 fn mpm_p2g(@builtin(global_invocation_id) id: vec3<u32>) {
-    let p = id.x; if (p >= params.mpm_numParticles) { return; }
+    let p = id.x; if (p >= state.mpm_numParticles) { return; }
     var pt = mpm_particles[p]; if (pt.mass <= 0.0) { return; }
     let mat = materials[pt.type_mat];
-    let gridRes = i32(params.mpm_gridRes);
-    let invDx = params.mpm_invDx;
-    let dx = params.mpm_dx;
-    let domain_offset = params.domainOffset;
+    let gridRes = i32(state.mpm_gridRes);
+    let invDx = state.mpm_invDx;
+    let dx = state.mpm_dx;
+    let domain_offset = state.domainOffset;
 
     // Zabezpieczenie cząstek przed wyjściem poza bezpieczny obszar interpolacji B-spline
     let margin = 2.0 * dx;
@@ -112,7 +112,7 @@ fn mpm_p2g(@builtin(global_invocation_id) id: vec3<u32>) {
 
 @compute @workgroup_size(64)
 fn mpm_grid_solve(@builtin(global_invocation_id) id: vec3<u32>) {
-    let gridRes = i32(params.mpm_gridRes); let idx = i32(id.x); if (idx >= gridRes * gridRes) { return; }
+    let gridRes = i32(state.mpm_gridRes); let idx = i32(id.x); if (idx >= gridRes * gridRes) { return; }
     let m_liq = bitcast<f32>(atomicLoad(&mpm_grid[idx].mass_liquid));
     let m_gas = bitcast<f32>(atomicLoad(&mpm_grid[idx].mass_gas));
 
@@ -123,13 +123,13 @@ fn mpm_grid_solve(@builtin(global_invocation_id) id: vec3<u32>) {
         vx_liq = bitcast<f32>(atomicLoad(&mpm_grid[idx].velX_liquid)) / m_liq;
         vy_liq = bitcast<f32>(atomicLoad(&mpm_grid[idx].velY_liquid)) / m_liq;
         vx_liq *= params.mpmDamping; vy_liq *= params.mpmDamping;
-        vx_liq += params.gravity.x * params.dt; vy_liq += params.gravity.y * params.dt;
+        vx_liq += state.gravity.x * params.dt; vy_liq += state.gravity.y * params.dt;
     }
     if (m_gas > 1e-6) {
         vx_gas = bitcast<f32>(atomicLoad(&mpm_grid[idx].velX_gas)) / m_gas;
         vy_gas = bitcast<f32>(atomicLoad(&mpm_grid[idx].velY_gas)) / m_gas;
         vx_gas *= params.mpmDamping; vy_gas *= params.mpmDamping;
-        vx_gas += params.gravity.x * params.dt; vy_gas += params.gravity.y * params.dt;
+        vx_gas += state.gravity.x * params.dt; vy_gas += state.gravity.y * params.dt;
     }
 
     // Multi-Phase Drag Coupling (Wymiana pędu)
@@ -150,13 +150,13 @@ fn mpm_grid_solve(@builtin(global_invocation_id) id: vec3<u32>) {
         vy_gas -= drag_y * gas_ratio;
     }
 
-    let domain_offset = params.domainOffset;
-    let gx = f32(idx % gridRes) * params.mpm_dx + domain_offset.x;
-    let gy = f32(idx / gridRes) * params.mpm_dx + domain_offset.y;
+    let domain_offset = state.domainOffset;
+    let gx = f32(idx % gridRes) * state.mpm_dx + domain_offset.x;
+    let gy = f32(idx / gridRes) * state.mpm_dx + domain_offset.y;
     
     let sdf_info = sample_terrain_sdf(vec2<f32>(gx, gy));
     var minD = 1000.0; var bestN = vec2<f32>(0.0, 1.0);
-    for (var i = 0u; i < params.numObstacles; i++) {
+    for (var i = 0u; i < state.numObstacles; i++) {
         let info = getSDFInfo(vec2<f32>(gx, gy), obstacles[i]);
         if (info.x < minD) { minD = info.x; bestN = info.yz; }
     }
@@ -208,19 +208,19 @@ fn mpm_grid_solve(@builtin(global_invocation_id) id: vec3<u32>) {
 
 @compute @workgroup_size(64)
 fn mpm_g2p(@builtin(global_invocation_id) id: vec3<u32>) {
-    let p = id.x; if (p >= params.mpm_numParticles) { return; }
+    let p = id.x; if (p >= state.mpm_numParticles) { return; }
     var pt = mpm_particles[p]; if (pt.mass <= 0.0) { return; }
-    let gridRes = i32(params.mpm_gridRes);
-    let invDx = params.mpm_invDx;
-    let dx = params.mpm_dx;
-    let domain_offset = params.domainOffset;
+    let gridRes = i32(state.mpm_gridRes);
+    let invDx = state.mpm_invDx;
+    let dx = state.mpm_dx;
+    let domain_offset = state.domainOffset;
 
     // Zabezpieczenie przed ucieczką poza faktyczne krawędzie świata XPBD
     let mpmRadius = sqrt(pt.volume);
-    let b_min_x = params.worldBounds.x + mpmRadius;
-    let b_max_x = params.worldBounds.z - mpmRadius;
-    let b_min_y = params.worldBounds.y + mpmRadius;
-    let b_max_y = params.worldBounds.w - mpmRadius;
+    let b_min_x = state.worldBounds.x + mpmRadius;
+    let b_max_x = state.worldBounds.z - mpmRadius;
+    let b_min_y = state.worldBounds.y + mpmRadius;
+    let b_max_y = state.worldBounds.w - mpmRadius;
     
     pt.pos.x = clamp(pt.pos.x, b_min_x, b_max_x);
     pt.pos.y = clamp(pt.pos.y, b_min_y, b_max_y);
@@ -275,10 +275,10 @@ fn mpm_g2p(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     
     // 1. Aktywacja ręczna zapłonu pędzlem (eraseActive == 2u)
-    if (params.eraseActive == 2u && pt.type_mat == 2u) {
-        let dx_p = pt.pos.x - params.erasePos.x;
-        let dy_p = pt.pos.y - params.erasePos.y;
-        if (dx_p*dx_p + dy_p*dy_p < params.eraseRadiusSq) {
+    if (state.eraseActive == 2u && pt.type_mat == 2u) {
+        let dx_p = pt.pos.x - state.erasePos.x;
+        let dy_p = pt.pos.y - state.erasePos.y;
+        if (dx_p*dx_p + dy_p*dy_p < state.eraseRadiusSq) {
             pt.type_mat = 3u;     // zamiana w ogień
             pt.color = 0xff6600u; // kolor pomarańczowy płomienia
             pt.vel.y += 15.0;     // podmuch w górę
@@ -357,7 +357,7 @@ fn mpm_g2p(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 
     var minD = 1000.0; var bestN = vec2<f32>(0.0, 1.0);
-    for (var i = 0u; i < params.numObstacles; i++) {
+    for (var i = 0u; i < state.numObstacles; i++) {
         let info = getSDFInfo(pt.pos, obstacles[i]);
         if (info.x < minD) { minD = info.x; bestN = info.yz; }
     }

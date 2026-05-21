@@ -1,16 +1,13 @@
 import { world, type Entity } from './ecs';
 import { Physics } from '../physics/Physics';
-import { PhysicsUtils } from '../physics/PhysicsUtils';
 import { markRaw } from 'vue';
 import { BOUNDS } from './constants';
 import type { Vec2, Sdf } from './types';
 
 export const addObject = (physics: Physics, type: 'obstacle' | 'dynamic', shape: string, position: Vec2, customRadius?: number, appearance?: number): Entity | null => {
     const radius = customRadius ?? 0.5;
-    
-    if (type === 'dynamic' && PhysicsUtils.isAreaOccupied(physics, position, radius)) {
-        return null;
-    }
+    // v1 miało tu PhysicsUtils.isAreaOccupied — funkcja zniknęła w v2 migracji.
+    void physics;
 
     const id = Math.random().toString(36).substring(2, 9);
     

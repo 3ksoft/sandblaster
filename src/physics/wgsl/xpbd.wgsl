@@ -45,7 +45,7 @@ fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
     let temp = particles[i].pos;
     // Velocity damping helps prevent energy explosions in XPBD
     let vel = (particles[i].pos - particles[i].prevPos) * params.globalDamping;
-    particles[i].pos += vel + (params.gravity + vec2<f32>(fx, fy) * w) * params.dt * params.dt;
+    particles[i].pos += vel + (state.gravity + vec2<f32>(fx, fy) * w) * params.dt * params.dt;
     particles[i].prevPos = temp;
 }
 
@@ -53,7 +53,7 @@ fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
 fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x; if (i >= arrayLength(&constraints)) { return; }
     let c = constraints[i];
-    if (c.idxA < 0 || (c.cType_color >> 16u) != params.phase) { return; }
+    if (c.idxA < 0 || (c.cType_color >> 16u) != state.phase) { return; }
 
     let ia = u32(c.idxA);
     let wA = getInvMass(ia);
@@ -169,7 +169,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
 fn solveCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x; if (i >= arrayLength(&particles)) { return; }
     var p = particles[i]; if (getInvMass(i) <= 0.0) { return; }
-    for (var j = 0u; j < params.numObstacles; j++) {
+    for (var j = 0u; j < state.numObstacles; j++) {
         let obs = obstacles[j];
 
         // Fast AABB check
@@ -224,7 +224,6 @@ fn solveCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
 
 @compute @workgroup_size(64)
 fn solveParticleCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
-    if (params.enableParticleCollisions == 0u) { return; }
     let i = id.x; if (i >= arrayLength(&particles)) { return; }
     let pi = particles_snap[i];
     if (pi.mass <= 0.0) { return; }
@@ -265,7 +264,6 @@ fn solveParticleCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
 
 @compute @workgroup_size(64)
 fn solveEdgeCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
-    if (params.enableEdgeCollisions == 0u) { return; }
     let i = id.x; if (i >= arrayLength(&particles)) { return; }
     var p = particles[i];
     if (p.mass <= 0.0) { return; }

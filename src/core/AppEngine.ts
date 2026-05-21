@@ -1,10 +1,10 @@
-import { Physics, type SimulationParams } from '../physics/Physics';
-import { CONSTRAINT_STRIDE } from '../physics/types';
+import { Physics } from '../physics/Physics';
+import type { SimulationParams } from '../types';
 import { BOUNDS } from './constants';
 import { world, type Entity } from './ecs';
 import { Renderer } from '../render/Renderer';
 import { defaultParamValues } from './SimParams';
-import { MPM_DOMAIN, MPM_GRID_RES } from '../types';
+import { MPM_DOMAIN } from '../types';
 
 /**
  * AppEngine handles the main loop, GPU physics stepping, and CPU-GPU synchronization.
@@ -93,7 +93,9 @@ export class AppEngine {
             throw new Error('No WebGPU adapter found');
         }
         
-        const requiredLimits = {maxStorageBuffersPerShaderStage: 10};
+        // 15 storage bindings sumowanych z 4 grup w PhysicsPipeline (g0:4, g1:3, g2:6, g3:2).
+        // Default WebGPU = 10; trzeba podnieść do ≥15. Większość desktop adapterów daje 16+.
+        const requiredLimits = {maxStorageBuffersPerShaderStage: 16};
         this.device = await adapter.requestDevice({
             requiredLimits: requiredLimits,
         });

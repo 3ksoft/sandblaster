@@ -89,7 +89,7 @@ fn sdf_step_to_ping(@builtin(global_invocation_id) id: vec3<u32>) {
     if (x >= 256u || y >= 512u) { return; }
 
     let idx = y * 256u + x;
-    let step = i32(params.jfaStep);
+    let step = i32(state.jfaStep);
 
     var best_seed = jfa_seeds_ping[idx];
     var min_dist_sq = 1e12;
@@ -127,7 +127,7 @@ fn sdf_step_to_pong(@builtin(global_invocation_id) id: vec3<u32>) {
     if (x >= 256u || y >= 512u) { return; }
 
     let idx = y * 256u + x;
-    let step = i32(params.jfaStep);
+    let step = i32(state.jfaStep);
 
     var best_seed = jfa_seeds[idx];
     var min_dist_sq = 1e12;
