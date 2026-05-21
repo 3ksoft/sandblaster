@@ -22,6 +22,31 @@ const util = scope({
 	Binding:Binding,
 })
 
+export const ENGINE = {
+	MAX_PARTICLES: 16384,
+	MAX_CONSTRAINTS: 16384,
+	MAX_OBSTACLES: 1024,
+	MAX_QUERIES: 128,
+	MPM_MAX_PARTICLES: 30000,
+	MPM_GRID_RES: 128,
+	MPM_GRID_SIZE: 16384, // 128 * 128
+
+	// MPM simulation domain size in world units (square). Must cover the world BOUNDS
+	// (51.2×102.4) so fluid works everywhere; we use the larger dimension.
+	MPM_DOMAIN: 103,
+	MAX_COLORS: 32,
+	PARTICLE_STRIDE: 10,
+	CONSTRAINT_STRIDE: 14,
+
+	// Terrain SDF resolution (256x512)
+	SDF_WIDTH: 256,
+	SDF_HEIGHT: 512,
+	SDF_SIZE: 131072, // 256 * 512
+
+	// Spatial hash grid for XPBD collisions (64x64)
+	COLLISION_GRID_SIZE: 4096, // 64 * 64
+}
+
 export const $ = scope({
 	...util.import(),
 	MpmGridNode: {
@@ -117,7 +142,7 @@ export const $ = scope({
 		hitNormal: "vec2f",
 		hits: "i32[] == 16",
 	},
-
+	
 	// 4 bind groups (max WebGPU). Per-shader storage ≤ 5 (worst case mpm_g2p,
 	// coupled_collision, processQueries) — pod limitem maxStorageBuffersPerShaderStage=8.
 	PhysicsPipeline: {
@@ -127,20 +152,21 @@ export const $ = scope({
 		obstacles:      "Binding<0, 2, 'storage-read',  Obstacle[]>",
 		params:         "Binding<0, 3, 'uniform',       SimulationParams>",
 		materials:      "Binding<0, 4, 'storage-read',  MpmMaterial[]>",
+		state:          "Binding<0, 5, 'uniform',       SimulationState>",
 
 		// group 1 — terrain SDF (4 bindingi)
 		terrainMask:    "Binding<1, 0, 'texture-2d',    'unfilterable-float'>",
-		terrain_sdf:    "Binding<1, 1, 'storage-write', f32[] == 131072>",
-		jfa_seeds:      "Binding<1, 2, 'storage-write', vec2f[] == 131072>",
-		jfa_seeds_ping: "Binding<1, 3, 'storage-write', vec2f[] == 131072>",
+		terrain_sdf:    `Binding<1, 1, 'storage-write', f32[] == ${ENGINE.SDF_SIZE}>`,
+		jfa_seeds:      `Binding<1, 2, 'storage-write', vec2f[] == ${ENGINE.SDF_SIZE}>`,
+		jfa_seeds_ping: `Binding<1, 3, 'storage-write', vec2f[] == ${ENGINE.SDF_SIZE}>`,
 
 		// group 2 — MPM + XPBD particle-particle collision
-		mpm_particles:  "Binding<2, 0, 'storage-write', MpmParticle[] == 30000>",
-		mpm_grid:       "Binding<2, 1, 'storage-write', MpmGridNode[] == 16384>",
-		xpbd_forces:    `Binding<2, 2, 'storage-write', i32[] == 114688>`,
-		collision_grid: `Binding<2, 3, 'storage-write', i32[] == 4096>`,
-		collision_next: "Binding<2, 4, 'storage-write', i32[] == 16384>",
-		particles_snap: "Binding<2, 5, 'storage-read',  Particle[] == 16384>",
+		mpm_particles:  `Binding<2, 0, 'storage-write', MpmParticle[] == ${ENGINE.MPM_MAX_PARTICLES}>`,
+		mpm_grid:       `Binding<2, 1, 'storage-write', MpmGridNode[] == ${ENGINE.MPM_GRID_SIZE}>`,
+		xpbd_forces:    `Binding<2, 2, 'storage-write', i32[] == ${ENGINE.MAX_PARTICLES * 7}>`,
+		collision_grid: `Binding<2, 3, 'storage-write', i32[] == ${ENGINE.COLLISION_GRID_SIZE}>`,
+		collision_next: `Binding<2, 4, 'storage-write', i32[] == ${ENGINE.MAX_PARTICLES}>`,
+		particles_snap: `Binding<2, 5, 'storage-read',  Particle[] == ${ENGINE.MAX_PARTICLES}>`,
 
 		// group 3 — queries (sporadyczne, osobny lifecycle: CPU → async readback)
 		queries:        "Binding<3, 0, 'storage-read',  Query[]>",
@@ -166,7 +192,9 @@ export const $ = scope({
 		showVelocities:           cb(false,                                        "debug",   "Rysuj wektory prędkości"),
 		enableParticleCollisions: cb(false,                                        "debug",   "Kolizje cząstka-cząstka"),
 		enableEdgeCollisions:     cb(false,                                        "debug",   "Kolizje cząstka-krawędź"),
-
+	},
+	
+	SimulationState: {
 		// Parametry wewnętrzne
 		isPaused:         "u32",
 		phase:            "u32",

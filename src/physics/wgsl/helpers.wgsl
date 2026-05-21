@@ -54,10 +54,10 @@ fn sample_terrain_sdf(world_pos: vec2<f32>) -> vec3<f32> {
     let fy = cy - f32(y0);
 
     let w = u32(cw);
-    let d00 = physicsData.terrain_sdf[y0 * w + x0];
-    let d10 = physicsData.terrain_sdf[y0 * w + x1];
-    let d01 = physicsData.terrain_sdf[y1 * w + x0];
-    let d11 = physicsData.terrain_sdf[y1 * w + x1];
+    let d00 = terrain_sdf[y0 * w + x0];
+    let d10 = terrain_sdf[y0 * w + x1];
+    let d01 = terrain_sdf[y1 * w + x0];
+    let d11 = terrain_sdf[y1 * w + x1];
 
     let d_bot = mix(d00, d10, fx);
     let d_top = mix(d01, d11, fx);

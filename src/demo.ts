@@ -18,13 +18,10 @@ engine.renderer.updateCamera(new Float32Array([0, 0]), 0.14);
 
 const canvas = engine.canvas;
 
-const defaults = defaultParamValues();
 const RADIUS = 0.5;
 const SPACING = 0.27;
 const COLOR = 0x00aaff;
 const MASS = 0.33;
-const BULK = defaults.mpmBulkModulus;
-const GAMMA = defaults.mpmGamma;
 
 let pointer: { clientX: number; clientY: number } | null = null;
 
@@ -42,7 +39,7 @@ function emit() {
     const p = getMouseWorld(pointer as MouseEvent, canvas, BOUNDS, engine.renderer.cameraPos, engine.renderer.cameraZoom);
     engine.physics.spawnFluid(
         p.x - RADIUS, p.y - RADIUS, RADIUS * 2, RADIUS * 2,
-        SPACING, 0, COLOR, MASS, BULK, GAMMA, false
+        SPACING, 0, COLOR, MASS, false
     );
 }
 requestAnimationFrame(emit);

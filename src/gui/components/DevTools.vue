@@ -3,6 +3,7 @@ import { ref, reactive, watch, computed } from 'vue';
 import type { EditorEngine } from '@/core/EditorEngine';
 import { TERRAIN_CONFIG } from '@/mesh/BrowserMeshExtractor';
 import { SIM_PARAMS, type ParamKey, defaultParamValues } from '@/core/SimParams';
+import { buildMaterialsBuffer, DEFAULT_MATERIALS } from '@/physics/Materials';
 
 const props = defineProps<{
   engine: EditorEngine | null;
@@ -32,10 +33,10 @@ const getActualValues = (): Record<ParamKey, any> => {
     mpmBulkModulus: mpmBulk,
     mpmGamma: mpmGam,
     mpmDrag: props.engine?.params.mpmDrag ?? defaults.mpmDrag,
-    buoyancyMethane: props.engine?.params.buoyancyMethane ?? defaults.buoyancyMethane,
-    buoyancyFlame: props.engine?.params.buoyancyFlame ?? defaults.buoyancyFlame,
-    flameExpansion: props.engine?.params.flameExpansion ?? defaults.flameExpansion,
-    flameBurnout: props.engine?.params.flameBurnout ?? defaults.flameBurnout,
+    buoyancyMethane: props.engine ? (DEFAULT_MATERIALS.methane.kind === 'methane' ? DEFAULT_MATERIALS.methane.buoyancy : defaults.buoyancyMethane) : defaults.buoyancyMethane,
+    buoyancyFlame: props.engine ? (DEFAULT_MATERIALS.fire.kind === 'fire' ? DEFAULT_MATERIALS.fire.buoyancy : defaults.buoyancyFlame) : defaults.buoyancyFlame,
+    flameExpansion: props.engine ? (DEFAULT_MATERIALS.fire.kind === 'fire' ? DEFAULT_MATERIALS.fire.flameExpansion : defaults.flameExpansion) : defaults.flameExpansion,
+    flameBurnout: props.engine ? (DEFAULT_MATERIALS.fire.kind === 'fire' ? DEFAULT_MATERIALS.fire.flameBurnout : defaults.flameBurnout) : defaults.flameBurnout,
     terrainOpacity: props.engine?.renderer.terrainOpacity ?? defaults.terrainOpacity,
     showVelocities: props.engine?.renderer.showVelocities ?? defaults.showVelocities,
     enableParticleCollisions: props.engine ? !!props.engine.params.enableParticleCollisions : defaults.enableParticleCollisions,
@@ -93,20 +94,46 @@ const applyChanges = () => {
   props.engine.params.globalDamping = draft.globalDamping;
   props.engine.params.mpmDamping = draft.mpmDamping;
   props.engine.params.mpmDrag = draft.mpmDrag;
-  props.engine.params.buoyancyMethane = draft.buoyancyMethane;
-  props.engine.params.buoyancyFlame = draft.buoyancyFlame;
-  props.engine.params.flameExpansion = draft.flameExpansion;
-  props.engine.params.flameBurnout = draft.flameBurnout;
 
   // Commit static values for live fluid spawning
   (window as any).mpmBulkModulus = draft.mpmBulkModulus;
   (window as any).mpmGamma = draft.mpmGamma;
 
+  // Commit dynamic materials to GPU
+  const matWater = DEFAULT_MATERIALS.water;
+  if (matWater.kind === 'water') {
+    matWater.bulkModulus = draft.mpmBulkModulus;
+    matWater.gamma = draft.mpmGamma;
+  }
+  const matOil = DEFAULT_MATERIALS.oil;
+  if (matOil.kind === 'oil') {
+    matOil.bulkModulus = draft.mpmBulkModulus;
+    matOil.gamma = draft.mpmGamma;
+  }
+  const matMethane = DEFAULT_MATERIALS.methane;
+  if (matMethane.kind === 'methane') {
+    matMethane.bulkModulus = draft.mpmBulkModulus;
+    matMethane.gamma = draft.mpmGamma;
+    matMethane.buoyancy = draft.buoyancyMethane;
+  }
+  const matFire = DEFAULT_MATERIALS.fire;
+  if (matFire.kind === 'fire') {
+    matFire.bulkModulus = draft.mpmBulkModulus;
+    matFire.gamma = draft.mpmGamma;
+    matFire.buoyancy = draft.buoyancyFlame;
+    matFire.flameExpansion = draft.flameExpansion;
+    matFire.flameBurnout = draft.flameBurnout;
+  }
+
+  const rawMaterials = buildMaterialsBuffer(DEFAULT_MATERIALS);
+  props.engine.device.queue.writeBuffer(props.engine.physics.materialsBuffer, 0, rawMaterials);
+
   // Commit Toggles
   props.engine.renderer.setTerrainOpacity(draft.terrainOpacity);
   props.engine.renderer.showVelocities = draft.showVelocities;
-  props.engine.params.enableParticleCollisions = draft.enableParticleCollisions;
-  props.engine.params.enableEdgeCollisions = draft.enableEdgeCollisions;
+  props.engine.params.enableParticleCollisions = draft.enableParticleCollisions ? 1 : 0;
+  props.engine.params.enableEdgeCollisions = draft.enableEdgeCollisions ? 1 : 0;
+  props.engine.params.showVelocities = draft.showVelocities ? 1 : 0;
 
   if (terrainChanged && !resChanged) {
     props.engine.rebuildTerrainMesh();

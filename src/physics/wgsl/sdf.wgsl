@@ -76,9 +76,9 @@ fn sdf_init(@builtin(global_invocation_id) id: vec3<u32>) {
 
     let idx = y * 256u + x;
     if (is_boundary) {
-        physicsData.jfa_seeds[idx] = vec2<f32>(f32(x), f32(y));
+        jfa_seeds[idx] = vec2<f32>(f32(x), f32(y));
     } else {
-        physicsData.jfa_seeds[idx] = vec2<f32>(-1e6, -1e6);
+        jfa_seeds[idx] = vec2<f32>(-1e6, -1e6);
     }
 }
 
@@ -91,7 +91,7 @@ fn sdf_step_to_ping(@builtin(global_invocation_id) id: vec3<u32>) {
     let idx = y * 256u + x;
     let step = i32(params.jfaStep);
 
-    var best_seed = physicsData.jfa_seeds_ping[idx];
+    var best_seed = jfa_seeds_ping[idx];
     var min_dist_sq = 1e12;
     if (best_seed.x > -1e5) {
         let d = vec2<f32>(f32(x), f32(y)) - best_seed;
@@ -104,7 +104,7 @@ fn sdf_step_to_ping(@builtin(global_invocation_id) id: vec3<u32>) {
             let ny = i32(y) + dy * step;
             if (nx >= 0 && nx < 256 && ny >= 0 && ny < 512) {
                 let n_idx = u32(ny) * 256u + u32(nx);
-                let seed = physicsData.jfa_seeds_ping[n_idx];
+                let seed = jfa_seeds_ping[n_idx];
                 if (seed.x > -1e5) {
                     let d = vec2<f32>(f32(x), f32(y)) - seed;
                     let dist_sq = dot(d, d);
@@ -117,7 +117,7 @@ fn sdf_step_to_ping(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
 
-    physicsData.jfa_seeds[idx] = best_seed;
+    jfa_seeds[idx] = best_seed;
 }
 
 @compute @workgroup_size(16, 16)
@@ -129,7 +129,7 @@ fn sdf_step_to_pong(@builtin(global_invocation_id) id: vec3<u32>) {
     let idx = y * 256u + x;
     let step = i32(params.jfaStep);
 
-    var best_seed = physicsData.jfa_seeds[idx];
+    var best_seed = jfa_seeds[idx];
     var min_dist_sq = 1e12;
     if (best_seed.x > -1e5) {
         let d = vec2<f32>(f32(x), f32(y)) - best_seed;
@@ -142,7 +142,7 @@ fn sdf_step_to_pong(@builtin(global_invocation_id) id: vec3<u32>) {
             let ny = i32(y) + dy * step;
             if (nx >= 0 && nx < 256 && ny >= 0 && ny < 512) {
                 let n_idx = u32(ny) * 256u + u32(nx);
-                let seed = physicsData.jfa_seeds[n_idx];
+                let seed = jfa_seeds[n_idx];
                 if (seed.x > -1e5) {
                     let d = vec2<f32>(f32(x), f32(y)) - seed;
                     let dist_sq = dot(d, d);
@@ -155,7 +155,7 @@ fn sdf_step_to_pong(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
 
-    physicsData.jfa_seeds_ping[idx] = best_seed;
+    jfa_seeds_ping[idx] = best_seed;
 }
 
 @compute @workgroup_size(16, 16)
@@ -165,7 +165,7 @@ fn sdf_finalize(@builtin(global_invocation_id) id: vec3<u32>) {
     if (x >= 256u || y >= 512u) { return; }
 
     let idx = y * 256u + x;
-    let seed = physicsData.jfa_seeds_ping[idx];
+    let seed = jfa_seeds_ping[idx];
 
     let cw = 256.0;
     let ch = 512.0;
@@ -190,5 +190,5 @@ fn sdf_finalize(@builtin(global_invocation_id) id: vec3<u32>) {
         dist_meters = -dist_meters;
     }
 
-    physicsData.terrain_sdf[idx] = dist_meters;
+    terrain_sdf[idx] = dist_meters;
 }

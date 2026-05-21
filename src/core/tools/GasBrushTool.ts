@@ -49,7 +49,7 @@ export class GasBrushTool extends Tool {
         if (this.options.action === 'add_methane') {
             // Spawnowanie cząsteczek ściśliwego, lekkiego gazu metanu MPM (type_mat = 2u, zielony)
             const spacing = 0.27;
-            physics.spawnFluid(pos.x - r, pos.y - r, r * 2, r * 2, spacing, 2, 0x55aa22, 0.2, 50, 1.4, this.options.avoidExisting);
+            physics.spawnFluid(pos.x - r, pos.y - r, r * 2, r * 2, spacing, 2, 0x55aa22, 0.2, this.options.avoidExisting);
         } else if (this.options.action === 'ignite') {
             // Aktywacja zapłonu termicznego w promieniu pędzla (tryb eraseActive = 2u)
             physics.state.eraseActive = true;

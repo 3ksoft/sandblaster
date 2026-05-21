@@ -6,22 +6,22 @@ fn clearLambdas(@builtin(global_invocation_id) id: vec3<u32>) {
 
 @compute @workgroup_size(64)
 fn clearGrid(@builtin(global_invocation_id) id: vec3<u32>) {
-    if (id.x < 4096u) { atomicStore(&physicsData.collision_grid[id.x], -1); }
+    if (id.x < 4096u) { atomicStore(&collision_grid[id.x], -1); }
 }
 
 @compute @workgroup_size(64)
 fn buildGrid(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x; if (i >= arrayLength(&particles)) { return; }
     let cell = getCellIDClamp(particles[i].pos).x + getCellIDClamp(particles[i].pos).y * 64i;
-    if (particles[i].mass > 0.0) { physicsData.collision_next[i] = atomicExchange(&physicsData.collision_grid[cell], i32(i)); }
+    if (particles[i].mass > 0.0) { collision_next[i] = atomicExchange(&collision_grid[cell], i32(i)); }
 }
 
 @compute @workgroup_size(64)
 fn buildGridSnap(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x; if (i >= 16384u) { return; }
-    let snap = physicsData.particles_snap[i];
+    let snap = particles_snap[i];
     let cell = getCellIDClamp(snap.pos).x + getCellIDClamp(snap.pos).y * 64i;
-    if (snap.mass > 0.0) { physicsData.collision_next[i] = atomicExchange(&physicsData.collision_grid[cell], i32(i)); }
+    if (snap.mass > 0.0) { collision_next[i] = atomicExchange(&collision_grid[cell], i32(i)); }
 }
 
 @compute @workgroup_size(64)
@@ -31,12 +31,12 @@ fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
     if (i * 2u + 1u >= 65536u) { return; }
     if (w <= 0.0) {
         particles[i].prevPos = particles[i].pos;
-        atomicStore(&physicsData.xpbd_forces[i * 2u], 0);
-        atomicStore(&physicsData.xpbd_forces[i * 2u + 1u], 0);
+        atomicStore(&xpbd_forces[i * 2u], 0);
+        atomicStore(&xpbd_forces[i * 2u + 1u], 0);
         return;
     }
-    var fx = f32(atomicExchange(&physicsData.xpbd_forces[i * 2u], 0)) / MPM_FP_SCALE;
-    var fy = f32(atomicExchange(&physicsData.xpbd_forces[i * 2u + 1u], 0)) / MPM_FP_SCALE;
+    var fx = f32(atomicExchange(&xpbd_forces[i * 2u], 0)) / MPM_FP_SCALE;
+    var fy = f32(atomicExchange(&xpbd_forces[i * 2u + 1u], 0)) / MPM_FP_SCALE;
 
     // Cap external forces to prevent extreme acceleration from multiple collisions
     let max_f = 50.0;
@@ -226,7 +226,7 @@ fn solveCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
 fn solveParticleCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     if (params.enableParticleCollisions == 0u) { return; }
     let i = id.x; if (i >= arrayLength(&particles)) { return; }
-    let pi = physicsData.particles_snap[i];
+    let pi = particles_snap[i];
     if (pi.mass <= 0.0) { return; }
 
     var pos = pi.pos;
@@ -237,11 +237,11 @@ fn solveParticleCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
         for (var cx = -1; cx <= 1; cx++) {
             let ncell = (cell.x + cx) + (cell.y + cy) * 64i;
             if (ncell < 0 || ncell >= 4096i) { continue; }
-            var curr = atomicLoad(&physicsData.collision_grid[ncell]);
+            var curr = atomicLoad(&collision_grid[ncell]);
             while (curr >= 0) {
-                let j = u32(curr); curr = physicsData.collision_next[j];
+                let j = u32(curr); curr = collision_next[j];
                 if (i == j) { continue; }
-                let pj = physicsData.particles_snap[j];
+                let pj = particles_snap[j];
                 let delta = pos - pj.pos;
                 let dist = length(delta);
                 let minDist = pi.radius + pj.radius;

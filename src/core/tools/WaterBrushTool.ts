@@ -36,13 +36,10 @@ export class WaterBrushTool extends Tool {
     private applyBrush(pos: Vec2) {
         const physics = this.engine.physics;
         if (!physics) return;
-        // Spawnowanie zunifikowanych kropli wody MPM (APIC) na GPU przy użyciu aktywnych ustawień ściśliwości z DevTools
+        // Spawnowanie zunifikowanych kropli wody MPM (APIC) na GPU
         const r = this.options.radius;
         const spacing = 0.27;
-        const defaults = defaultParamValues();
-        const bulk = (window as any).mpmBulkModulus || defaults.mpmBulkModulus;
-        const gamma = (window as any).mpmGamma || defaults.mpmGamma;
-        physics.spawnFluid(pos.x - r, pos.y - r, r * 2, r * 2, spacing, 0, 0x00aaff, 0.33, bulk, gamma, this.options.avoidExisting);
+        physics.spawnFluid(pos.x - r, pos.y - r, r * 2, r * 2, spacing, 0, 0x00aaff, 0.33, this.options.avoidExisting);
     }
 
     override onUpdate() {

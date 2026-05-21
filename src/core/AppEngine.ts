@@ -4,6 +4,7 @@ import { BOUNDS } from './constants';
 import { world, type Entity } from './ecs';
 import { Renderer } from '../render/Renderer';
 import { defaultParamValues } from './SimParams';
+import { MPM_DOMAIN, MPM_GRID_RES } from '../types';
 
 /**
  * AppEngine handles the main loop, GPU physics stepping, and CPU-GPU synchronization.
@@ -34,20 +35,36 @@ export class AppEngine {
         this.params = {
             dt: defaults.dt,
             substeps: defaults.substeps,
-            gravity: new Float32Array([0, defaults.gravityY]),
-            worldBounds: new Float32Array([-BOUNDS.width/2, -BOUNDS.height/2, BOUNDS.width/2, BOUNDS.height/2]),
+            gravity: [0, defaults.gravityY],
+            worldBounds: [-BOUNDS.width/2, -BOUNDS.height/2, BOUNDS.width/2, BOUNDS.height/2],
             constraintIterations: defaults.constraintIterations,
             collisionIterations: defaults.collisionIterations,
-            isPaused: true,
+            isPaused: 1,
             mpmDamping: defaults.mpmDamping,
             globalDamping: defaults.globalDamping,
-            enableParticleCollisions: defaults.enableParticleCollisions,
-            enableEdgeCollisions: defaults.enableEdgeCollisions,
+            enableParticleCollisions: defaults.enableParticleCollisions ? 1 : 0,
+            enableEdgeCollisions: defaults.enableEdgeCollisions ? 1 : 0,
             mpmDrag: defaults.mpmDrag,
-            buoyancyMethane: defaults.buoyancyMethane,
-            buoyancyFlame: defaults.buoyancyFlame,
-            flameExpansion: defaults.flameExpansion,
-            flameBurnout: defaults.flameBurnout
+            domainOffset: [-MPM_DOMAIN / 2, -MPM_DOMAIN / 2],
+            erasePos: [0, 0],
+            eraseActive: 0,
+            eraseRadiusSq: 0,
+            gravityY: defaults.gravityY,
+            jfaStep: 0,
+            mpm_dx: 0,
+            mpm_gridRes: 0,
+            mpm_invDx: 0,
+            mpm_numParticles: 0,
+            numCommands: 0,
+            numConstraints: 0,
+            numObstacles: 0,
+            numQueries: 0,
+            phase: 0,
+            sdfDirty: 0,
+            sdfResolutionX: 256,
+            sdfResolutionY: 512,
+            terrainOpacity: defaults.terrainOpacity,
+            showVelocities: defaults.showVelocities ? 1 : 0
         };
 
         this.canvas = document.createElement('canvas');
@@ -312,10 +329,10 @@ export class AppEngine {
         this.syncToGPU();
         
         let steps = 0;
-        this.params.isPaused = this.isPaused;
+        this.params.isPaused = this.isPaused ? 1 : 0;
         if (this.stepPending) {
             this.stepPending = false;
-            this.physics.step({ ...this.params, isPaused: false });
+            this.physics.step({ ...this.params, isPaused: 0 });
             this.accumulator = 0;
         } else {
             while (this.accumulator >= this.params.dt && steps < 5) {
@@ -332,7 +349,7 @@ export class AppEngine {
                 const em = ent.fluidEmitter!;
                 if (em.mode === 'emitter' && this.frameCount % Math.max(1, 11 - em.rate) === 0) {
                     const spacing = 0.15;
-                    this.physics.spawnFluid(ent.pos!.x - em.radius/2, ent.pos!.y - em.radius/2, em.radius, em.radius, spacing, em.type_mat, em.color, em.mass, em.bulk, em.gamma, true);
+                    this.physics.spawnFluid(ent.pos!.x - em.radius/2, ent.pos!.y - em.radius/2, em.radius, em.radius, spacing, em.type_mat, em.color, em.mass, true);
                 } else if (em.mode === 'absorber') {
                     this.physics.eraseMpmRadius(ent.pos!, em.radius);
                 }

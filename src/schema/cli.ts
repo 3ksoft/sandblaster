@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fromModule, SchemaAnalyzer } from "@schema-pop/core";
-import { md, tsCodec, tsExports, wgsl, gpuBindingsTs, gpuBindingsWgsl } from "@schema-pop/exporter";
-import { gpu } from "./gpu_v2";
+import { md, tsCodec, tsExports, wgsl, wgslCodec, gpuBindingsTs, gpuBindingsWgsl, wgslMetadata } from "@schema-pop/exporter";
+import { gpu } from "./gpu";
 
 const save = (filePath: string, content: string) => {
 	const dir = path.dirname(filePath);
@@ -27,14 +27,15 @@ if (pop.errors?.length) {
 }
 
 const plan = analyzer.analyze(pop, {
-	schemaName: "gpu_v2",
+	schemaName: "gpu",
 	layout: "std430",
 	autoLayout: true,
 });
 
 // TypeScript type exports
 const schemaContent = HEADER +
-	`import { $ } from "../../schema/gpu";\n\n` +
+	`import { $ } from "../schema/gpu";\n\n` +
+	`export { ENGINE } from "../schema/gpu";\n\n` +
 	tsExports({}).generate(plan);
 save(path.join(PHYSICS, "Schema.ts"), schemaContent);
 
@@ -48,6 +49,13 @@ save(path.join(PHYSICS, "Codec.ts"), codecContent);
 // WGSL structs
 const wgslPlugin = wgsl({ fieldNaming: "original" });
 save(path.join(WGSL, "structs.wgsl"), HEADER + (wgslPlugin.generate(plan) as string));
+
+const wgslMetadataSrc = wgslMetadata({}).generate(plan);
+const wgslCodecSrc = wgslCodec({}).generate(plan);
+
+save(path.join(PHYSICS, "Meta.ts"), wgslMetadataSrc as string);
+save(path.join(PHYSICS, "wcodec.ts"), wgslCodecSrc as string);
+
 
 // GPU bind group layout (TypeScript)
 const bindingsTs = gpuBindingsTs({});

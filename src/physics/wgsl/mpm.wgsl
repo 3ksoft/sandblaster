@@ -1,7 +1,7 @@
 @compute @workgroup_size(64)
 fn mpm_erase(@builtin(global_invocation_id) id: vec3<u32>) {
     let p = id.x; if (p >= params.mpm_numParticles) { return; }
-    var pt = physicsData.mpm_particles[p];
+    var pt = mpm_particles[p];
     if (pt.mass <= 0.0) { return; }
     if (params.eraseActive == 1u) {
         let dx = pt.pos.x - params.erasePos.x;
@@ -14,7 +14,7 @@ fn mpm_erase(@builtin(global_invocation_id) id: vec3<u32>) {
             pt.C1 = vec2<f32>(0.0, 0.0);
             pt.F0 = vec2<f32>(1.0, 0.0);
             pt.F1 = vec2<f32>(0.0, 1.0);
-            physicsData.mpm_particles[p] = pt;
+            mpm_particles[p] = pt;
         }
     }
 }
@@ -22,18 +22,18 @@ fn mpm_erase(@builtin(global_invocation_id) id: vec3<u32>) {
 @compute @workgroup_size(64)
 fn mpm_clear_grid(@builtin(global_invocation_id) id: vec3<u32>) {
     let idx = id.x; if (idx >= params.mpm_gridRes * params.mpm_gridRes) { return; }
-    atomicStore(&physicsData.mpm_grid[idx].mass_liquid, 0u);
-    atomicStore(&physicsData.mpm_grid[idx].velX_liquid, 0u);
-    atomicStore(&physicsData.mpm_grid[idx].velY_liquid, 0u);
-    atomicStore(&physicsData.mpm_grid[idx].mass_gas, 0u);
-    atomicStore(&physicsData.mpm_grid[idx].velX_gas, 0u);
-    atomicStore(&physicsData.mpm_grid[idx].velY_gas, 0u);
+    atomicStore(&mpm_grid[idx].mass_liquid, 0u);
+    atomicStore(&mpm_grid[idx].velX_liquid, 0u);
+    atomicStore(&mpm_grid[idx].velY_liquid, 0u);
+    atomicStore(&mpm_grid[idx].mass_gas, 0u);
+    atomicStore(&mpm_grid[idx].velX_gas, 0u);
+    atomicStore(&mpm_grid[idx].velY_gas, 0u);
 }
 
 @compute @workgroup_size(64)
 fn mpm_p2g(@builtin(global_invocation_id) id: vec3<u32>) {
     let p = id.x; if (p >= params.mpm_numParticles) { return; }
-    var pt = physicsData.mpm_particles[p]; if (pt.mass <= 0.0) { return; }
+    var pt = mpm_particles[p]; if (pt.mass <= 0.0) { return; }
     let mat = materials[pt.type_mat];
     let gridRes = i32(params.mpm_gridRes);
     let invDx = params.mpm_invDx;
@@ -97,37 +97,37 @@ fn mpm_p2g(@builtin(global_invocation_id) id: vec3<u32>) {
             
             let is_gas = (pt.type_mat == 2u || pt.type_mat == 3u);
             if (is_gas) {
-                atomicAddF32(&physicsData.mpm_grid[grid_idx].mass_gas, m);
-                atomicAddF32(&physicsData.mpm_grid[grid_idx].velX_gas, vx);
-                atomicAddF32(&physicsData.mpm_grid[grid_idx].velY_gas, vy);
+                atomicAddF32(&mpm_grid[grid_idx].mass_gas, m);
+                atomicAddF32(&mpm_grid[grid_idx].velX_gas, vx);
+                atomicAddF32(&mpm_grid[grid_idx].velY_gas, vy);
             } else {
-                atomicAddF32(&physicsData.mpm_grid[grid_idx].mass_liquid, m);
-                atomicAddF32(&physicsData.mpm_grid[grid_idx].velX_liquid, vx);
-                atomicAddF32(&physicsData.mpm_grid[grid_idx].velY_liquid, vy);
+                atomicAddF32(&mpm_grid[grid_idx].mass_liquid, m);
+                atomicAddF32(&mpm_grid[grid_idx].velX_liquid, vx);
+                atomicAddF32(&mpm_grid[grid_idx].velY_liquid, vy);
             }
         }
     }
-    physicsData.mpm_particles[p] = pt;
+    mpm_particles[p] = pt;
 }
 
 @compute @workgroup_size(64)
 fn mpm_grid_solve(@builtin(global_invocation_id) id: vec3<u32>) {
     let gridRes = i32(params.mpm_gridRes); let idx = i32(id.x); if (idx >= gridRes * gridRes) { return; }
-    let m_liq = bitcast<f32>(atomicLoad(&physicsData.mpm_grid[idx].mass_liquid));
-    let m_gas = bitcast<f32>(atomicLoad(&physicsData.mpm_grid[idx].mass_gas));
+    let m_liq = bitcast<f32>(atomicLoad(&mpm_grid[idx].mass_liquid));
+    let m_gas = bitcast<f32>(atomicLoad(&mpm_grid[idx].mass_gas));
 
     var vx_liq = 0.0; var vy_liq = 0.0;
     var vx_gas = 0.0; var vy_gas = 0.0;
 
     if (m_liq > 1e-6) {
-        vx_liq = bitcast<f32>(atomicLoad(&physicsData.mpm_grid[idx].velX_liquid)) / m_liq;
-        vy_liq = bitcast<f32>(atomicLoad(&physicsData.mpm_grid[idx].velY_liquid)) / m_liq;
+        vx_liq = bitcast<f32>(atomicLoad(&mpm_grid[idx].velX_liquid)) / m_liq;
+        vy_liq = bitcast<f32>(atomicLoad(&mpm_grid[idx].velY_liquid)) / m_liq;
         vx_liq *= params.mpmDamping; vy_liq *= params.mpmDamping;
         vx_liq += params.gravity.x * params.dt; vy_liq += params.gravity.y * params.dt;
     }
     if (m_gas > 1e-6) {
-        vx_gas = bitcast<f32>(atomicLoad(&physicsData.mpm_grid[idx].velX_gas)) / m_gas;
-        vy_gas = bitcast<f32>(atomicLoad(&physicsData.mpm_grid[idx].velY_gas)) / m_gas;
+        vx_gas = bitcast<f32>(atomicLoad(&mpm_grid[idx].velX_gas)) / m_gas;
+        vy_gas = bitcast<f32>(atomicLoad(&mpm_grid[idx].velY_gas)) / m_gas;
         vx_gas *= params.mpmDamping; vy_gas *= params.mpmDamping;
         vx_gas += params.gravity.x * params.dt; vy_gas += params.gravity.y * params.dt;
     }
@@ -176,11 +176,11 @@ fn mpm_grid_solve(@builtin(global_invocation_id) id: vec3<u32>) {
                 } else { vx_liq = 0.0; vy_liq = 0.0; }
             }
         }
-        atomicStore(&physicsData.mpm_grid[idx].velX_liquid, bitcast<u32>(vx_liq * m_liq));
-        atomicStore(&physicsData.mpm_grid[idx].velY_liquid, bitcast<u32>(vy_liq * m_liq));
+        atomicStore(&mpm_grid[idx].velX_liquid, bitcast<u32>(vx_liq * m_liq));
+        atomicStore(&mpm_grid[idx].velY_liquid, bitcast<u32>(vy_liq * m_liq));
     } else {
-        atomicStore(&physicsData.mpm_grid[idx].velX_liquid, 0u);
-        atomicStore(&physicsData.mpm_grid[idx].velY_liquid, 0u);
+        atomicStore(&mpm_grid[idx].velX_liquid, 0u);
+        atomicStore(&mpm_grid[idx].velY_liquid, 0u);
     }
 
     if (m_gas > 1e-6) {
@@ -198,18 +198,18 @@ fn mpm_grid_solve(@builtin(global_invocation_id) id: vec3<u32>) {
                 } else { vx_gas = 0.0; vy_gas = 0.0; }
             }
         }
-        atomicStore(&physicsData.mpm_grid[idx].velX_gas, bitcast<u32>(vx_gas * m_gas));
-        atomicStore(&physicsData.mpm_grid[idx].velY_gas, bitcast<u32>(vy_gas * m_gas));
+        atomicStore(&mpm_grid[idx].velX_gas, bitcast<u32>(vx_gas * m_gas));
+        atomicStore(&mpm_grid[idx].velY_gas, bitcast<u32>(vy_gas * m_gas));
     } else {
-        atomicStore(&physicsData.mpm_grid[idx].velX_gas, 0u);
-        atomicStore(&physicsData.mpm_grid[idx].velY_gas, 0u);
+        atomicStore(&mpm_grid[idx].velX_gas, 0u);
+        atomicStore(&mpm_grid[idx].velY_gas, 0u);
     }
 }
 
 @compute @workgroup_size(64)
 fn mpm_g2p(@builtin(global_invocation_id) id: vec3<u32>) {
     let p = id.x; if (p >= params.mpm_numParticles) { return; }
-    var pt = physicsData.mpm_particles[p]; if (pt.mass <= 0.0) { return; }
+    var pt = mpm_particles[p]; if (pt.mass <= 0.0) { return; }
     let gridRes = i32(params.mpm_gridRes);
     let invDx = params.mpm_invDx;
     let dx = params.mpm_dx;
@@ -244,16 +244,16 @@ fn mpm_g2p(@builtin(global_invocation_id) id: vec3<u32>) {
             var m = 0.0; var gvx = 0.0; var gvy = 0.0;
             
             if (is_gas) {
-                m = bitcast<f32>(atomicLoad(&physicsData.mpm_grid[grid_idx].mass_gas));
+                m = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].mass_gas));
                 if (m > 1e-6) {
-                    gvx = bitcast<f32>(atomicLoad(&physicsData.mpm_grid[grid_idx].velX_gas)) / m;
-                    gvy = bitcast<f32>(atomicLoad(&physicsData.mpm_grid[grid_idx].velY_gas)) / m;
+                    gvx = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].velX_gas)) / m;
+                    gvy = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].velY_gas)) / m;
                 }
             } else {
-                m = bitcast<f32>(atomicLoad(&physicsData.mpm_grid[grid_idx].mass_liquid));
+                m = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].mass_liquid));
                 if (m > 1e-6) {
-                    gvx = bitcast<f32>(atomicLoad(&physicsData.mpm_grid[grid_idx].velX_liquid)) / m;
-                    gvy = bitcast<f32>(atomicLoad(&physicsData.mpm_grid[grid_idx].velY_liquid)) / m;
+                    gvx = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].velX_liquid)) / m;
+                    gvy = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].velY_liquid)) / m;
                 }
             }
             
@@ -422,5 +422,5 @@ fn mpm_g2p(@builtin(global_invocation_id) id: vec3<u32>) {
         pt.J = new_f00 * new_f11 - new_f10 * new_f01;
     }
     
-    physicsData.mpm_particles[p] = pt;
+    mpm_particles[p] = pt;
 }

@@ -1,4 +1,4 @@
-import "../../wgsl/wgsl.d.ts";
+import "../wgsl/wgsl.d.ts";
 import bindings from "./bindings.wgsl?raw";
 import coupling from "./coupling.wgsl?raw";
 import helpers from "./helpers.wgsl?raw";

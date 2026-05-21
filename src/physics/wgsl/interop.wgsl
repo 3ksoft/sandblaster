@@ -89,7 +89,7 @@ fn processQueries(@builtin(global_invocation_id) id: vec3<u32>) {
     } else if (q.qType == 7u) {
         let rSq = q.dir_or_radius.x * q.dir_or_radius.x;
         for(var j=0u; j<params.mpm_numParticles; j++) {
-            let p = physicsData.mpm_particles[j];
+            let p = mpm_particles[j];
             if (p.mass <= 0.0) { continue; }
             let dx = p.pos.x - q.origin.x; let dy = p.pos.y - q.origin.y;
             if (dx*dx + dy*dy <= rSq) {
@@ -100,7 +100,7 @@ fn processQueries(@builtin(global_invocation_id) id: vec3<u32>) {
     } else if (q.qType == 8u) {
         var minT = q.maxDist;
         for(var j=0u; j<params.mpm_numParticles; j++) {
-            let p = physicsData.mpm_particles[j];
+            let p = mpm_particles[j];
             if (p.mass <= 0.0) { continue; }
             let r = sqrt(p.volume);
             let ocx = q.origin.x - p.pos.x; let ocy = q.origin.y - p.pos.y;
