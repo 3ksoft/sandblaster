@@ -1,11 +1,11 @@
 import { MAX_QUERIES, type QueryResult, type SimulationParams } from "../types";
-import type { Physics } from "./Physics";
 import {
 	SIZEOF_Query,
 	SIZEOF_QueryResult,
-	serializeQuery,
 	deserializeQueryResult,
+	serializeQuery,
 } from "./Codec";
+import type { Physics } from "./Physics";
 
 export type QueryTarget = "xpbd" | "obstacle" | "mpm";
 

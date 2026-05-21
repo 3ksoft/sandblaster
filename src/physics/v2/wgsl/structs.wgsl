@@ -107,18 +107,6 @@ struct QueryResult {
 	hits: array<i32, 16>,
 };
 
-struct PhysicsData {
-	jfa_seeds: array<vec2<f32>, 131072>,
-	jfa_seeds_ping: array<vec2<f32>, 131072>,
-	mpm_particles: array<MpmParticle, 30000>,
-	particles_snap: array<Particle, 16384>,
-	collision_grid: array<atomic<i32>, 4096>,
-	collision_next: array<i32, 16384>,
-	mpm_grid: array<MpmGridNode, 16384>,
-	terrain_sdf: array<f32, 131072>,
-	xpbd_forces: array<atomic<i32>, 114688>,
-};
-
 struct SimulationParams {
 	worldBounds: vec4<f32>,
 	domainOffset: vec2<f32>,

@@ -6,8 +6,16 @@
 @group(0) @binding(2) var<storage, read> obstacles: array<Obstacle>;
 @group(0) @binding(3) var<uniform> params: SimulationParams;
 @group(0) @binding(4) var<storage, read> materials: array<MpmMaterial>;
-@group(0) @binding(10) var<storage, read_write> physicsData: PhysicsData;
 @group(1) @binding(0) var terrainMask: texture_2d<f32>;
-@group(2) @binding(0) var<storage, read> queries: array<Query>;
-@group(2) @binding(1) var<storage, read_write> queryResults: array<QueryResult>;
+@group(1) @binding(1) var<storage, read_write> terrain_sdf: array<f32>;
+@group(1) @binding(2) var<storage, read_write> jfa_seeds: array<array>;
+@group(1) @binding(3) var<storage, read_write> jfa_seeds_ping: array<array>;
+@group(2) @binding(0) var<storage, read_write> mpm_particles: array<MpmParticle>;
+@group(2) @binding(1) var<storage, read_write> mpm_grid: array<MpmGridNode>;
+@group(2) @binding(2) var<storage, read_write> xpbd_forces: array<i32>;
+@group(2) @binding(3) var<storage, read_write> collision_grid: array<i32>;
+@group(2) @binding(4) var<storage, read_write> collision_next: array<i32>;
+@group(2) @binding(5) var<storage, read> particles_snap: array<Particle>;
+@group(3) @binding(0) var<storage, read> queries: array<Query>;
+@group(3) @binding(1) var<storage, read_write> queryResults: array<QueryResult>;
 

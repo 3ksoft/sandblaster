@@ -14,7 +14,6 @@ export const {
 	Query,
 	QueryResult,
 	PhysicsPipeline,
-	PhysicsData,
 	SimulationParams,
 } = $.export();
 
@@ -28,5 +27,4 @@ export type MpmMaterial = typeof MpmMaterial.infer;
 export type Query = typeof Query.infer;
 export type QueryResult = typeof QueryResult.infer;
 export type PhysicsPipeline = typeof PhysicsPipeline.infer;
-export type PhysicsData = typeof PhysicsData.infer;
 export type SimulationParams = typeof SimulationParams.infer;

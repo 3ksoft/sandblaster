@@ -132,7 +132,7 @@ export class PhysicsUtils {
 				const py = iy + (Math.random() - 0.5) * spacing * 0.5;
 
 				const checkPos = { x: px, y: py };
-				if (this.isAreaOccupied(physics, checkPos, spacing * 0.4)) continue;
+				if (PhysicsUtils.isAreaOccupied(physics, checkPos, spacing * 0.4)) continue;
 				if (avoidExisting && this.isMpmAreaOccupied(physics, checkPos, spacing * 0.5)) continue;
 
 				let i: number;

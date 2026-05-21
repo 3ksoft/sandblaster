@@ -8,12 +8,22 @@ export const PHYSICS_PIPELINE_BINDINGS = {
 		{ binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
 		{ binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform" } },
 		{ binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
-		{ binding: 10, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
 	],
 	group1: [
 		{ binding: 0, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "unfilterable-float" } },
+		{ binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+		{ binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+		{ binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
 	],
 	group2: [
+		{ binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+		{ binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+		{ binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+		{ binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+		{ binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+		{ binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+	],
+	group3: [
 		{ binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
 		{ binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
 	],

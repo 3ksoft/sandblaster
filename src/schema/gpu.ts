@@ -1,16 +1,17 @@
 import { scope } from "arktype";
-import { binary, wgsl } from "@schema-pop/schema";
+import { binary, wgsl, Describe } from "@schema-pop/schema";
 
 export const $ = scope({
 	...binary.import(),
 	...wgsl.import(),
+	Describe:Describe,
 
 	// --- RDZEŃ FIZYKI (Storage Buffers) ---
 
 	Particle: {
-		pos: "vec2f",
+		pos: "Describe<vec2f, 'Position relative to (0,0)'>",
 		prevPos: "vec2f",
-		mass: "f32",
+		mass: "Describe<0 < f32 <= 1000,'Particle mass in kg'>",
 		friction: "f32",
 		radius: "f32",
 		object_data: "u32",
@@ -102,6 +103,10 @@ export const $ = scope({
 		buoyancyFlame: "f32",
 		flameExpansion: "f32",
 		flameBurnout: "f32",
+		sdfResolutionX: "u32",
+		sdfResolutionY: "u32",
+		sdfDirty: "u32",
+		pad: "u32",
 	},
 });
 

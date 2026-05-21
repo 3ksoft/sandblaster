@@ -15,9 +15,6 @@ const cb = (def: boolean, cat: string, label: string) =>
 
 // GPU atomic scalar (WGSL atomic<u32>/atomic<i32>). CPU layout is unchanged.
 const ca = (typeName: string) => t(typeName).configure({ atomic: true });
-// GPU atomic fixed-length array (WGSL array<atomic<T>, len>).
-const caArr = (typeName: string, len: number) =>
-	t(typeName).array().exactlyLength(len).configure({ atomic: true });
 
 const util = scope({
 	...binary.export(),
@@ -121,28 +118,33 @@ export const $ = scope({
 		hits: "i32[] == 16",
 	},
 
+	// 4 bind groups (max WebGPU). Per-shader storage ≤ 5 (worst case mpm_g2p,
+	// coupled_collision, processQueries) — pod limitem maxStorageBuffersPerShaderStage=8.
 	PhysicsPipeline: {
-		particles:    "Binding<0, 0,  'storage-write', Particle[]>",
-		constraints:  "Binding<0, 1,  'storage-write', Constraint[]>",
-		obstacles:    "Binding<0, 2,  'storage-read',  Obstacle[]>",
-		params:       "Binding<0, 3,  'uniform',       SimulationParams>",
-		materials:    "Binding<0, 4,  'storage-read',  MpmMaterial[]>",
-		physicsData:  "Binding<0, 10, 'storage-write', PhysicsData>",
-		terrainMask:  "Binding<1, 0,  'texture-2d',    'unfilterable-float'>",
-		queries:      "Binding<2, 0,  'storage-read',  Query[]>",
-		queryResults: "Binding<2, 1,  'storage-write', QueryResult[]>",
-	},
+		// group 0 — core sim state (hot, każdy shader dotyka 0-2 z tych)
+		particles:      "Binding<0, 0, 'storage-write', Particle[]>",
+		constraints:    "Binding<0, 1, 'storage-write', Constraint[]>",
+		obstacles:      "Binding<0, 2, 'storage-read',  Obstacle[]>",
+		params:         "Binding<0, 3, 'uniform',       SimulationParams>",
+		materials:      "Binding<0, 4, 'storage-read',  MpmMaterial[]>",
 
-	PhysicsData: {
-		xpbd_forces:     caArr("i32", 114688),       // 2 atomic<i32>/cząstkę (fixed-point siły)
-		collision_grid:  caArr("i32", 4096),         // hash przestrzenny kolizji (v1 binding 5)
-		collision_next:  "i32[]    == 16384",        // listy łączone, MAX_PARTICLES (v1 binding 6)
-		particles_snap:  "Particle[] == 16384",      // snapshot do hashu, MAX_PARTICLES (v1 binding 9)
-		mpm_particles:   "MpmParticle[] == 30000",
-		mpm_grid:        "MpmGridNode[] == 16384",
-		terrain_sdf:     "f32[]    == 131072",
-		jfa_seeds:       "vec2f[]  == 131072",
-		jfa_seeds_ping:  "vec2f[]  == 131072",
+		// group 1 — terrain SDF (4 bindingi)
+		terrainMask:    "Binding<1, 0, 'texture-2d',    'unfilterable-float'>",
+		terrain_sdf:    "Binding<1, 1, 'storage-write', f32[] == 131072>",
+		jfa_seeds:      "Binding<1, 2, 'storage-write', vec2f[] == 131072>",
+		jfa_seeds_ping: "Binding<1, 3, 'storage-write', vec2f[] == 131072>",
+
+		// group 2 — MPM + XPBD particle-particle collision
+		mpm_particles:  "Binding<2, 0, 'storage-write', MpmParticle[] == 30000>",
+		mpm_grid:       "Binding<2, 1, 'storage-write', MpmGridNode[] == 16384>",
+		xpbd_forces:    `Binding<2, 2, 'storage-write', i32[] == 114688>`,
+		collision_grid: `Binding<2, 3, 'storage-write', i32[] == 4096>`,
+		collision_next: "Binding<2, 4, 'storage-write', i32[] == 16384>",
+		particles_snap: "Binding<2, 5, 'storage-read',  Particle[] == 16384>",
+
+		// group 3 — queries (sporadyczne, osobny lifecycle: CPU → async readback)
+		queries:        "Binding<3, 0, 'storage-read',  Query[]>",
+		queryResults:   "Binding<3, 1, 'storage-write', QueryResult[]>",
 	},
 
 	SimulationParams: {

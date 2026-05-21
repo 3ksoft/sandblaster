@@ -14,7 +14,6 @@ export const {
 	Query,
 	QueryResult,
 	PhysicsPipeline,
-	PhysicsData,
 	SimulationParams,
 } = $.export();
 
@@ -28,7 +27,6 @@ export type MpmMaterial = typeof MpmMaterial.infer;
 export type Query = typeof Query.infer;
 export type QueryResult = typeof QueryResult.infer;
 export type PhysicsPipeline = typeof PhysicsPipeline.infer;
-export type PhysicsData = typeof PhysicsData.infer;
 export type SimulationParams = typeof SimulationParams.infer;
 
 const __textDecoder = typeof TextDecoder !== "undefined" ? new TextDecoder() : null;
@@ -44,7 +42,6 @@ export const SIZEOF_MpmParticle = 72;
 export const SIZEOF_MpmMaterial = 44;
 export const SIZEOF_Query = 32;
 export const SIZEOF_QueryResult = 96;
-export const SIZEOF_PhysicsData = 6239616;
 export const SIZEOF_SimulationParams = 144;
 
 export function deserializeMpmGridNode(view: DataView, offset: number, outObj?: any): MpmGridNode {
@@ -330,44 +327,6 @@ export function serializeQueryResult(val: QueryResult, view: DataView, offset: n
 	view.setInt32(offset + 24, val.hitIdx, true);
 	view.setUint32(offset + 28, val.hitType, true);
 	{ view.setInt32(offset + 32 + (0 * 4), val.hits[0]!, true); view.setInt32(offset + 32 + (1 * 4), val.hits[1]!, true); view.setInt32(offset + 32 + (2 * 4), val.hits[2]!, true); view.setInt32(offset + 32 + (3 * 4), val.hits[3]!, true); view.setInt32(offset + 32 + (4 * 4), val.hits[4]!, true); view.setInt32(offset + 32 + (5 * 4), val.hits[5]!, true); view.setInt32(offset + 32 + (6 * 4), val.hits[6]!, true); view.setInt32(offset + 32 + (7 * 4), val.hits[7]!, true); view.setInt32(offset + 32 + (8 * 4), val.hits[8]!, true); view.setInt32(offset + 32 + (9 * 4), val.hits[9]!, true); view.setInt32(offset + 32 + (10 * 4), val.hits[10]!, true); view.setInt32(offset + 32 + (11 * 4), val.hits[11]!, true); view.setInt32(offset + 32 + (12 * 4), val.hits[12]!, true); view.setInt32(offset + 32 + (13 * 4), val.hits[13]!, true); view.setInt32(offset + 32 + (14 * 4), val.hits[14]!, true); view.setInt32(offset + 32 + (15 * 4), val.hits[15]!, true); }
-}
-
-export function deserializePhysicsData(view: DataView, offset: number, outObj?: any): PhysicsData {
-	if (!outObj) {
-		return {
-			jfa_seeds: ((o) => { const a: any[] = []; for(let i=0; i<131072; i++) a.push([view.getFloat32(o + (i * 0) + (0 * 4), true), view.getFloat32(o + (i * 0) + (1 * 4), true)]); return a; })(offset + 0),
-			jfa_seeds_ping: ((o) => { const a: any[] = []; for(let i=0; i<131072; i++) a.push([view.getFloat32(o + (i * 0) + (0 * 4), true), view.getFloat32(o + (i * 0) + (1 * 4), true)]); return a; })(offset + 1048576),
-			mpm_particles: ((o) => { const a: any[] = []; for(let i=0; i<30000; i++) a.push(deserializeMpmParticle(view, o + (i * 72))); return a; })(offset + 2097152),
-			particles_snap: ((o) => { const a: any[] = []; for(let i=0; i<16384; i++) a.push(deserializeParticle(view, o + (i * 32))); return a; })(offset + 4257152),
-			collision_grid: ((o) => { const a: any[] = []; for(let i=0; i<4096; i++) a.push(view.getInt32(o + (i * 4), true)); return a; })(offset + 4781440),
-			collision_next: ((o) => { const a: any[] = []; for(let i=0; i<16384; i++) a.push(view.getInt32(o + (i * 4), true)); return a; })(offset + 4797824),
-			mpm_grid: ((o) => { const a: any[] = []; for(let i=0; i<16384; i++) a.push(deserializeMpmGridNode(view, o + (i * 24))); return a; })(offset + 4863360),
-			terrain_sdf: ((o) => { const a: any[] = []; for(let i=0; i<131072; i++) a.push(view.getFloat32(o + (i * 4), true)); return a; })(offset + 5256576),
-			xpbd_forces: ((o) => { const a: any[] = []; for(let i=0; i<114688; i++) a.push(view.getInt32(o + (i * 4), true)); return a; })(offset + 5780864),
-		} as any;
-	}
-	outObj.jfa_seeds = ((o) => { const a: any[] = []; for(let i=0; i<131072; i++) a.push([view.getFloat32(o + (i * 0) + (0 * 4), true), view.getFloat32(o + (i * 0) + (1 * 4), true)]); return a; })(offset + 0);
-	outObj.jfa_seeds_ping = ((o) => { const a: any[] = []; for(let i=0; i<131072; i++) a.push([view.getFloat32(o + (i * 0) + (0 * 4), true), view.getFloat32(o + (i * 0) + (1 * 4), true)]); return a; })(offset + 1048576);
-	outObj.mpm_particles = ((o) => { const a: any[] = []; for(let i=0; i<30000; i++) a.push(deserializeMpmParticle(view, o + (i * 72))); return a; })(offset + 2097152);
-	outObj.particles_snap = ((o) => { const a: any[] = []; for(let i=0; i<16384; i++) a.push(deserializeParticle(view, o + (i * 32))); return a; })(offset + 4257152);
-	outObj.collision_grid = ((o) => { const a: any[] = []; for(let i=0; i<4096; i++) a.push(view.getInt32(o + (i * 4), true)); return a; })(offset + 4781440);
-	outObj.collision_next = ((o) => { const a: any[] = []; for(let i=0; i<16384; i++) a.push(view.getInt32(o + (i * 4), true)); return a; })(offset + 4797824);
-	outObj.mpm_grid = ((o) => { const a: any[] = []; for(let i=0; i<16384; i++) a.push(deserializeMpmGridNode(view, o + (i * 24))); return a; })(offset + 4863360);
-	outObj.terrain_sdf = ((o) => { const a: any[] = []; for(let i=0; i<131072; i++) a.push(view.getFloat32(o + (i * 4), true)); return a; })(offset + 5256576);
-	outObj.xpbd_forces = ((o) => { const a: any[] = []; for(let i=0; i<114688; i++) a.push(view.getInt32(o + (i * 4), true)); return a; })(offset + 5780864);
-	return outObj;
-}
-
-export function serializePhysicsData(val: PhysicsData, view: DataView, offset: number): void {
-	{ const o = offset + 0; for(let i=0; i<131072; i++) { { view.setFloat32(o + (i * 0) + (0 * 4), val.jfa_seeds[i]![0]!, true); view.setFloat32(o + (i * 0) + (1 * 4), val.jfa_seeds[i]![1]!, true); } } }
-	{ const o = offset + 1048576; for(let i=0; i<131072; i++) { { view.setFloat32(o + (i * 0) + (0 * 4), val.jfa_seeds_ping[i]![0]!, true); view.setFloat32(o + (i * 0) + (1 * 4), val.jfa_seeds_ping[i]![1]!, true); } } }
-	{ const o = offset + 2097152; for(let i=0; i<30000; i++) { serializeMpmParticle(val.mpm_particles[i]!, view, o + (i * 72)); } }
-	{ const o = offset + 4257152; for(let i=0; i<16384; i++) { serializeParticle(val.particles_snap[i]!, view, o + (i * 32)); } }
-	{ const o = offset + 4781440; for(let i=0; i<4096; i++) { view.setInt32(o + (i * 4), val.collision_grid[i]!, true); } }
-	{ const o = offset + 4797824; for(let i=0; i<16384; i++) { view.setInt32(o + (i * 4), val.collision_next[i]!, true); } }
-	{ const o = offset + 4863360; for(let i=0; i<16384; i++) { serializeMpmGridNode(val.mpm_grid[i]!, view, o + (i * 24)); } }
-	{ const o = offset + 5256576; for(let i=0; i<131072; i++) { view.setFloat32(o + (i * 4), val.terrain_sdf[i]!, true); } }
-	{ const o = offset + 5780864; for(let i=0; i<114688; i++) { view.setInt32(o + (i * 4), val.xpbd_forces[i]!, true); } }
 }
 
 export function deserializeSimulationParams(view: DataView, offset: number, outObj?: any): SimulationParams {

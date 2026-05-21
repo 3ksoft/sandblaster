@@ -31,6 +31,8 @@ struct PhysicsData {
     mpm_particles: array<MpmParticle, 30000>,
     mpm_grid: array<MpmGridNode, 16384>,
     terrain_sdf: array<f32, 131072>,
+    jfa_seeds: array<vec2<f32>, 131072>,
+    jfa_seeds_ping: array<vec2<f32>, 131072>,
 };
 
 @group(0) @binding(0) var<storage, read_write> particles: array<Particle>;

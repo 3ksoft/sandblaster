@@ -1,20 +1,19 @@
+import { generateTerrainSDF } from '../mesh/SDF';
 import { AppEngine } from './AppEngine';
-import { getMouseWorld } from './utils';
 import { BOUNDS } from './constants';
 import { world, type Entity } from './ecs';
 import { createWorldBounds } from './EntityFactory';
-import type { ToolMode, PlacementState } from './tools/types';
-import { markRaw } from 'vue';
-import { generateTerrainSDF } from '../mesh/SDF';
 import { importMeshFromImageData } from './Import';
+import type { PlacementState, ToolMode } from './tools/types';
+import { getMouseWorld } from './utils';
 
-import { Tool } from './tools/Tool';
+import { defaultParamValues } from './SimParams';
+import { GasBrushTool } from './tools/GasBrushTool';
 import { ManipulateTool } from './tools/ManipulateTool';
 import { TerrainBrushTool } from './tools/TerrainBrushTool';
+import type { Tool } from './tools/Tool';
 import { WaterBrushTool } from './tools/WaterBrushTool';
-import { GasBrushTool } from './tools/GasBrushTool';
 import type { Vec2 } from './types';
-import { defaultParamValues } from './SimParams';
 
 export class EditorEngine extends AppEngine {
     private _tool: ToolMode = 'manipulate';
@@ -53,10 +52,10 @@ export class EditorEngine extends AppEngine {
 
     constructor(container: HTMLElement) {
         super(container);
-        this.tools['manipulate'] = new ManipulateTool(this);
-        this.tools['terrain_brush'] = new TerrainBrushTool(this);
-        this.tools['water_brush'] = new WaterBrushTool(this);
-        this.tools['gas_brush'] = new GasBrushTool(this);
+        this.tools.manipulate = new ManipulateTool(this);
+        this.tools.terrain_brush = new TerrainBrushTool(this);
+        this.tools.water_brush = new WaterBrushTool(this);
+        this.tools.gas_brush = new GasBrushTool(this);
     }
 
     override async init() {
@@ -66,7 +65,9 @@ export class EditorEngine extends AppEngine {
         const defaults = defaultParamValues();
         const [w, h] = (defaults.terrainResolution as string).split('x').map(Number);
         this.terrainCanvas = new OffscreenCanvas(w ?? 512, h ?? 1024);
-        this.terrainCtx = this.terrainCanvas.getContext('2d', { willReadFrequently: true })!;
+        const ctx = this.terrainCanvas.getContext('2d', { willReadFrequently: true });
+        if(!ctx) throw new Error("Could not find offscreen context");
+        this.terrainCtx = ctx;
 
         this.generateProceduralMine();
 
@@ -119,7 +120,7 @@ export class EditorEngine extends AppEngine {
         
         // Prosty prostokąt jako baseline z 10-pikselowym marginesem,
         // by d3-contour poprawnie zamknęło ścieżki i wygenerowało siatkę.
-        ctx.fillRect(10, 332, width - 20, height - 342);
+        ctx.fillRect(0, 342, width, height - 342);
     }
 
     changeTerrainResolution(newWidth: number, newHeight: number) {
@@ -149,14 +150,10 @@ export class EditorEngine extends AppEngine {
         const t0 = performance.now();
 
         try {
+            if (this.renderer?.terrainOverlayTex) {
+                this.physics.rebuildSDF(this.renderer.terrainOverlayTex);
+            }
             const imgData = this.terrainCtx.getImageData(0, 0, this.terrainCanvas.width, this.terrainCanvas.height);
-            const t1 = performance.now();
-            
-            const sdfData = generateTerrainSDF(imgData, 256, 512);
-            const t2 = performance.now();
-            
-            this.physics.setTerrainSDF(sdfData);
-            const t3 = performance.now();
             
             if (this.terrainEntity) {
                 this.physics.releaseParticles(this.terrainEntity.mesh!.particleIndices);
@@ -182,7 +179,7 @@ export class EditorEngine extends AppEngine {
                 }
             }
 
-            console.log(`[Performance] Terrain SDF: ${(t3 - t0).toFixed(1)}ms total | GetImage: ${(t1 - t0).toFixed(1)}ms | JFA: ${(t2 - t1).toFixed(1)}ms | Upload: ${(t3 - t2).toFixed(1)}ms`);
+            console.log(`[Performance] Terrain SDF processed entirely on GPU`);
         } finally {
             this.isRemeshing = false;
             if (this.needsRebuild) {

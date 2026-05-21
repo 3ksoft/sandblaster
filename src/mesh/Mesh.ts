@@ -181,7 +181,7 @@ export function generateGridMeshWithHoles(
 	const flatPoints: [number, number][] = allPoints.map((p) => [p.x, p.y]);
 
 	// 5. Delaunay triangulation
-	const delaunay = Delaunay.from(flatPoints);
+	const delaunay = Delaunay.from(flatPoints, p => p[0], p => p[1]);
 
 	const finalIndices: number[] = [];
 	const finalPoints: Vec2[] = [];

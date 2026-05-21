@@ -1,20 +1,20 @@
 import {
-	MAX_PARTICLES,
+	MAX_COLORS,
 	MAX_CONSTRAINTS,
 	MAX_OBSTACLES,
-	MAX_COLORS,
+	MAX_PARTICLES,
 	MPM_MAX_PARTICLES,
 } from "../types";
 import {
-	SIZEOF_Particle,
-	SIZEOF_Constraint,
-	SIZEOF_Obstacle,
-	SIZEOF_MpmParticle,
-	serializeParticle,
-	serializeConstraint,
-	serializeObstacle,
-	serializeMpmParticle,
 	type MpmParticle,
+	SIZEOF_Constraint,
+	SIZEOF_MpmParticle,
+	SIZEOF_Obstacle,
+	SIZEOF_Particle,
+	serializeConstraint,
+	serializeMpmParticle,
+	serializeObstacle,
+	serializeParticle,
 } from "./Codec";
 
 // Offsety pól użytecznych do częściowych updateów (pos, prevPos, idxA, cType_color).
