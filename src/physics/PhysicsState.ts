@@ -24,6 +24,13 @@ export class PhysicsState {
     mpmParticlesBuffer = new ArrayBuffer(MPM_MAX_PARTICLES * 80);
     mpmParticlesView = new DataView(this.mpmParticlesBuffer);
 
+    // MPM ring buffer: when mpmCap > 0, spawning past the cap recycles the
+    // oldest particle (FIFO). mpmDirtySlots holds recycled slots that must be
+    // re-uploaded since the incremental upload only covers freshly appended ones.
+    mpmCap = 0;
+    mpmWriteHead = 0;
+    mpmDirtySlots: number[] = [];
+
     eraseActive = false;
     eraseRadiusSq = 0;
     erasePos = new Float32Array([0, 0]);

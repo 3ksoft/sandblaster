@@ -97,6 +97,11 @@ export const $ = scope({
 		globalDamping: "f32",
 		enableParticleCollisions: "u32",
 		enableEdgeCollisions: "u32",
+		mpmDrag: "f32",
+		buoyancyMethane: "f32",
+		buoyancyFlame: "f32",
+		flameExpansion: "f32",
+		flameBurnout: "f32",
 	},
 });
 

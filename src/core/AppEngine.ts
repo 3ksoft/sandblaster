@@ -1,8 +1,9 @@
 import { Physics, type SimulationParams } from '../physics/Physics';
 import { CONSTRAINT_STRIDE } from '../physics/types';
-import { BOUNDS, PHYSICS_CONFIG } from './constants';
+import { BOUNDS } from './constants';
 import { world, type Entity } from './ecs';
 import { Renderer } from '../render/Renderer';
+import { defaultParamValues } from './SimParams';
 
 /**
  * AppEngine handles the main loop, GPU physics stepping, and CPU-GPU synchronization.
@@ -26,21 +27,29 @@ export class AppEngine {
     private fpsFrameCount = 0;
     protected lastObstacleCount = -1;
 
-    params: SimulationParams = {
-        dt: PHYSICS_CONFIG.DT,
-        substeps: PHYSICS_CONFIG.SUBSTEPS,
-        gravity: new Float32Array(PHYSICS_CONFIG.GRAVITY),
-        worldBounds: new Float32Array([-BOUNDS.width/2, -BOUNDS.height/2, BOUNDS.width/2, BOUNDS.height/2]),
-        constraintIterations: PHYSICS_CONFIG.CONSTRAINT_ITERATIONS,
-        collisionIterations: PHYSICS_CONFIG.COLLISION_ITERATIONS,
-        isPaused: true,
-        mpmDamping: 0.99995,
-        globalDamping: PHYSICS_CONFIG.GLOBAL_DAMPING,
-        enableParticleCollisions: PHYSICS_CONFIG.ENABLE_PARTICLE_COLLISIONS,
-        enableEdgeCollisions: PHYSICS_CONFIG.ENABLE_EDGE_COLLISIONS
-    };
+    params: SimulationParams;
 
     constructor(container: HTMLElement) {
+        const defaults = defaultParamValues();
+        this.params = {
+            dt: defaults.dt,
+            substeps: defaults.substeps,
+            gravity: new Float32Array([0, defaults.gravityY]),
+            worldBounds: new Float32Array([-BOUNDS.width/2, -BOUNDS.height/2, BOUNDS.width/2, BOUNDS.height/2]),
+            constraintIterations: defaults.constraintIterations,
+            collisionIterations: defaults.collisionIterations,
+            isPaused: true,
+            mpmDamping: defaults.mpmDamping,
+            globalDamping: defaults.globalDamping,
+            enableParticleCollisions: defaults.enableParticleCollisions,
+            enableEdgeCollisions: defaults.enableEdgeCollisions,
+            mpmDrag: defaults.mpmDrag,
+            buoyancyMethane: defaults.buoyancyMethane,
+            buoyancyFlame: defaults.buoyancyFlame,
+            flameExpansion: defaults.flameExpansion,
+            flameBurnout: defaults.flameBurnout
+        };
+
         this.canvas = document.createElement('canvas');
         this.canvas.width = container.clientWidth;
         this.canvas.height = container.clientHeight;

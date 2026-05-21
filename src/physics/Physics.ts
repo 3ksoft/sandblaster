@@ -108,7 +108,7 @@ export class Physics {
         // constants that must equal MPM_GRID_RES² — assert that they match before we allocate.
         const mpmGridCells = MPM_GRID_RES * MPM_GRID_RES;
         const XPBD_FORCES_LEN = 114688; // 2 atomic<i32> per particle slot, fixed
-        const MPM_GRID_NODE_BYTES = 12; // 3 × atomic<u32>
+        const MPM_GRID_NODE_BYTES = 24; // 6 × atomic<u32>
         const TERRAIN_SDF_LEN = 131072; // 256x512
         const physicsDataSize =
             XPBD_FORCES_LEN * 4 +
@@ -192,7 +192,7 @@ export class Physics {
 
     setTerrainSDF(sdfData: Float32Array) {
         if (!this.ready) return;
-        const offset = 458752 + (MPM_MAX_PARTICLES * SIZEOF_MpmParticle) + (MPM_GRID_RES * MPM_GRID_RES * 12);
+        const offset = 458752 + (MPM_MAX_PARTICLES * SIZEOF_MpmParticle) + (MPM_GRID_RES * MPM_GRID_RES * 24);
         this.device.queue.writeBuffer(this.physicsDataBuffer, offset, sdfData);
     }
 
@@ -212,6 +212,16 @@ export class Physics {
             const STRIDE = 80;
             this.device.queue.writeBuffer(this.physicsDataBuffer, 458752 + start * STRIDE, this.state.mpmParticlesBuffer, start * STRIDE, count * STRIDE);
             this.mpmUploadedCount = this.state.numMpmParticles;
+        }
+
+        // Re-upload slots recycled by the MPM ring buffer (cap mode). These sit
+        // below numMpmParticles so the incremental upload above skips them.
+        if (this.state.mpmDirtySlots.length > 0) {
+            const STRIDE = 80;
+            for (const idx of this.state.mpmDirtySlots) {
+                this.device.queue.writeBuffer(this.physicsDataBuffer, 458752 + idx * STRIDE, this.state.mpmParticlesBuffer, idx * STRIDE, STRIDE);
+            }
+            this.state.mpmDirtySlots.length = 0;
         }
 
         const pDispatch = Math.max(1, Math.ceil((this.state.highestParticleIdx + 1) / 64));
@@ -244,8 +254,13 @@ export class Physics {
                 mpm_damping: params.mpmDamping ?? 1.0,
                 numConstraints: this.state.highestConstraintIdx + 1,
                 globalDamping: params.globalDamping ?? 0.995,
-                enableParticleCollisions: 0,
+                enableParticleCollisions: params.enableParticleCollisions ? 1 : 0,
                 enableEdgeCollisions: params.enableEdgeCollisions ?? false ? 1 : 0,
+                mpmDrag: params.mpmDrag ?? 250.0,
+                buoyancyMethane: params.buoyancyMethane ?? 15.0,
+                buoyancyFlame: params.buoyancyFlame ?? 38.0,
+                flameExpansion: params.flameExpansion ?? 180.0,
+                flameBurnout: params.flameBurnout ?? 0.08,
             }, view, 0);
             this.device.queue.writeBuffer(this.paramsBuffers[ph]!, 0, data);
         };
@@ -434,4 +449,8 @@ export class Physics {
     spawnFluid(x: number, y: number, w: number, h: number, spacing: number, type_mat: number, color: number, mass: number, bulk: number, gamma: number, avoidExisting: boolean = true) { PhysicsUtils.spawnFluid(this, x, y, w, h, spacing, type_mat, color, mass, bulk, gamma, avoidExisting); }
     eraseMpmRadius(pos: Vec2, radius: number) { PhysicsUtils.eraseMpmRadius(this, pos, radius); }
     clearMpm() { PhysicsUtils.clearMpm(this); }
+
+    // Cap the live MPM particle count; spawning past the cap recycles the oldest
+    // particle (FIFO). cap <= 0 disables the cap (unbounded up to MPM_MAX_PARTICLES).
+    setMpmCap(cap: number) { this.state.mpmCap = Math.min(Math.max(0, cap | 0), MPM_MAX_PARTICLES); }
 }

@@ -44,15 +44,19 @@ export async function importMesh(engine: EditorEngine, assetName: string, positi
 
     const pCount = rawPoints.length / 2;
     const pIndices = engine.physics.allocateParticles(pCount);
+    const allocatedCount = pIndices.length;
+    if (allocatedCount < pCount) {
+        console.warn(`[Import] Capped particle allocation at ${allocatedCount} (requested ${pCount}). Consider increasing MAX_PARTICLES.`);
+    }
     const preset = MATERIAL_PRESETS[material];
 
-    const uvs = new Float32Array(rawPoints.length);
+    const uvs = new Float32Array(allocatedCount * 2);
     const BASE_SCALE = 1 / 100 * scale;
 
     const cos = Math.cos(rotation);
     const sin = Math.sin(rotation);
 
-    for(let i = 0; i < pCount; i++) {
+    for(let i = 0; i < allocatedCount; i++) {
         const px_raw = rawPoints[i*2]!;
         const py_raw = rawPoints[i*2+1]!;
 
@@ -78,10 +82,14 @@ export async function importMesh(engine: EditorEngine, assetName: string, positi
 
     const triEdgeCount = new Map<string, number>();
     for (let i = 0; i < triangles.length; i += 3) {
+        const t0 = triangles[i]!;
+        const t1 = triangles[i+1]!;
+        const t2 = triangles[i+2]!;
+        if (t0 >= allocatedCount || t1 >= allocatedCount || t2 >= allocatedCount) continue;
         for (const [ra, rb] of [
-            [triangles[i]!, triangles[i+1]!],
-            [triangles[i+1]!, triangles[i+2]!],
-            [triangles[i+2]!, triangles[i]!],
+            [t0, t1],
+            [t1, t2],
+            [t2, t0],
         ] as [number, number][]) {
             const k = `${Math.min(ra, rb)}_${Math.max(ra, rb)}`;
             triEdgeCount.set(k, (triEdgeCount.get(k) ?? 0) + 1);
@@ -92,6 +100,7 @@ export async function importMesh(engine: EditorEngine, assetName: string, positi
     const cIndices: number[] = [];
 
     const addConstraint = (idxA: number, idxB: number) => {
+        if (idxA >= allocatedCount || idxB >= allocatedCount) return;
         const a = pIndices[idxA]!;
         const b = pIndices[idxB]!;
         const key = Math.min(a, b) + "_" + Math.max(a, b);
@@ -121,6 +130,14 @@ export async function importMesh(engine: EditorEngine, assetName: string, positi
         addConstraint(triangles[i+2]!, triangles[i]!);
     }
 
+    // Filter out indices that reference discarded truncated vertices
+    const validTriangles = triangles.filter((_, idx) => {
+        const triIdx = Math.floor(idx / 3) * 3;
+        return triangles[triIdx]! < allocatedCount && 
+               triangles[triIdx+1]! < allocatedCount && 
+               triangles[triIdx+2]! < allocatedCount;
+    });
+
     const ent: Entity = markRaw({
         id: Math.random().toString(36).substring(2, 9),
         name: `Mesh_${assetName}`,
@@ -128,8 +145,8 @@ export async function importMesh(engine: EditorEngine, assetName: string, positi
         rotation: rotation,
         scale: { x: scale, y: scale },
         mesh: {
-            vertices: Array.from(rawPoints),
-            indices: Array.from(triangles),
+            vertices: Array.from(rawPoints).slice(0, allocatedCount * 2),
+            indices: validTriangles,
             uvs: Array.from(uvs),
             textureUrl: `/api/assets/image?name=${baseName}`,
             particleIndices: pIndices,
@@ -170,13 +187,17 @@ export async function importMeshFromImageData(
     const { width, height } = data;
     const pCount = rawPoints.length / 2;
     const pIndices = engine.physics.allocateParticles(pCount);
+    const allocatedCount = pIndices.length;
+    if (allocatedCount < pCount) {
+        console.warn(`[Import] Capped particle allocation at ${allocatedCount} (requested ${pCount}). Consider increasing MAX_PARTICLES.`);
+    }
     const preset = MATERIAL_PRESETS[material];
-    const uvs = new Float32Array(rawPoints.length);
+    const uvs = new Float32Array(allocatedCount * 2);
     const BASE_SCALE = scale / 100;
     const cos = Math.cos(rotation);
     const sin = Math.sin(rotation);
 
-    for (let i = 0; i < pCount; i++) {
+    for (let i = 0; i < allocatedCount; i++) {
         const px_raw = rawPoints[i * 2]!;
         const py_raw = rawPoints[i * 2 + 1]!;
         uvs[i * 2] = px_raw / width;
@@ -190,7 +211,11 @@ export async function importMeshFromImageData(
 
     const triEdgeCount = new Map<string, number>();
     for (let i = 0; i < triangles.length; i += 3) {
-        for (const [ra, rb] of [[triangles[i]!, triangles[i+1]!], [triangles[i+1]!, triangles[i+2]!], [triangles[i+2]!, triangles[i]!]] as [number,number][]) {
+        const t0 = triangles[i]!;
+        const t1 = triangles[i+1]!;
+        const t2 = triangles[i+2]!;
+        if (t0 >= allocatedCount || t1 >= allocatedCount || t2 >= allocatedCount) continue;
+        for (const [ra, rb] of [[t0, t1], [t1, t2], [t2, t0]] as [number,number][]) {
             const k = `${Math.min(ra,rb)}_${Math.max(ra,rb)}`;
             triEdgeCount.set(k, (triEdgeCount.get(k) ?? 0) + 1);
         }
@@ -199,7 +224,11 @@ export async function importMeshFromImageData(
     const edges = new Set<string>();
     const cIndices: number[] = [];
     for (let i = 0; i < triangles.length; i += 3) {
-        for (const [idxA, idxB] of [[triangles[i]!, triangles[i+1]!], [triangles[i+1]!, triangles[i+2]!], [triangles[i+2]!, triangles[i]!]] as [number,number][]) {
+        const t0 = triangles[i]!;
+        const t1 = triangles[i+1]!;
+        const t2 = triangles[i+2]!;
+        if (t0 >= allocatedCount || t1 >= allocatedCount || t2 >= allocatedCount) continue;
+        for (const [idxA, idxB] of [[t0, t1], [t1, t2], [t2, t0]] as [number,number][]) {
             const a = pIndices[idxA]!;
             const b = pIndices[idxB]!;
             const key = `${Math.min(a,b)}_${Math.max(a,b)}`;
@@ -226,8 +255,13 @@ export async function importMeshFromImageData(
         rotation,
         scale: { x: scale, y: scale },
         mesh: {
-            vertices: Array.from(rawPoints),
-            indices: Array.from(triangles),
+            vertices: Array.from(rawPoints).slice(0, allocatedCount * 2),
+            indices: triangles.filter((_, idx) => {
+                const triIdx = Math.floor(idx / 3) * 3;
+                return triangles[triIdx]! < allocatedCount && 
+                       triangles[triIdx+1]! < allocatedCount && 
+                       triangles[triIdx+2]! < allocatedCount;
+            }),
             uvs: Array.from(uvs),
             textureUrl,
             particleIndices: pIndices,

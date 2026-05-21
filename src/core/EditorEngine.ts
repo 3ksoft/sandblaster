@@ -6,6 +6,7 @@ import { createWorldBounds } from './EntityFactory';
 import type { ToolMode, PlacementState } from './tools/types';
 import { markRaw } from 'vue';
 import { generateTerrainSDF } from '../mesh/SDF';
+import { importMeshFromImageData } from './Import';
 
 import { Tool } from './tools/Tool';
 import { ManipulateTool } from './tools/ManipulateTool';
@@ -13,6 +14,7 @@ import { TerrainBrushTool } from './tools/TerrainBrushTool';
 import { WaterBrushTool } from './tools/WaterBrushTool';
 import { GasBrushTool } from './tools/GasBrushTool';
 import type { Vec2 } from './types';
+import { defaultParamValues } from './SimParams';
 
 export class EditorEngine extends AppEngine {
     private _tool: ToolMode = 'manipulate';
@@ -60,23 +62,21 @@ export class EditorEngine extends AppEngine {
     override async init() {
         await super.init();
         
-        // Setup Offscreen Canvas for procedural mine terrain with high resolution
-        this.terrainCanvas = new OffscreenCanvas(512, 2048);
+        // Setup Offscreen Canvas for procedural mine terrain with resolution set by SimParams
+        const defaults = defaultParamValues();
+        const [w, h] = (defaults.terrainResolution as string).split('x').map(Number);
+        this.terrainCanvas = new OffscreenCanvas(w ?? 512, h ?? 1024);
         this.terrainCtx = this.terrainCanvas.getContext('2d', { willReadFrequently: true })!;
 
-        // Draw default flat mine ground (top part is sky, bottom part is deep solid rock)
-        this.terrainCtx.fillStyle = 'black';
-        this.terrainCtx.fillRect(0, 332, 512, 1716);
+        this.generateProceduralMine();
 
         const hasBounds = world.entities.some(e => e.id === 'world_bounds');
         if (!hasBounds) {
             createWorldBounds();
         }
 
-        const hasTerrain = world.entities.some(e => e.id === 'mine_terrain_mesh');
-        if (!hasTerrain) {
-            await this.rebuildTerrainMesh();
-        }
+        // Zawsze budujemy SDF i overlay przy starcie, aby zapewnić fizykę krawędzi i renderowanie
+        await this.rebuildTerrainMesh();
         
         const add = (name: string, fn: any, opts?: any) => {
             const handler = fn.bind(this);
@@ -107,6 +107,19 @@ export class EditorEngine extends AppEngine {
             this.onKeyDown(e);
         });
         add('keyup', this.onKeyUp);
+    }
+
+    generateProceduralMine() {
+        const width = this.terrainCanvas.width;
+        const height = this.terrainCanvas.height;
+        const ctx = this.terrainCtx;
+
+        ctx.clearRect(0, 0, width, height);
+        ctx.fillStyle = 'black';
+        
+        // Prosty prostokąt jako baseline z 10-pikselowym marginesem,
+        // by d3-contour poprawnie zamknęło ścieżki i wygenerowało siatkę.
+        ctx.fillRect(10, 332, width - 20, height - 342);
     }
 
     changeTerrainResolution(newWidth: number, newHeight: number) {
@@ -152,6 +165,23 @@ export class EditorEngine extends AppEngine {
                 world.remove(this.terrainEntity);
                 this.terrainEntity = null;
             }
+
+            const ent = await importMeshFromImageData(this, imgData, 'terrain', {x: 0, y: 0}, 0, 10.0, 'wood');
+            if (ent && ent.mesh) {
+                this.terrainEntity = ent;
+                
+                // Kotwiczymy krawędzie terenu kopalni tak by nie runęły w dół
+                for (const pIdx of ent.mesh.particleIndices) {
+                    const p = this.physics.getParticle(pIdx);
+                    // Rozszerzony margines łapania punktów brzegowych (-24/+24 zamiast -25/+25),
+                    // ponieważ 10-pikselowy margines canvasu sprawia, że punkty nie dotykają równo wartości 25.0
+                    if (p.pos[0] < -24.0 || p.pos[0] > 24.0 || p.pos[1] < -48.0 || p.pos[1] > 48.0) {
+                        // offset 16 to pole mass we Float32Array (0.0 robi obiekt statycznym)
+                        this.physics.state.particlesView.setFloat32(pIdx * 32 + 16, 0.0, true);
+                    }
+                }
+            }
+
             console.log(`[Performance] Terrain SDF: ${(t3 - t0).toFixed(1)}ms total | GetImage: ${(t1 - t0).toFixed(1)}ms | JFA: ${(t2 - t1).toFixed(1)}ms | Upload: ${(t3 - t2).toFixed(1)}ms`);
         } finally {
             this.isRemeshing = false;

@@ -43,13 +43,3 @@ export const COLLISION_LAYERS = {
     SPIDER_SILK: 0x80   // Bit 7: Reserved for your spider webbing
 };
 
-export const PHYSICS_CONFIG = {
-    DT: 1 / 60,
-    SUBSTEPS: 8,
-    CONSTRAINT_ITERATIONS: 6, // Iterations of the solver per substep
-    COLLISION_ITERATIONS: 4,  // Iterations of collisions per substep
-    GRAVITY: [0, -9.81] as [number, number],
-    GLOBAL_DAMPING: 0.995,    // Tłumienie prędkości dla stabilności solvera
-    ENABLE_PARTICLE_COLLISIONS: false,
-    ENABLE_EDGE_COLLISIONS: true, // Zmienione na JFA SDF, niesamowicie szybkie
-};

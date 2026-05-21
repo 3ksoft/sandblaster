@@ -1,5 +1,5 @@
 import { Physics } from '@/physics/Physics';
-import { PHYSICS_CONFIG, BOUNDS } from '@/core/constants';
+import {  BOUNDS } from '@/core/constants';
 import type { FrameMetrics, FixtureResult } from './TestHarness';
 
 const MPM_OFFSET = 458752;     // byte offset of mpm_particles inside physicsDataBuffer

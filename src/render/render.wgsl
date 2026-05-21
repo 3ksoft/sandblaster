@@ -99,8 +99,8 @@ fn vs(@builtin(vertex_index) vertexIdx: u32, @builtin(instance_index) instanceId
         let c = cos(obs.rotation); let s = sin(obs.rotation);
         worldPos = vec2<f32>(localPos.x * c - localPos.y * s, localPos.x * s + localPos.y * c) + obs.pos;
         out.typeIdx = 0u;
-    } else if (instanceIdx >= 9216u) {
-        let mpmIdx = instanceIdx - 9216u; let mpm = mpm_particles[mpmIdx];
+    } else if (instanceIdx >= 17408u) {
+        let mpmIdx = instanceIdx - 17408u; let mpm = mpm_particles[mpmIdx];
         scale = vec2<f32>(sqrt(mpm.volume) + 0.05);
         worldPos = mpm.pos + uv * scale; out.typeIdx = 2u;
     } else {
@@ -133,7 +133,7 @@ fn vs_gizmo(@builtin(vertex_index) vertexIdx: u32, @builtin(instance_index) inst
 @fragment
 fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
     if (in.typeIdx == 2u) {
-        let mpm = mpm_particles[in.instanceIdx - 9216u];
+        let mpm = mpm_particles[in.instanceIdx - 17408u];
         if (mpm.mass <= 0.0) { discard; }
         let col = vec3<f32>(f32((mpm.color>>16u)&255u)/255.0, f32((mpm.color>>8u)&255u)/255.0, f32(mpm.color&255u)/255.0);
         return vec4<f32>(col, smoothstep(0.02, -0.02, length(in.uv * (sqrt(mpm.volume)+0.05)) - sqrt(mpm.volume)));
@@ -180,7 +180,7 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
 }
 
 @fragment
-fn fs_lines() -> @location(0) vec4<f32> { return vec4<f32>(0.0, 0.0, 0.0, 0.8); }
+fn fs_lines() -> @location(0) vec4<f32> { return vec4<f32>(0.7, 0.7, 0.7, 0.4); }
 
 struct MeshVertexInput { @location(0) pIdx: u32, @location(1) uv: vec2<f32> }
 struct MeshVertexOutput { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> }

@@ -1,5 +1,6 @@
 import { Physics, type SimulationParams } from '@/physics/Physics';
-import { PHYSICS_CONFIG, BOUNDS } from '@/core/constants';
+import { BOUNDS } from '@/core/constants';
+import {SIM_PARAMS} from '@/core/SimParams';
 import { collectWorldStats } from './helpers';
 
 export interface FrameMetrics {
@@ -27,12 +28,12 @@ export interface FixtureResult {
 }
 
 const BASE_PARAMS: SimulationParams = {
-    dt: PHYSICS_CONFIG.DT,
-    substeps: PHYSICS_CONFIG.SUBSTEPS,
+    // dt: SIM_PARAMS.DT,
+    // substeps: SIM_PARAMS.SUBSTEPS,
     gravity: new Float32Array([0, -9.81]),
     worldBounds: new Float32Array([-BOUNDS.width / 2, -BOUNDS.height / 2, BOUNDS.width / 2, BOUNDS.height / 2]),
-    constraintIterations: PHYSICS_CONFIG.CONSTRAINT_ITERATIONS,
-    collisionIterations: PHYSICS_CONFIG.COLLISION_ITERATIONS,
+    // constraintIterations: SIM_PARAMS.CONSTRAINT_ITERATIONS,
+    // collisionIterations: SIM_PARAMS.COLLISION_ITERATIONS,
     isPaused: false,
     mpmDamping: 0.99995,
 };

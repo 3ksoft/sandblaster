@@ -2,12 +2,14 @@ import { Tool } from './Tool';
 import type { Vec2 } from '../types';
 import type { Schema } from './Schema';
 
+import { defaultParamValues } from '../SimParams';
+
 export class WaterBrushTool extends Tool {
     isDragging = false;
 
         constructor(engine: any) {
         super(engine);
-        this.options = { radius: 1.0, avoidExisting: true };
+        this.options = { radius: 1.0, avoidExisting: true } ;
     }
 
     override toolOptions(): Schema {
@@ -37,9 +39,10 @@ export class WaterBrushTool extends Tool {
         // Spawnowanie zunifikowanych kropli wody MPM (APIC) na GPU przy użyciu aktywnych ustawień ściśliwości z DevTools
         const r = this.options.radius;
         const spacing = 0.27;
-        const bulk = (window as any).mpmBulkModulus || 800.0;
-        const gamma = (window as any).mpmGamma || 7.0;
-        physics.spawnFluid(pos.x - r, pos.y - r, r * 2, r * 2, spacing, 0, 0x00aaff, 1.0, bulk, gamma, this.options.avoidExisting);
+        const defaults = defaultParamValues();
+        const bulk = (window as any).mpmBulkModulus || defaults.mpmBulkModulus;
+        const gamma = (window as any).mpmGamma || defaults.mpmGamma;
+        physics.spawnFluid(pos.x - r, pos.y - r, r * 2, r * 2, spacing, 0, 0x00aaff, 0.33, bulk, gamma, this.options.avoidExisting);
     }
 
     override onUpdate() {

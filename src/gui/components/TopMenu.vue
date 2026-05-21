@@ -72,6 +72,7 @@ onMounted(loadLevels);
     </UDropdownMenu>
     <UDropdownMenu :items="[[
       { label: 'New', icon: 'i-heroicons-document-plus', onSelect: () => { engine?.clearScene(); emit('update:levelName', ''); } },
+      { label: 'Regen Mine', icon: 'i-heroicons-sparkles', onSelect: () => { if (props.engine) { props.engine.generateProceduralMine(); props.engine.rebuildTerrainMesh(); } } },
       { label: 'Save', icon: 'i-heroicons-document-check', onSelect: handleSave },
       { label: 'Levels', icon: 'i-heroicons-folder-open', children: levels }
     ]]">

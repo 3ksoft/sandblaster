@@ -2,7 +2,7 @@
 import { ref, reactive, watch, computed } from 'vue';
 import type { EditorEngine } from '@/core/EditorEngine';
 import { TERRAIN_CONFIG } from '@/mesh/BrowserMeshExtractor';
-import { SIM_PARAMS, type ParamKey } from '@/core/SimParams';
+import { SIM_PARAMS, type ParamKey, defaultParamValues } from '@/core/SimParams';
 
 const props = defineProps<{
   engine: EditorEngine | null;
@@ -13,26 +13,33 @@ const draft = reactive<Record<ParamKey, any>>({} as any);
 
 // Helper to read the current source-of-truth values directly from master structures
 const getActualValues = (): Record<ParamKey, any> => {
-  const resStr = props.engine ? `${props.engine.terrainCanvas.width}x${props.engine.terrainCanvas.height}` : "512x2048";
-  const mpmBulk = props.engine ? ((window as any).mpmBulkModulus || 800.0) : 800.0;
-  const mpmGam = props.engine ? ((window as any).mpmGamma || 7.0) : 7.0;
+  const defaults = defaultParamValues();
+  const resStr = props.engine ? `${props.engine.terrainCanvas.width}x${props.engine.terrainCanvas.height}` : (defaults.terrainResolution as string);
+  const mpmBulk = props.engine ? ((window as any).mpmBulkModulus || defaults.mpmBulkModulus) : defaults.mpmBulkModulus;
+  const mpmGam = props.engine ? ((window as any).mpmGamma || defaults.mpmGamma) : defaults.mpmGamma;
   return {
     terrainResolution: resStr,
     H_TARGET: TERRAIN_CONFIG.H_TARGET,
     SIMPLIFY_TOLERANCE: TERRAIN_CONFIG.SIMPLIFY_TOLERANCE,
     MIN_AREA_THRESHOLD: TERRAIN_CONFIG.MIN_AREA_THRESHOLD,
-    gravityY: props.engine?.params.gravity[1] ?? -9.81,
-    substeps: props.engine?.params.substeps ?? 8,
-    constraintIterations: props.engine?.params.constraintIterations ?? 6,
-    collisionIterations: props.engine?.params.collisionIterations ?? 4,
-    globalDamping: props.engine?.params.globalDamping ?? 0.995,
-    mpmDamping: props.engine?.params.mpmDamping ?? 0.99995,
+    dt: props.engine?.params.dt ?? defaults.dt,
+    gravityY: props.engine?.params.gravity[1] ?? defaults.gravityY,
+    substeps: props.engine?.params.substeps ?? defaults.substeps,
+    constraintIterations: props.engine?.params.constraintIterations ?? defaults.constraintIterations,
+    collisionIterations: props.engine?.params.collisionIterations ?? defaults.collisionIterations,
+    globalDamping: props.engine?.params.globalDamping ?? defaults.globalDamping,
+    mpmDamping: props.engine?.params.mpmDamping ?? defaults.mpmDamping,
     mpmBulkModulus: mpmBulk,
     mpmGamma: mpmGam,
-    terrainOpacity: props.engine?.renderer.terrainOpacity ?? 1.0,
-    showVelocities: props.engine?.renderer.showVelocities ?? false,
-    enableParticleCollisions: !!props.engine?.params.enableParticleCollisions,
-    enableEdgeCollisions: !!props.engine?.params.enableEdgeCollisions
+    mpmDrag: props.engine?.params.mpmDrag ?? defaults.mpmDrag,
+    buoyancyMethane: props.engine?.params.buoyancyMethane ?? defaults.buoyancyMethane,
+    buoyancyFlame: props.engine?.params.buoyancyFlame ?? defaults.buoyancyFlame,
+    flameExpansion: props.engine?.params.flameExpansion ?? defaults.flameExpansion,
+    flameBurnout: props.engine?.params.flameBurnout ?? defaults.flameBurnout,
+    terrainOpacity: props.engine?.renderer.terrainOpacity ?? defaults.terrainOpacity,
+    showVelocities: props.engine?.renderer.showVelocities ?? defaults.showVelocities,
+    enableParticleCollisions: props.engine ? !!props.engine.params.enableParticleCollisions : defaults.enableParticleCollisions,
+    enableEdgeCollisions: props.engine ? !!props.engine.params.enableEdgeCollisions : defaults.enableEdgeCollisions
   };
 };
 
@@ -78,12 +85,18 @@ const applyChanges = () => {
   TERRAIN_CONFIG.MIN_AREA_THRESHOLD = draft.MIN_AREA_THRESHOLD;
 
   // Commit Physics (XPBD)
+  props.engine.params.dt = draft.dt;
   props.engine.params.gravity[1] = draft.gravityY;
   props.engine.params.substeps = draft.substeps;
   props.engine.params.constraintIterations = draft.constraintIterations;
   props.engine.params.collisionIterations = draft.collisionIterations;
   props.engine.params.globalDamping = draft.globalDamping;
   props.engine.params.mpmDamping = draft.mpmDamping;
+  props.engine.params.mpmDrag = draft.mpmDrag;
+  props.engine.params.buoyancyMethane = draft.buoyancyMethane;
+  props.engine.params.buoyancyFlame = draft.buoyancyFlame;
+  props.engine.params.flameExpansion = draft.flameExpansion;
+  props.engine.params.flameBurnout = draft.flameBurnout;
 
   // Commit static values for live fluid spawning
   (window as any).mpmBulkModulus = draft.mpmBulkModulus;

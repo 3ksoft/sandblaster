@@ -4,15 +4,19 @@ import { BOUNDS } from '../core/constants';
 import { world } from '../core/ecs';
 import type { Renderable } from '../core/types';
 import Color from 'color';
+import renderShaderCode from './render.wgsl?raw';
+import { defaultParamValues } from '../core/SimParams';
+
+const defaults = defaultParamValues();
 
 export class Renderer {
     device: GPUDevice; context: GPUCanvasContext; format: GPUTextureFormat; canvas: HTMLCanvasElement;
     renderPipeline!: GPURenderPipeline; linePipeline!: GPURenderPipeline; gizmoPipeline!: GPURenderPipeline; meshPipeline!: GPURenderPipeline; texturedPipeline!: GPURenderPipeline; velPipeline!: GPURenderPipeline;
-    showVelocities = false;
+    showVelocities = defaults.showVelocities;
     bindGroup!: GPUBindGroup; meshBgl: GPUBindGroupLayout; sampler: GPUSampler;
     fallbackBindGroup!: GPUBindGroup;
     fallbackTex!: GPUTexture;
-    terrainOpacity = 1.0;
+    terrainOpacity = defaults.terrainOpacity;
     terrainOverlayBgl!: GPUBindGroupLayout;
     terrainOverlayPipeline!: GPURenderPipeline;
     terrainOverlayBindGroup: GPUBindGroup | null = null;
@@ -44,11 +48,11 @@ export class Renderer {
             { binding: 2, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } }
         ] });
         this.terrainOverlayParamsBuffer = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-        this.device.queue.writeBuffer(this.terrainOverlayParamsBuffer, 0, new Float32Array([BOUNDS.width / 2, BOUNDS.height / 2, this.terrainOpacity, 0]));
+        this.device.queue.writeBuffer(this.terrainOverlayParamsBuffer, 0, new Float32Array([BOUNDS.width / 2, BOUNDS.height / 2, defaults.terrainOpacity, 0]));
     }
 
     async init(physics: Physics) {
-        this.physics = physics; const shaderCode = await (await fetch(new URL('../render/render.wgsl', import.meta.url))).text();
+        this.physics = physics; const shaderCode = renderShaderCode;
         const mod = this.device.createShaderModule({ code: shaderCode });
         const bgl = this.device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } }, { binding: 1, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } }, { binding: 2, visibility: GPUShaderStage.VERTEX, buffer: { type: 'uniform' } }, { binding: 3, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } }, { binding: 4, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } }, { binding: 5, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } }] });
         this.bindGroup = this.device.createBindGroup({ layout: bgl, entries: [{ binding: 0, resource: { buffer: physics.particleBuffer } }, { binding: 1, resource: { buffer: physics.obstacleBuffer } }, { binding: 2, resource: { buffer: this.vpBuffer } }, { binding: 3, resource: { buffer: physics.constraintBuffer } }, { binding: 4, resource: { buffer: this.gizmoBuffer } }, { binding: 5, resource: { buffer: physics.physicsDataBuffer, offset: 458752, size: MPM_MAX_PARTICLES * 80 } }] });
@@ -169,7 +173,7 @@ export class Renderer {
         }
 
         pass.setPipeline(this.renderPipeline); pass.draw(6, MAX_OBSTACLES, 0, 0); pass.draw(6, MAX_PARTICLES, 0, 1024);
-        if (this.physics.numMpmParticles > 0) pass.draw(6, this.physics.numMpmParticles, 0, 1024 + 8192);
+        if (this.physics.numMpmParticles > 0) pass.draw(6, this.physics.numMpmParticles, 0, 1024 + MAX_PARTICLES);
 
         // Mesh textures first, then constraint lines on top so the trimesh
         // wireframe is visible against the texture.
@@ -189,12 +193,13 @@ export class Renderer {
         pass.setPipeline(this.linePipeline); pass.draw(2, MAX_CONSTRAINTS, 0, 0);
         if (this.showVelocities) { pass.setPipeline(this.velPipeline); pass.draw(2, MAX_PARTICLES, 0, 0); }
 
-        if (this.terrainOverlayBindGroup && this.terrainOpacity > 0.001) {
-            pass.setPipeline(this.terrainOverlayPipeline);
-            pass.setBindGroup(0, this.bindGroup);
-            pass.setBindGroup(1, this.terrainOverlayBindGroup);
-            pass.draw(6, 1, 0, 0);
-        }
+        // Rysowanie pełnoekranowej tekstury nakładki terenu wyłączone tymczasowo na rzecz czystej wizualizacji siatki XPBD
+        // if (this.terrainOverlayBindGroup && this.terrainOpacity > 0.001) {
+        //     pass.setPipeline(this.terrainOverlayPipeline);
+        //     pass.setBindGroup(0, this.bindGroup);
+        //     pass.setBindGroup(1, this.terrainOverlayBindGroup);
+        //     pass.draw(6, 1, 0, 0);
+        // }
 
         if (this.gizmoCount > 0) { pass.setPipeline(this.gizmoPipeline); pass.draw(6, this.gizmoCount, 0, 0); this.gizmoCount = 0; }
         pass.end(); this.device.queue.submit([enc.finish()]); this.renderables = [];

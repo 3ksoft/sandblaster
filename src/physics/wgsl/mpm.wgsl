@@ -22,9 +22,12 @@ fn mpm_erase(@builtin(global_invocation_id) id: vec3<u32>) {
 @compute @workgroup_size(64)
 fn mpm_clear_grid(@builtin(global_invocation_id) id: vec3<u32>) {
     let idx = id.x; if (idx >= params.mpm_gridRes * params.mpm_gridRes) { return; }
-    atomicStore(&physics_data.mpm_grid[idx].mass, 0u);
-    atomicStore(&physics_data.mpm_grid[idx].velX, 0u);
-    atomicStore(&physics_data.mpm_grid[idx].velY, 0u);
+    atomicStore(&physics_data.mpm_grid[idx].mass_liquid, 0u);
+    atomicStore(&physics_data.mpm_grid[idx].velX_liquid, 0u);
+    atomicStore(&physics_data.mpm_grid[idx].velY_liquid, 0u);
+    atomicStore(&physics_data.mpm_grid[idx].mass_gas, 0u);
+    atomicStore(&physics_data.mpm_grid[idx].velX_gas, 0u);
+    atomicStore(&physics_data.mpm_grid[idx].velY_gas, 0u);
 }
 
 @compute @workgroup_size(64)
@@ -58,9 +61,9 @@ fn mpm_p2g(@builtin(global_invocation_id) id: vec3<u32>) {
         let J_clamp = clamp(pt.J, 0.1, 2.0);
         var pressure = pt.bulkModulus * (pow(J_clamp, -pt.gamma) - 1.0);
 
-        // Ogień (typ 3u) gwałtownie ekspanduje (ujemne ciśnienie wybuchowe)
+        // Ogień (typ 3u) gwałtownie ekspanduje (dodatnie ciśnienie wybuchowe)
         if (pt.type_mat == 3u) {
-            pressure -= 180.0;
+            pressure += params.flameExpansion;
         } else {
             // Płyny: wycinamy sztuczną kohezję. Jeśli ciśnienie jest ujemne,
             // tłumimy je w 99%, żeby płyn nie sklejał się w paski/warstwy.
@@ -69,7 +72,11 @@ fn mpm_p2g(@builtin(global_invocation_id) id: vec3<u32>) {
             }
         }
 
-        pressure = clamp(pressure, -pt.bulkModulus, pt.bulkModulus * 5.0);
+        var max_p_multiplier = 5.0;
+        if (pt.type_mat == 2u || pt.type_mat == 3u) {
+            max_p_multiplier = 30.0;
+        }
+        pressure = clamp(pressure, -pt.bulkModulus, pt.bulkModulus * max_p_multiplier);
         let volDt = params.dt * 4.0 * invDx * invDx * pt.volume;
         stress00 = volDt * pressure;
         stress11 = volDt * pressure;
@@ -81,11 +88,11 @@ fn mpm_p2g(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         // Pływalność dla metanu/gazu (typ 2u) - lekkie unoszenie
         if (pt.type_mat == 2u) {
-            buoyancy_impulse = 15.0 * pt.mass * params.dt;
+            buoyancy_impulse = params.buoyancyMethane * pt.mass * params.dt;
         }
         // Pływalność dla płomieni/dymu (typ 3u) - gwałtowne unoszenie
         if (pt.type_mat == 3u) {
-            buoyancy_impulse = 38.0 * pt.mass * params.dt;
+            buoyancy_impulse = params.buoyancyFlame * pt.mass * params.dt;
         }
     }
 
@@ -98,9 +105,17 @@ fn mpm_p2g(@builtin(global_invocation_id) id: vec3<u32>) {
             let m = weight * pt.mass;
             let vx = weight * (pt.mass * pt.vel.x + (pt.mass*pt.C0.x + stress00) * dpos_x + (pt.mass*pt.C0.y + stress01) * dpos_y);
             let vy = weight * (pt.mass * pt.vel.y + (pt.mass*pt.C1.x + stress10) * dpos_x + (pt.mass*pt.C1.y + stress11) * dpos_y) + weight * buoyancy_impulse;
-            atomicAddF32(&physics_data.mpm_grid[grid_idx].mass, m);
-            atomicAddF32(&physics_data.mpm_grid[grid_idx].velX, vx);
-            atomicAddF32(&physics_data.mpm_grid[grid_idx].velY, vy);
+            
+            let is_gas = (pt.type_mat == 2u || pt.type_mat == 3u);
+            if (is_gas) {
+                atomicAddF32(&physics_data.mpm_grid[grid_idx].mass_gas, m);
+                atomicAddF32(&physics_data.mpm_grid[grid_idx].velX_gas, vx);
+                atomicAddF32(&physics_data.mpm_grid[grid_idx].velY_gas, vy);
+            } else {
+                atomicAddF32(&physics_data.mpm_grid[grid_idx].mass_liquid, m);
+                atomicAddF32(&physics_data.mpm_grid[grid_idx].velX_liquid, vx);
+                atomicAddF32(&physics_data.mpm_grid[grid_idx].velY_liquid, vy);
+            }
         }
     }
     physics_data.mpm_particles[p] = pt;
@@ -109,47 +124,96 @@ fn mpm_p2g(@builtin(global_invocation_id) id: vec3<u32>) {
 @compute @workgroup_size(64)
 fn mpm_grid_solve(@builtin(global_invocation_id) id: vec3<u32>) {
     let gridRes = i32(params.mpm_gridRes); let idx = i32(id.x); if (idx >= gridRes * gridRes) { return; }
-    let m = bitcast<f32>(atomicLoad(&physics_data.mpm_grid[idx].mass));
-    if (m > 1e-6) {
-        var vx = bitcast<f32>(atomicLoad(&physics_data.mpm_grid[idx].velX)) / m;
-        var vy = bitcast<f32>(atomicLoad(&physics_data.mpm_grid[idx].velY)) / m;
-        vx *= params.mpm_damping;
-        vy *= params.mpm_damping;
-        vy += params.gravity.y * params.dt; vx += params.gravity.x * params.dt;
-        let domain_offset = params.domainOffset;
-        let gx = f32(idx % gridRes) * params.mpm_dx + domain_offset.x;
-        let gy = f32(idx / gridRes) * params.mpm_dx + domain_offset.y;
-        
-        let sdf_info = sample_terrain_sdf(vec2<f32>(gx, gy));
-        if (sdf_info.x < 0.05) {
-            let n = sdf_info.yz;
-            let vn = vx * n.x + vy * n.y;
-            if (vn < 0.0) {
-                vx -= vn * n.x;
-                vy -= vn * n.y;
-            }
-        }
+    let m_liq = bitcast<f32>(atomicLoad(&physics_data.mpm_grid[idx].mass_liquid));
+    let m_gas = bitcast<f32>(atomicLoad(&physics_data.mpm_grid[idx].mass_gas));
 
-        var minD = 1000.0; var bestN = vec2<f32>(0.0, 1.0);
-        for (var i = 0u; i < params.numObstacles; i++) {
-            let info = getSDFInfo(vec2<f32>(gx, gy), obstacles[i]);
-            if (info.x < minD) { minD = info.x; bestN = info.yz; }
+    var vx_liq = 0.0; var vy_liq = 0.0;
+    var vx_gas = 0.0; var vy_gas = 0.0;
+
+    if (m_liq > 1e-6) {
+        vx_liq = bitcast<f32>(atomicLoad(&physics_data.mpm_grid[idx].velX_liquid)) / m_liq;
+        vy_liq = bitcast<f32>(atomicLoad(&physics_data.mpm_grid[idx].velY_liquid)) / m_liq;
+        vx_liq *= params.mpm_damping; vy_liq *= params.mpm_damping;
+        vx_liq += params.gravity.x * params.dt; vy_liq += params.gravity.y * params.dt;
+    }
+    if (m_gas > 1e-6) {
+        vx_gas = bitcast<f32>(atomicLoad(&physics_data.mpm_grid[idx].velX_gas)) / m_gas;
+        vy_gas = bitcast<f32>(atomicLoad(&physics_data.mpm_grid[idx].velY_gas)) / m_gas;
+        vx_gas *= params.mpm_damping; vy_gas *= params.mpm_damping;
+        vx_gas += params.gravity.x * params.dt; vy_gas += params.gravity.y * params.dt;
+    }
+
+    // Multi-Phase Drag Coupling (Wymiana pędu)
+    if (m_liq > 1e-6 && m_gas > 1e-6) {
+        let drag_coeff = min(params.mpmDrag * params.dt, 1.0); 
+        let v_rel_x = vx_gas - vx_liq;
+        let v_rel_y = vy_gas - vy_liq;
+        let drag_x = v_rel_x * drag_coeff;
+        let drag_y = v_rel_y * drag_coeff;
+
+        let total_mass = m_liq + m_gas;
+        let liq_ratio = m_gas / total_mass;
+        let gas_ratio = m_liq / total_mass;
+
+        vx_liq += drag_x * liq_ratio;
+        vy_liq += drag_y * liq_ratio;
+        vx_gas -= drag_x * gas_ratio;
+        vy_gas -= drag_y * gas_ratio;
+    }
+
+    let domain_offset = params.domainOffset;
+    let gx = f32(idx % gridRes) * params.mpm_dx + domain_offset.x;
+    let gy = f32(idx / gridRes) * params.mpm_dx + domain_offset.y;
+    
+    let sdf_info = sample_terrain_sdf(vec2<f32>(gx, gy));
+    var minD = 1000.0; var bestN = vec2<f32>(0.0, 1.0);
+    for (var i = 0u; i < params.numObstacles; i++) {
+        let info = getSDFInfo(vec2<f32>(gx, gy), obstacles[i]);
+        if (info.x < minD) { minD = info.x; bestN = info.yz; }
+    }
+
+    if (m_liq > 1e-6) {
+        if (sdf_info.x < 0.05) {
+            let n = sdf_info.yz; let vn = vx_liq * n.x + vy_liq * n.y;
+            if (vn < 0.0) { vx_liq -= vn * n.x; vy_liq -= vn * n.y; }
         }
         if (minD <= 0.0) {
-            let vn = vx * bestN.x + vy * bestN.y; if (vn < 0.0) {
-                let vtX = vx - vn * bestN.x; let vtY = vy - vn * bestN.y; let vtNorm = length(vec2<f32>(vtX, vtY));
-                vx -= vn * bestN.x; vy -= vn * bestN.y;
+            let vn = vx_liq * bestN.x + vy_liq * bestN.y; if (vn < 0.0) {
+                let vtX = vx_liq - vn * bestN.x; let vtY = vy_liq - vn * bestN.y; let vtNorm = length(vec2<f32>(vtX, vtY));
+                vx_liq -= vn * bestN.x; vy_liq -= vn * bestN.y;
                 if (vtNorm > 1e-6) {
                     let scale = max(0.0, 1.0 - (0.5 * abs(vn)) / vtNorm);
-                    vx = vtX * scale; vy = vtY * scale;
-                } else { vx = 0.0; vy = 0.0; }
+                    vx_liq = vtX * scale; vy_liq = vtY * scale;
+                } else { vx_liq = 0.0; vy_liq = 0.0; }
             }
         }
-        atomicStore(&physics_data.mpm_grid[idx].velX, bitcast<u32>(vx * m));
-        atomicStore(&physics_data.mpm_grid[idx].velY, bitcast<u32>(vy * m));
+        atomicStore(&physics_data.mpm_grid[idx].velX_liquid, bitcast<u32>(vx_liq * m_liq));
+        atomicStore(&physics_data.mpm_grid[idx].velY_liquid, bitcast<u32>(vy_liq * m_liq));
     } else {
-        atomicStore(&physics_data.mpm_grid[idx].velX, 0u);
-        atomicStore(&physics_data.mpm_grid[idx].velY, 0u);
+        atomicStore(&physics_data.mpm_grid[idx].velX_liquid, 0u);
+        atomicStore(&physics_data.mpm_grid[idx].velY_liquid, 0u);
+    }
+
+    if (m_gas > 1e-6) {
+        if (sdf_info.x < 0.05) {
+            let n = sdf_info.yz; let vn = vx_gas * n.x + vy_gas * n.y;
+            if (vn < 0.0) { vx_gas -= vn * n.x; vy_gas -= vn * n.y; }
+        }
+        if (minD <= 0.0) {
+            let vn = vx_gas * bestN.x + vy_gas * bestN.y; if (vn < 0.0) {
+                let vtX = vx_gas - vn * bestN.x; let vtY = vy_gas - vn * bestN.y; let vtNorm = length(vec2<f32>(vtX, vtY));
+                vx_gas -= vn * bestN.x; vy_gas -= vn * bestN.y;
+                if (vtNorm > 1e-6) {
+                    let scale = max(0.0, 1.0 - (0.5 * abs(vn)) / vtNorm);
+                    vx_gas = vtX * scale; vy_gas = vtY * scale;
+                } else { vx_gas = 0.0; vy_gas = 0.0; }
+            }
+        }
+        atomicStore(&physics_data.mpm_grid[idx].velX_gas, bitcast<u32>(vx_gas * m_gas));
+        atomicStore(&physics_data.mpm_grid[idx].velY_gas, bitcast<u32>(vy_gas * m_gas));
+    } else {
+        atomicStore(&physics_data.mpm_grid[idx].velX_gas, 0u);
+        atomicStore(&physics_data.mpm_grid[idx].velY_gas, 0u);
     }
 }
 
@@ -187,11 +251,25 @@ fn mpm_g2p(@builtin(global_invocation_id) id: vec3<u32>) {
         for (var j = 0; j < 3; j++) {
             let weight = wx[i] * wy[j];
             let grid_idx = (base_y + j) * gridRes + (base_x + i);
-            let m = bitcast<f32>(atomicLoad(&physics_data.mpm_grid[grid_idx].mass));
+            let is_gas = (pt.type_mat == 2u || pt.type_mat == 3u);
+            var m = 0.0; var gvx = 0.0; var gvy = 0.0;
+            
+            if (is_gas) {
+                m = bitcast<f32>(atomicLoad(&physics_data.mpm_grid[grid_idx].mass_gas));
+                if (m > 1e-6) {
+                    gvx = bitcast<f32>(atomicLoad(&physics_data.mpm_grid[grid_idx].velX_gas)) / m;
+                    gvy = bitcast<f32>(atomicLoad(&physics_data.mpm_grid[grid_idx].velY_gas)) / m;
+                }
+            } else {
+                m = bitcast<f32>(atomicLoad(&physics_data.mpm_grid[grid_idx].mass_liquid));
+                if (m > 1e-6) {
+                    gvx = bitcast<f32>(atomicLoad(&physics_data.mpm_grid[grid_idx].velX_liquid)) / m;
+                    gvy = bitcast<f32>(atomicLoad(&physics_data.mpm_grid[grid_idx].velY_liquid)) / m;
+                }
+            }
+            
             mass_gathered += weight * m;
             if (m > 1e-6) {
-                let gvx = bitcast<f32>(atomicLoad(&physics_data.mpm_grid[grid_idx].velX)) / m;
-                let gvy = bitcast<f32>(atomicLoad(&physics_data.mpm_grid[grid_idx].velY)) / m;
                 new_vx += weight * gvx; new_vy += weight * gvy;
                 let w_inv_dx = weight * 4.0 * invDx;
                 c00 += w_inv_dx * gvx * (f32(i) - fx);
@@ -230,7 +308,7 @@ fn mpm_g2p(@builtin(global_invocation_id) id: vec3<u32>) {
     // 3. Cykl życia płomienia i wypalanie w dym
     if (pt.type_mat == 3u) {
         pt.volume += 0.001 * params.dt * 60.0; // ekspansja objętości (wybuch)
-        if (pt.volume > 0.08) {
+        if (pt.volume > params.flameBurnout) {
             pt.color = 0x555555u; // zmiana koloru na ciemnoszary dym
             pt.mass -= 0.02 * params.dt * 60.0;     // utrata masy (rozpraszanie)
             if (pt.mass <= 0.0) {
@@ -330,8 +408,10 @@ fn mpm_g2p(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         
         if (pt.type_mat == 3u) { // Ogień
-            pt.J = clamp(pt.J, 0.85, 1.15);
-        } else { // Woda, Ropa, Gaz
+            pt.J = clamp(pt.J, 0.2, 1.5);
+        } else if (pt.type_mat == 2u) { // Gaz
+            pt.J = clamp(pt.J, 0.1, 1.5);
+        } else { // Woda, Ropa
             pt.J = clamp(pt.J, 0.6, 1.5); // Pozwalamy na lekkie, naturalne rozprężanie by płyn zalał luki
         }
     } else {

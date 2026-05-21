@@ -3,20 +3,23 @@ import { contours } from "d3-contour";
 import { generateGridMeshWithHoles } from "./Mesh";
 import { polygonArea, type Vec2 } from "./Polygon";
 import { reactive } from "vue";
+import { defaultParamValues } from "../core/SimParams";
+
+const defaults = defaultParamValues();
 
 // --- KONFIGURACJA DLA NISKIEJ SZCZEGÓŁOWOŚCI (LEKKIE MESHE) ---
 export const TERRAIN_CONFIG = reactive({
     CHROMA_KEY: { r: 0, g: 255, b: 255 },
     COLOR_TOLERANCE: 80,
     // Znaczące uproszczenie krawędzi (im więcej, tym mniej punktów na obwodzie)
-    SIMPLIFY_TOLERANCE: 4.5,
+    SIMPLIFY_TOLERANCE: defaults.SIMPLIFY_TOLERANCE,
     // Całkowite ignorowanie małych, nieznaczących skrawków
-    MIN_AREA_THRESHOLD: 100,
+    MIN_AREA_THRESHOLD: defaults.MIN_AREA_THRESHOLD,
     // Znacząco większe trójkąty wewnątrz (było 10, teraz 35 - bardzo luźna siatka)
-    H_TARGET: 35,
+    H_TARGET: defaults.H_TARGET,
     // Max wymiar bitmapy przekazywanej do d3-contour. Wszystko powyżej downsamplowane
     // nearest-neighbor — kontur i tak operuje na grubszej skali niż piksel.
-    CONTOUR_MAX_DIM: 256
+    CONTOUR_MAX_DIM: 1024
 });
 
 function processRing(points: number[][]): Vec2[] {

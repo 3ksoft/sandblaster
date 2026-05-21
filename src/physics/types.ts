@@ -1,5 +1,5 @@
-export const MAX_PARTICLES = 8192;
-export const MAX_CONSTRAINTS = 8192;
+export const MAX_PARTICLES = 16384;
+export const MAX_CONSTRAINTS = 16384;
 export const MAX_OBSTACLES = 1024;
 export const MAX_QUERIES = 128;
 export const MPM_MAX_PARTICLES = 30000;
@@ -39,6 +39,11 @@ export interface SimulationParams {
     globalDamping?: number;
     enableParticleCollisions?: boolean;
     enableEdgeCollisions?: boolean;
+    mpmDrag?: number;
+    buoyancyMethane?: number;
+    buoyancyFlame?: number;
+    flameExpansion?: number;
+    flameBurnout?: number;
 }
 
 export interface QueryResult {

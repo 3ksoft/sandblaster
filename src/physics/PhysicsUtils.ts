@@ -117,15 +117,24 @@ export class PhysicsUtils {
     static spawnFluid(physics: Physics, x: number, y: number, w: number, h: number, spacing: number, type_mat: number, color: number, mass: number, bulk: number, gamma: number, avoidExisting: boolean = true) {
         for (let ix = x; ix < x + w; ix += spacing) {
             for (let iy = y; iy < y + h; iy += spacing) {
-                if (physics.numMpmParticles >= MPM_MAX_PARTICLES) return;
+                const cap = physics.state.mpmCap;
+                if (cap <= 0 && physics.numMpmParticles >= MPM_MAX_PARTICLES) return;
                 const px = ix + (Math.random() - 0.5) * spacing * 0.5;
                 const py = iy + (Math.random() - 0.5) * spacing * 0.5;
-                
+
                 const checkPos = { x: px, y: py };
                 if (this.isAreaOccupied(physics, checkPos, spacing * 0.4)) continue;
                 if (avoidExisting && this.isMpmAreaOccupied(physics, checkPos, spacing * 0.5)) continue;
-                
-                const i = physics.numMpmParticles++;
+
+                let i: number;
+                if (cap > 0 && physics.numMpmParticles >= cap) {
+                    // Recycle the oldest slot (FIFO) and flag it for re-upload.
+                    i = physics.state.mpmWriteHead;
+                    physics.state.mpmWriteHead = (i + 1) % cap;
+                    physics.state.mpmDirtySlots.push(i);
+                } else {
+                    i = physics.numMpmParticles++;
+                }
                 physics.state.setMpmParticle(i, {
                     pos: [px, py],
                     vel: [0, 0],
@@ -156,5 +165,7 @@ export class PhysicsUtils {
 
     static clearMpm(physics: Physics) {
         physics.numMpmParticles = 0;
+        physics.state.mpmWriteHead = 0;
+        physics.state.mpmDirtySlots.length = 0;
     }
 }

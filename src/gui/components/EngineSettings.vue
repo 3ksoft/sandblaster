@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
 import type { AppEngine } from '@/core/AppEngine';
+import { defaultParamValues } from '@/core/SimParams';
 
 const props = defineProps<{ engine: AppEngine | null }>();
 
-const gravY        = ref(-9.81);
-const substeps     = ref(8);
-const constraintIt = ref(6);
-const collisionIt  = ref(4);
+const defaults = defaultParamValues();
+const gravY        = ref(defaults.gravityY);
+const substeps     = ref(defaults.substeps);
+const constraintIt = ref(defaults.constraintIterations);
+const collisionIt  = ref(defaults.collisionIterations);
 const open         = ref(false);
 
 watch(() => props.engine, (eng) => {

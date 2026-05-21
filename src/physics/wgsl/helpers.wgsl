@@ -3,9 +3,12 @@
 // ==========================================
 
 struct MpmGridNode {
-    mass: atomic<u32>,
-    velX: atomic<u32>,
-    velY: atomic<u32>,
+    mass_liquid: atomic<u32>,
+    velX_liquid: atomic<u32>,
+    velY_liquid: atomic<u32>,
+    mass_gas: atomic<u32>,
+    velX_gas: atomic<u32>,
+    velY_gas: atomic<u32>,
 };
 
 fn atomicAddF32(addr: ptr<storage, atomic<u32>, read_write>, val: f32) {

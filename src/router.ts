@@ -1,7 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import EditorView from '@/gui/views/EditorView.vue'
 import GalleryView from '@/gui/views/GalleryView.vue'
-import TestView from '@/gui/views/TestView.vue'
+// import TestView from '@/gui/views/TestView.vue'
 
 export const router = createRouter({
     history: createWebHistory(),
@@ -15,10 +15,10 @@ export const router = createRouter({
             path: '/gallery',
             component: GalleryView
         },
-        {
-            path: '/test',
-            component: TestView
-        },
+        // {
+        //     path: '/test',
+        //     component: TestView
+        // },
         {
             path: '/',
             component: EditorView,
