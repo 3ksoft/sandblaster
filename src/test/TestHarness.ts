@@ -1,6 +1,6 @@
 import { Physics, type SimulationParams } from '@/physics/Physics';
 import { BOUNDS } from '@/core/constants';
-import {SIM_PARAMS} from '@/core/SimParams';
+import { SIM_PARAMS } from '@/core/SimParams';
 import { collectWorldStats } from './helpers';
 
 export interface FrameMetrics {
@@ -28,14 +28,17 @@ export interface FixtureResult {
 }
 
 const BASE_PARAMS: SimulationParams = {
-    // dt: SIM_PARAMS.DT,
-    // substeps: SIM_PARAMS.SUBSTEPS,
+    dt: SIM_PARAMS.dt.default,
+    substeps: SIM_PARAMS.substeps.default,
     gravity: new Float32Array([0, -9.81]),
     worldBounds: new Float32Array([-BOUNDS.width / 2, -BOUNDS.height / 2, BOUNDS.width / 2, BOUNDS.height / 2]),
-    // constraintIterations: SIM_PARAMS.CONSTRAINT_ITERATIONS,
-    // collisionIterations: SIM_PARAMS.COLLISION_ITERATIONS,
+    constraintIterations: SIM_PARAMS.constraintIterations.default,
+    collisionIterations: SIM_PARAMS.collisionIterations.default,
     isPaused: false,
-    mpmDamping: 0.99995,
+    mpmDamping: SIM_PARAMS.mpmDamping.default,
+    globalDamping: SIM_PARAMS.globalDamping.default,
+    enableParticleCollisions: SIM_PARAMS.enableParticleCollisions.default,
+    enableEdgeCollisions: SIM_PARAMS.enableEdgeCollisions.default,
 };
 
 async function syncRead(physics: Physics): Promise<void> {

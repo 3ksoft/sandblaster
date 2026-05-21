@@ -6,10 +6,10 @@ import { defaultParamValues } from '@/core/SimParams';
 const props = defineProps<{ engine: AppEngine | null }>();
 
 const defaults = defaultParamValues();
-const gravY        = ref(defaults.gravityY);
-const substeps     = ref(defaults.substeps);
-const constraintIt = ref(defaults.constraintIterations);
-const collisionIt  = ref(defaults.collisionIterations);
+const gravY        = ref<number>(defaults.gravityY);
+const substeps     = ref<number>(defaults.substeps);
+const constraintIt = ref<number>(defaults.constraintIterations);
+const collisionIt  = ref<number>(defaults.collisionIterations);
 const open         = ref(false);
 
 watch(() => props.engine, (eng) => {

@@ -1,13 +1,13 @@
 import type { Fixture } from '../TestHarness';
-import { PHYSICS_CONFIG } from '@/core/constants';
+import { SIM_PARAMS } from '@/core/SimParams';
 
 // Compares GPU Verlet integration against a JS reference simulation of the same algorithm.
 // Both use the same subDt, gravity, and 0.995 per-substep velocity damping.
 // Mismatch > 1e-4 means the GPU is doing something different from the intended integration.
 
 const G = -9.81;
-const SUB_DT = PHYSICS_CONFIG.DT / PHYSICS_CONFIG.SUBSTEPS;
-const DAMPING = 0.995;
+const SUB_DT = SIM_PARAMS.dt.default / SIM_PARAMS.substeps.default;
+const DAMPING = SIM_PARAMS.globalDamping.default as number;
 const Y0 = 0;
 
 function jsVerlet(totalSubsteps: number): number {
@@ -38,7 +38,7 @@ export const particleAnalytic: Fixture = {
     collect(physics, frame) {
         const p = physics.getParticle(pIdx);
         const y_gpu = p.pos[1]!;
-        const totalSubsteps = (frame + 1) * PHYSICS_CONFIG.SUBSTEPS;
+        const totalSubsteps = (frame + 1) * SIM_PARAMS.substeps.default;
         const y_ref = jsVerlet(totalSubsteps);
         return { y_gpu, y_ref, absErr: Math.abs(y_gpu - y_ref) };
     },

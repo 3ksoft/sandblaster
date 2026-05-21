@@ -271,4 +271,5 @@ export async function importMeshFromImageData(
     });
 
     world.add(ent);
+    return ent;
 }

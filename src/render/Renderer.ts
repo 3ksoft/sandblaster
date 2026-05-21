@@ -12,11 +12,11 @@ const defaults = defaultParamValues();
 export class Renderer {
     device: GPUDevice; context: GPUCanvasContext; format: GPUTextureFormat; canvas: HTMLCanvasElement;
     renderPipeline!: GPURenderPipeline; linePipeline!: GPURenderPipeline; gizmoPipeline!: GPURenderPipeline; meshPipeline!: GPURenderPipeline; texturedPipeline!: GPURenderPipeline; velPipeline!: GPURenderPipeline;
-    showVelocities = defaults.showVelocities;
+    showVelocities: boolean = defaults.showVelocities;
     bindGroup!: GPUBindGroup; meshBgl: GPUBindGroupLayout; sampler: GPUSampler;
     fallbackBindGroup!: GPUBindGroup;
     fallbackTex!: GPUTexture;
-    terrainOpacity = defaults.terrainOpacity;
+    terrainOpacity: number = defaults.terrainOpacity;
     terrainOverlayBgl!: GPUBindGroupLayout;
     terrainOverlayPipeline!: GPURenderPipeline;
     terrainOverlayBindGroup: GPUBindGroup | null = null;

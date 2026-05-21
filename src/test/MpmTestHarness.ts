@@ -1,5 +1,6 @@
 import { Physics } from '@/physics/Physics';
-import {  BOUNDS } from '@/core/constants';
+import { BOUNDS } from '@/core/constants';
+import { SIM_PARAMS } from '@/core/SimParams';
 import type { FrameMetrics, FixtureResult } from './TestHarness';
 
 const MPM_OFFSET = 458752;     // byte offset of mpm_particles inside physicsDataBuffer
@@ -30,15 +31,15 @@ export interface MpmFixture {
 
 function baseParams(): any {
     return {
-        dt: PHYSICS_CONFIG.DT,
-        substeps: PHYSICS_CONFIG.SUBSTEPS,
+        dt: SIM_PARAMS.dt.default,
+        substeps: SIM_PARAMS.substeps.default,
         gravity: new Float32Array([0, -9.81]),
         worldBounds: new Float32Array([-BOUNDS.width / 2, -BOUNDS.height / 2, BOUNDS.width / 2, BOUNDS.height / 2]),
-        constraintIterations: PHYSICS_CONFIG.CONSTRAINT_ITERATIONS,
-        collisionIterations: PHYSICS_CONFIG.COLLISION_ITERATIONS,
+        constraintIterations: SIM_PARAMS.constraintIterations.default,
+        collisionIterations: SIM_PARAMS.collisionIterations.default,
         isPaused: false,
-        mpmDamping: 0.99995,
-        globalDamping: PHYSICS_CONFIG.GLOBAL_DAMPING,
+        mpmDamping: SIM_PARAMS.mpmDamping.default,
+        globalDamping: SIM_PARAMS.globalDamping.default,
         enableParticleCollisions: false,
         enableEdgeCollisions: false,
     };
