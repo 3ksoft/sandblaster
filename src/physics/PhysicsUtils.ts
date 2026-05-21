@@ -17,6 +17,30 @@ export class PhysicsUtils {
         return false;
     }
 
+    static isMpmAreaOccupied(physics: Physics, pos: Vec2, radius: number): boolean {
+        const num = physics.state.numMpmParticles;
+        if (num === 0) return false;
+        
+        const view = physics.state.mpmParticlesView;
+        const rSq = radius * radius;
+        
+        for (let i = num - 1; i >= 0; i--) {
+            const mass = view.getFloat32(i * 80 + 64, true);
+            if (mass <= 0) continue;
+            
+            const px = view.getFloat32(i * 80 + 32, true);
+            if (Math.abs(px - pos.x) > radius) continue;
+            
+            const py = view.getFloat32(i * 80 + 36, true);
+            if (Math.abs(py - pos.y) > radius) continue;
+            
+            const dx = px - pos.x;
+            const dy = py - pos.y;
+            if (dx * dx + dy * dy < rSq) return true;
+        }
+        return false;
+    }
+
     static async findAnchor(physics: Physics, pos: Vec2, ignoreIndices: number[] = []): Promise<{ pos: Vec2; type: 'obstacle' | 'particle'; targetIdx?: number; radius?: number } | null> {
         const posArr = new Float32Array([pos.x, pos.y]);
 
@@ -90,13 +114,17 @@ export class PhysicsUtils {
         return null;
     }
 
-    static spawnFluid(physics: Physics, x: number, y: number, w: number, h: number, spacing: number, type_mat: number, color: number, mass: number, bulk: number, gamma: number) {
+    static spawnFluid(physics: Physics, x: number, y: number, w: number, h: number, spacing: number, type_mat: number, color: number, mass: number, bulk: number, gamma: number, avoidExisting: boolean = true) {
         for (let ix = x; ix < x + w; ix += spacing) {
             for (let iy = y; iy < y + h; iy += spacing) {
                 if (physics.numMpmParticles >= MPM_MAX_PARTICLES) return;
                 const px = ix + (Math.random() - 0.5) * spacing * 0.5;
                 const py = iy + (Math.random() - 0.5) * spacing * 0.5;
-                if (this.isAreaOccupied(physics, { x: px, y: py }, spacing * 0.4)) continue;
+                
+                const checkPos = { x: px, y: py };
+                if (this.isAreaOccupied(physics, checkPos, spacing * 0.4)) continue;
+                if (avoidExisting && this.isMpmAreaOccupied(physics, checkPos, spacing * 0.5)) continue;
+                
                 const i = physics.numMpmParticles++;
                 physics.state.setMpmParticle(i, {
                     pos: [px, py],

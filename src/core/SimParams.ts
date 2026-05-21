@@ -36,7 +36,7 @@ export const SIM_PARAMS = {
     terrainOpacity:           { type: 'number', default: 1.0,    min: 0.0,   max: 1.0,  step: 0.1,   label: 'Przezroczystość terenu',   category: 'debug' },
     showVelocities:           { type: 'boolean', default: false, label: 'Rysuj wektory prędkości', category: 'debug' },
     enableParticleCollisions: { type: 'boolean', default: false, label: 'Kolizje cząstka-cząstka', category: 'debug' },
-    enableEdgeCollisions:     { type: 'boolean', default: false, label: 'Kolizje krawędziowe', category: 'debug' },
+    enableEdgeCollisions:     { type: 'boolean', default: true, label: 'Kolizje SDF Terenu (XPBD)', category: 'debug' },
 } as const satisfies Record<string, ParamMeta>;
 
 export type ParamKey = keyof typeof SIM_PARAMS;

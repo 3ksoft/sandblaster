@@ -274,32 +274,33 @@ fn solveEdgeCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     var p = particles[i];
     if (p.mass <= 0.0) { return; }
 
-    for (var ci = 0u; ci < params.numConstraints; ci++) {
-        let c = constraints[ci];
-        if ((c.cType_color & 0x100u) == 0u) { continue; }
-        if (c.idxA < 0 || c.idxB < 0) { continue; }
-
-        let ia = u32(c.idxA);
-        let ib = u32(c.idxB);
-        if (ia == i || ib == i) { continue; }
-
-        let A = particlesSnap[ia].pos;
-        let B = particlesSnap[ib].pos;
-        let AB = B - A;
-        let len_sq = dot(AB, AB);
-        if (len_sq < 1e-10) { continue; }
-
-        let t = clamp(dot(p.pos - A, AB) / len_sq, 0.0, 1.0);
-        let closest = A + t * AB;
-        let delta = p.pos - closest;
-        let dist = length(delta);
-        let depth = p.radius - dist;
-
-        if (depth > 0.0) {
-            let n = select(delta / dist, vec2<f32>(0.0, 1.0), dist < 1e-6);
-            p.pos += n * min(depth, p.radius * 0.5);
+    let sdf_info = sample_terrain_sdf(p.pos);
+    if (sdf_info.x < p.radius) {
+        let n = sdf_info.yz;
+        let depth = p.radius - sdf_info.x;
+        
+        p.pos += n * depth;
+        
+        let dp = p.pos - p.prevPos;
+        let dp_n = dot(dp, n);
+        let dp_t = dp - dp_n * n;
+        let dp_t_len = length(dp_t);
+        
+        if (dp_t_len > 1e-6) {
+            let friction_max = p.friction * depth;
+            let relaxation = 0.5;
+            if (dp_t_len < friction_max) {
+                p.pos -= dp_t * relaxation;
+            } else {
+                p.pos -= (dp_t / dp_t_len) * friction_max * relaxation;
+            }
+        }
+        
+        let new_vel = p.pos - p.prevPos;
+        let vn = dot(new_vel, n);
+        if (vn < 0.0) {
+            p.prevPos += n * vn;
         }
     }
     particles[i].pos = p.pos;
-    particles[i].prevPos = p.prevPos;
 }

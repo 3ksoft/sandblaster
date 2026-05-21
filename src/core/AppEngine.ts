@@ -323,7 +323,7 @@ export class AppEngine {
                 const em = ent.fluidEmitter!;
                 if (em.mode === 'emitter' && this.frameCount % Math.max(1, 11 - em.rate) === 0) {
                     const spacing = 0.15;
-                    this.physics.spawnFluid(ent.pos!.x - em.radius/2, ent.pos!.y - em.radius/2, em.radius, em.radius, spacing, em.type_mat, em.color, em.mass, em.bulk, em.gamma);
+                    this.physics.spawnFluid(ent.pos!.x - em.radius/2, ent.pos!.y - em.radius/2, em.radius, em.radius, spacing, em.type_mat, em.color, em.mass, em.bulk, em.gamma, true);
                 } else if (em.mode === 'absorber') {
                     this.physics.eraseMpmRadius(ent.pos!, em.radius);
                 }

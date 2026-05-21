@@ -4,8 +4,8 @@ import { BOUNDS } from './constants';
 import { world, type Entity } from './ecs';
 import { createWorldBounds } from './EntityFactory';
 import type { ToolMode, PlacementState } from './tools/types';
-import { extractMeshFromImageData } from '../mesh/BrowserMeshExtractor';
 import { markRaw } from 'vue';
+import { generateTerrainSDF } from '../mesh/SDF';
 
 import { Tool } from './tools/Tool';
 import { ManipulateTool } from './tools/ManipulateTool';
@@ -138,137 +138,21 @@ export class EditorEngine extends AppEngine {
         try {
             const imgData = this.terrainCtx.getImageData(0, 0, this.terrainCanvas.width, this.terrainCanvas.height);
             const t1 = performance.now();
-            const data = extractMeshFromImageData(imgData);
+            
+            const sdfData = generateTerrainSDF(imgData, 256, 512);
             const t2 = performance.now();
-            if (!data || !data.points || data.points.length === 0) {
-                if (this.terrainEntity) {
-                    world.remove(this.terrainEntity);
-                    this.terrainEntity = null;
-                }
-                return;
-            }
-
-            const rawPoints = data.points;
-            const triangles = data.triangles;
-            const width = data.width || 128;
-            const height = data.height || 74;
-            const pCount = rawPoints.length / 2;
-
-            // Release old terrain particle/constraint allocations from GPU physics solver
+            
+            this.physics.setTerrainSDF(sdfData);
+            const t3 = performance.now();
+            
             if (this.terrainEntity) {
                 this.physics.releaseParticles(this.terrainEntity.mesh!.particleIndices);
                 this.physics.releaseConstraints(this.terrainEntity.mesh!.constraintIndices);
                 this.renderer.releaseMesh(this.terrainEntity.mesh!);
+                world.remove(this.terrainEntity);
+                this.terrainEntity = null;
             }
-
-            const pIndices = this.physics.allocateParticles(pCount);
-            const preset = { compliance: 1e-6, mass: 0.5, friction: 0.6, radius: 0.05, appearance: 3 }; // Soil (Wood) Preset
-            const uvs = new Float32Array(rawPoints.length);
-
-            const mapToWorld = (cx: number, cy: number) => {
-                const wx = ((cx / width) * 2 - 1) * (BOUNDS.width / 2);
-                const wy = -((cy / height) * 2 - 1) * (BOUNDS.height / 2);
-                return { x: wx, y: wy };
-            };
-
-            for (let i = 0; i < pCount; i++) {
-                const px_raw = rawPoints[i * 2]!;
-                const py_raw = rawPoints[i * 2 + 1]!;
-                uvs[i * 2] = px_raw / width;
-                uvs[i * 2 + 1] = py_raw / height;
-                const wPos = mapToWorld(px_raw, py_raw);
-
-                const pIdx = pIndices[i];
-                if (pIdx === undefined) continue;
-
-                // Anchor particles that lie inside the unmodifiable bedrock boundary frame
-                const isBoundary = px_raw < 10.5 || 
-                                   px_raw > width - 10.5 || 
-                                   py_raw > height - 14.5;
-                const mass = isBoundary ? 0.0 : preset.mass;
-                const appearance = isBoundary ? 1 : preset.appearance;
-
-                this.physics.setParticle(
-                    pIdx,
-                    new Float32Array([wPos.x, wPos.y]),
-                    new Float32Array([wPos.x, wPos.y]),
-                    mass,
-                    preset.friction,
-                    preset.radius,
-                    appearance,
-                    0
-                );
-            }
-
-            const triEdgeCount = new Map<string, number>();
-            for (let i = 0; i < triangles.length; i += 3) {
-                for (const [ra, rb] of [
-                    [triangles[i]!, triangles[i + 1]!],
-                    [triangles[i + 1]!, triangles[i + 2]!],
-                    [triangles[i + 2]!, triangles[i]!]
-                ] as [number, number][]) {
-                    const k = `${Math.min(ra, rb)}_${Math.max(ra, rb)}`;
-                    triEdgeCount.set(k, (triEdgeCount.get(k) ?? 0) + 1);
-                }
-            }
-
-            const edges = new Set<string>();
-            const cIndices: number[] = [];
-
-            const addConstraint = (idxA: number, idxB: number) => {
-                const a = pIndices[idxA];
-                const b = pIndices[idxB];
-                if (a === undefined || b === undefined) return;
-                const key = `${Math.min(a, b)}_${Math.max(a, b)}`;
-                if (edges.has(key)) return;
-                edges.add(key);
-
-                const [cIdx] = this.physics.allocateConstraints(1);
-                if (cIdx === undefined) return;
-
-                const pA = this.physics.getParticle(a);
-                const pB = this.physics.getParticle(b);
-                const dist = Math.hypot(pA.pos[0]! - pB.pos[0]!, pA.pos[1]! - pB.pos[1]!);
-                const color = this.physics.assignColor(a, b);
-                const rawKey = `${Math.min(idxA, idxB)}_${Math.max(idxA, idxB)}`;
-                const cType = triEdgeCount.get(rawKey) === 1 ? 0x100 : 0;
-
-                this.physics.setConstraint(cIdx, a, b, -1, color, cType, dist, preset.compliance, new Float32Array([0, 0]), 0.15);
-                cIndices.push(cIdx);
-            };
-
-            for (let i = 0; i < triangles.length; i += 3) {
-                addConstraint(triangles[i]!, triangles[i + 1]!);
-                addConstraint(triangles[i + 1]!, triangles[i + 2]!);
-                addConstraint(triangles[i + 2]!, triangles[i]!);
-            }
-
-            if (this.terrainEntity) {
-                const m = this.terrainEntity.mesh!;
-                m.vertices = Array.from(rawPoints);
-                m.indices = Array.from(triangles);
-                m.uvs = Array.from(uvs);
-                m.particleIndices = pIndices;
-                m.constraintIndices = cIndices;
-            } else {
-                this.terrainEntity = world.add(markRaw({
-                    id: 'mine_terrain_mesh',
-                    name: 'Mine Terrain',
-                    pos: { x: 0, y: 0 },
-                    rotation: 0,
-                    scale: { x: 1, y: 1 },
-                    mesh: {
-                        vertices: Array.from(rawPoints),
-                        indices: Array.from(triangles),
-                        uvs: Array.from(uvs),
-                        particleIndices: pIndices,
-                        constraintIndices: cIndices
-                    },
-                    editor_ui: { visible: true }
-                }));
-            }
-            const t3 = performance.now();
-            console.log(`[Performance] Rebuild Terrain: ${(t3 - t0).toFixed(1)}ms total | GetImage: ${(t1 - t0).toFixed(1)}ms | ExtractMesh: ${(t2 - t1).toFixed(1)}ms | PhysicsSync: ${(t3 - t2).toFixed(1)}ms`);
+            console.log(`[Performance] Terrain SDF: ${(t3 - t0).toFixed(1)}ms total | GetImage: ${(t1 - t0).toFixed(1)}ms | JFA: ${(t2 - t1).toFixed(1)}ms | Upload: ${(t3 - t2).toFixed(1)}ms`);
         } finally {
             this.isRemeshing = false;
             if (this.needsRebuild) {

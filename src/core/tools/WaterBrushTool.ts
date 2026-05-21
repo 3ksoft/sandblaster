@@ -5,14 +5,15 @@ import type { Schema } from './Schema';
 export class WaterBrushTool extends Tool {
     isDragging = false;
 
-    constructor(engine: any) {
+        constructor(engine: any) {
         super(engine);
-        this.options = { radius: 1.0 };
+        this.options = { radius: 1.0, avoidExisting: true };
     }
 
     override toolOptions(): Schema {
         return {
-            radius: { label: 'Radius', type: 'number', min: 0.1, max: 5.0, step: 0.1, default: 1.0 }
+            radius: { label: 'Radius', type: 'number', min: 0.1, max: 5.0, step: 0.1, default: 1.0 },
+            avoidExisting: { label: 'Unikaj nakładania', type: 'boolean', default: true }
         };
     }
 
@@ -38,7 +39,7 @@ export class WaterBrushTool extends Tool {
         const spacing = 0.27;
         const bulk = (window as any).mpmBulkModulus || 800.0;
         const gamma = (window as any).mpmGamma || 7.0;
-        physics.spawnFluid(pos.x - r, pos.y - r, r * 2, r * 2, spacing, 0, 0x00aaff, 1.0, bulk, gamma);
+        physics.spawnFluid(pos.x - r, pos.y - r, r * 2, r * 2, spacing, 0, 0x00aaff, 1.0, bulk, gamma, this.options.avoidExisting);
     }
 
     override onUpdate() {

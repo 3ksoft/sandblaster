@@ -51,5 +51,5 @@ export const PHYSICS_CONFIG = {
     GRAVITY: [0, -9.81] as [number, number],
     GLOBAL_DAMPING: 0.995,    // Tłumienie prędkości dla stabilności solvera
     ENABLE_PARTICLE_COLLISIONS: false,
-    ENABLE_EDGE_COLLISIONS: false, // O(N*C) - pożeracz zasobów, domyślnie wyłączony
+    ENABLE_EDGE_COLLISIONS: true, // Zmienione na JFA SDF, niesamowicie szybkie
 };

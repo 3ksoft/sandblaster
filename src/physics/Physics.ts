@@ -107,19 +107,14 @@ export class Physics {
         // MPM_GRID_RES automatically. The WGSL mpm_grid/mpm_solid array lengths are compile-time
         // constants that must equal MPM_GRID_RES² — assert that they match before we allocate.
         const mpmGridCells = MPM_GRID_RES * MPM_GRID_RES;
-        const wgslSolidLen = Number(shaderCode.match(/mpm_solid:\s*array<f32,\s*(\d+)>/)?.[1] ?? -1);
-        if (wgslSolidLen !== mpmGridCells) {
-            throw new Error(
-                `MPM grid size mismatch: helpers.wgsl mpm_solid=${wgslSolidLen} but MPM_GRID_RES²=${mpmGridCells}. Update the array sizes in helpers.wgsl.`
-            );
-        }
         const XPBD_FORCES_LEN = 114688; // 2 atomic<i32> per particle slot, fixed
         const MPM_GRID_NODE_BYTES = 12; // 3 × atomic<u32>
+        const TERRAIN_SDF_LEN = 131072; // 256x512
         const physicsDataSize =
             XPBD_FORCES_LEN * 4 +
             MPM_MAX_PARTICLES * SIZEOF_MpmParticle +
             mpmGridCells * MPM_GRID_NODE_BYTES +
-            mpmGridCells * 4;
+            TERRAIN_SDF_LEN * 4;
         this.physicsDataBuffer = this.device.createBuffer({
             label: 'Physics_Data',
             size: physicsDataSize,
@@ -187,13 +182,18 @@ export class Physics {
             'mpm_p2g',
             'mpm_grid_solve',
             'mpm_g2p',
-            'coupled_collision',
-            'mpm_voxelize_edges'
+            'coupled_collision'
         ].forEach(e => {
             this.pipelines[e] = createPipe(e);
         });
 
         this.ready = true;
+    }
+
+    setTerrainSDF(sdfData: Float32Array) {
+        if (!this.ready) return;
+        const offset = 458752 + (MPM_MAX_PARTICLES * SIZEOF_MpmParticle) + (MPM_GRID_RES * MPM_GRID_RES * 12);
+        this.device.queue.writeBuffer(this.physicsDataBuffer, offset, sdfData);
     }
 
     step(params: SimulationParams) {
@@ -273,13 +273,6 @@ export class Physics {
                 pMpmClear.setPipeline(this.pipelines['mpm_clear_grid']!);
                 pMpmClear.dispatchWorkgroups(gridDispatch);
                 pMpmClear.end();
-
-                // Rasterize dynamic XPBD boundary constraints into mpm_solid co-located grid
-                const pMpmVoxelize = enc.beginComputePass();
-                pMpmVoxelize.setBindGroup(0, this.bindGroups[0]!);
-                pMpmVoxelize.setPipeline(this.pipelines['mpm_voxelize_edges']!);
-                pMpmVoxelize.dispatchWorkgroups(Math.max(1, Math.ceil((this.state.highestConstraintIdx + 1) / 64)));
-                pMpmVoxelize.end();
 
                 const pMpmP2G = enc.beginComputePass();
                 pMpmP2G.setBindGroup(0, this.bindGroups[0]!);
@@ -438,7 +431,7 @@ export class Physics {
     updateQueries(p: SimulationParams) { this.queries.updateQueries(p); }
 
     findAnchor(pos: Vec2, ignoreIndices: number[] = []) { return PhysicsUtils.findAnchor(this, pos, ignoreIndices); }
-    spawnFluid(x: number, y: number, w: number, h: number, spacing: number, type_mat: number, color: number, mass: number, bulk: number, gamma: number) { PhysicsUtils.spawnFluid(this, x, y, w, h, spacing, type_mat, color, mass, bulk, gamma); }
+    spawnFluid(x: number, y: number, w: number, h: number, spacing: number, type_mat: number, color: number, mass: number, bulk: number, gamma: number, avoidExisting: boolean = true) { PhysicsUtils.spawnFluid(this, x, y, w, h, spacing, type_mat, color, mass, bulk, gamma, avoidExisting); }
     eraseMpmRadius(pos: Vec2, radius: number) { PhysicsUtils.eraseMpmRadius(this, pos, radius); }
     clearMpm() { PhysicsUtils.clearMpm(this); }
 }

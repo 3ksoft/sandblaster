@@ -7,13 +7,14 @@ export class GasBrushTool extends Tool {
 
     constructor(engine: any) {
         super(engine);
-        this.options = { radius: 1.0, action: 'add_methane' };
+        this.options = { radius: 1.0, action: 'add_methane', avoidExisting: true };
     }
 
     override toolOptions(): Schema {
         return {
             radius: { label: 'Radius', type: 'number', min: 0.1, max: 5.0, step: 0.1, default: 1.0 },
-            action: { label: 'Action', type: 'enum', options: ['add_methane', 'ignite'], default: 'add_methane' }
+            action: { label: 'Action', type: 'enum', options: ['add_methane', 'ignite'], default: 'add_methane' },
+            avoidExisting: { label: 'Unikaj nakładania', type: 'boolean', default: true }
         };
     }
 
@@ -48,7 +49,7 @@ export class GasBrushTool extends Tool {
         if (this.options.action === 'add_methane') {
             // Spawnowanie cząsteczek ściśliwego, lekkiego gazu metanu MPM (type_mat = 2u, zielony)
             const spacing = 0.27;
-            physics.spawnFluid(pos.x - r, pos.y - r, r * 2, r * 2, spacing, 2, 0x55aa22, 0.2, 50, 1.4);
+            physics.spawnFluid(pos.x - r, pos.y - r, r * 2, r * 2, spacing, 2, 0x55aa22, 0.2, 50, 1.4, this.options.avoidExisting);
         } else if (this.options.action === 'ignite') {
             // Aktywacja zapłonu termicznego w promieniu pędzla (tryb eraseActive = 2u)
             physics.state.eraseActive = true;

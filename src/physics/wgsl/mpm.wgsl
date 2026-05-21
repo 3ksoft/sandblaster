@@ -25,63 +25,6 @@ fn mpm_clear_grid(@builtin(global_invocation_id) id: vec3<u32>) {
     atomicStore(&physics_data.mpm_grid[idx].mass, 0u);
     atomicStore(&physics_data.mpm_grid[idx].velX, 0u);
     atomicStore(&physics_data.mpm_grid[idx].velY, 0u);
-    physics_data.mpm_solid[idx] = 1000.0; // signed distance to terrain surface (world units); +large = deep air
-}
-
-@compute @workgroup_size(64)
-fn mpm_voxelize_edges(@builtin(global_invocation_id) id: vec3<u32>) {
-    let cIdx = id.x;
-    if (cIdx >= params.numConstraints) { return; }
-    let c = constraints[cIdx];
-    if (c.idxA < 0 || c.idxB < 0 || ((c.cType_color & 0x100u) == 0u)) { return; }
-
-    let pA = particles[u32(c.idxA)].pos;
-    let pB = particles[u32(c.idxB)].pos;
-
-    let gridRes = f32(params.mpm_gridRes);
-    let invDx = params.mpm_invDx;
-    let domain_offset = params.domainOffset;
-
-    let uvA = (pA - domain_offset) * invDx;
-    let uvB = (pB - domain_offset) * invDx;
-
-    let AB = uvB - uvA;
-    let lenSq = dot(AB, AB);
-    let lenAB = sqrt(max(lenSq, 1e-12));
-    // Outward normal from the boundary-edge winding (perp of A->B). All meshes are generated
-    // with consistent winding, so this points the same way (toward air) for every boundary
-    // edge. We mark a band on the INTERIOR side only, thick enough that water can't punch
-    // through to the far side. One-sided keeps the gradient monotonic across the surface, which
-    // grid_solve's normal reconstruction and the G2P push-out rely on. The interior depth fills
-    // the (otherwise hollow) shell near the surface so fluid can't tunnel.
-    // If water collides on the WRONG side of real terrain, flip this normal's sign.
-    let tangent = AB / lenAB;
-    let nrm = normalize(vec2<f32>(-AB.y, AB.x) + 1e-9);
-
-    const INTERIOR_DEPTH = 6.0; // cells of solid below the surface
-    const SURFACE_SLACK = 0.6;  // cells of solid above the surface line
-    const CAP = 1.0;            // lateral overshoot past the segment ends
-
-    // Bounding box must cover the interior band (expand by the depth in every direction).
-    let margin = INTERIOR_DEPTH + 1.0;
-    let startX = clamp(i32(min(uvA.x, uvB.x) - margin), 0, i32(params.mpm_gridRes) - 1);
-    let endX   = clamp(i32(max(uvA.x, uvB.x) + margin), 0, i32(params.mpm_gridRes) - 1);
-    let startY = clamp(i32(min(uvA.y, uvB.y) - margin), 0, i32(params.mpm_gridRes) - 1);
-    let endY   = clamp(i32(max(uvA.y, uvB.y) + margin), 0, i32(params.mpm_gridRes) - 1);
-
-    for (var cy = startY; cy <= endY; cy++) {
-        for (var cx = startX; cx <= endX; cx++) {
-            let p_cell = vec2<f32>(f32(cx) + 0.5, f32(cy) + 0.5);
-            let rel = p_cell - uvA;
-            let along = dot(rel, tangent);   // position along the edge, in cells
-            let nc = dot(rel, nrm);          // signed perpendicular: >0 air, <0 interior
-
-            if (along >= -CAP && along <= lenAB + CAP && nc <= SURFACE_SLACK && nc >= -INTERIOR_DEPTH) {
-                let idx = u32(cy) * params.mpm_gridRes + u32(cx);
-                physics_data.mpm_solid[idx] = 0.0; // Mark as solid (interior)
-            }
-        }
-    }
 }
 
 @compute @workgroup_size(64)
@@ -118,6 +61,12 @@ fn mpm_p2g(@builtin(global_invocation_id) id: vec3<u32>) {
         // Ogień (typ 3u) gwałtownie ekspanduje (ujemne ciśnienie wybuchowe)
         if (pt.type_mat == 3u) {
             pressure -= 180.0;
+        } else {
+            // Płyny: wycinamy sztuczną kohezję. Jeśli ciśnienie jest ujemne,
+            // tłumimy je w 99%, żeby płyn nie sklejał się w paski/warstwy.
+            if (pressure < 0.0) {
+                pressure *= 0.01; 
+            }
         }
 
         pressure = clamp(pressure, -pt.bulkModulus, pt.bulkModulus * 5.0);
@@ -171,16 +120,9 @@ fn mpm_grid_solve(@builtin(global_invocation_id) id: vec3<u32>) {
         let gx = f32(idx % gridRes) * params.mpm_dx + domain_offset.x;
         let gy = f32(idx / gridRes) * params.mpm_dx + domain_offset.y;
         
-        // Odpytanie mpm_solid na siatce brzegowej XPBD i realizacja ślizgu po skosach
-        let solid_val = physics_data.mpm_solid[idx];
-        if (solid_val < 0.5) {
-            var n = vec2<f32>(0.0, 1.0);
-            let s_left  = select(1.0, physics_data.mpm_solid[idx - 1], (idx % gridRes) > 0);
-            let s_right = select(1.0, physics_data.mpm_solid[idx + 1], (idx % gridRes) < gridRes - 1);
-            let s_down  = select(1.0, physics_data.mpm_solid[idx - gridRes], (idx / gridRes) > 0);
-            let s_up    = select(1.0, physics_data.mpm_solid[idx + gridRes], (idx / gridRes) < gridRes - 1);
-            n = normalize(vec2<f32>(s_right - s_left, s_up - s_down) + 1e-5);
-            
+        let sdf_info = sample_terrain_sdf(vec2<f32>(gx, gy));
+        if (sdf_info.x < 0.05) {
+            let n = sdf_info.yz;
             let vn = vx * n.x + vy * n.y;
             if (vn < 0.0) {
                 vx -= vn * n.x;
@@ -220,14 +162,15 @@ fn mpm_g2p(@builtin(global_invocation_id) id: vec3<u32>) {
     let dx = params.mpm_dx;
     let domain_offset = params.domainOffset;
 
-    // Zabezpieczenie przed ekstrapolacją na granicach siatki wejściowej
-    let margin = 2.0 * dx;
-    let min_x = domain_offset.x + margin;
-    let max_x = domain_offset.x + f32(gridRes) * dx - margin;
-    let min_y = domain_offset.y + margin;
-    let max_y = domain_offset.y + f32(gridRes) * dx - margin;
-    pt.pos.x = clamp(pt.pos.x, min_x, max_x);
-    pt.pos.y = clamp(pt.pos.y, min_y, max_y);
+    // Zabezpieczenie przed ucieczką poza faktyczne krawędzie świata XPBD
+    let mpmRadius = sqrt(pt.volume);
+    let b_min_x = params.worldBounds.x + mpmRadius;
+    let b_max_x = params.worldBounds.z - mpmRadius;
+    let b_min_y = params.worldBounds.y + mpmRadius;
+    let b_max_y = params.worldBounds.w - mpmRadius;
+    
+    pt.pos.x = clamp(pt.pos.x, b_min_x, b_max_x);
+    pt.pos.y = clamp(pt.pos.y, b_min_y, b_max_y);
 
     let base_x = clamp(i32((pt.pos.x - domain_offset.x) * invDx - 0.5), 0, gridRes - 3);
     let base_y = clamp(i32((pt.pos.y - domain_offset.y) * invDx - 0.5), 0, gridRes - 3);
@@ -297,28 +240,19 @@ fn mpm_g2p(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
 
-    // Szczelne wypychanie cząstki MPM na granicach mpm_solid we współrzędnych Lagrangian
-    let gx_cell = clamp(i32((pt.pos.x - domain_offset.x) * invDx), 0, gridRes - 1);
-    let gy_cell = clamp(i32((pt.pos.y - domain_offset.y) * invDx), 0, gridRes - 1);
-    let solid_idx = u32(gy_cell) * u32(gridRes) + u32(gx_cell);
-    if (physics_data.mpm_solid[solid_idx] < 0.5) {
-        var best_dir = vec2<f32>(0.0, 1.0);
-        var max_val = 0.0;
-        for (var dy_s = -1; dy_s <= 1; dy_s++) {
-            for (var dx_s = -1; dx_s <= 1; dx_s++) {
-                let cx = clamp(gx_cell + dx_s, 0, gridRes - 1);
-                let cy = clamp(gy_cell + dy_s, 0, gridRes - 1);
-                let s_val = physics_data.mpm_solid[u32(cy) * u32(gridRes) + u32(cx)];
-                if (s_val > max_val) {
-                    max_val = s_val;
-                    best_dir = normalize(vec2<f32>(f32(dx_s), f32(dy_s)) + 1e-5);
-                }
-            }
-        }
-        pt.pos += best_dir * dx * 0.5; // wypchnięcie z twardej granicy siatki
-        let vn_s = pt.vel.x * best_dir.x + pt.vel.y * best_dir.y;
+    // Precyzyjne wypychanie z globalnego SDF terenu
+    let sdf_info = sample_terrain_sdf(pt.pos);
+    if (sdf_info.x < 0.0) {
+        let n = sdf_info.yz;
+        let penetration = -sdf_info.x;
+        
+        pt.pos += n * penetration * 0.5; 
+        
+        let vn_s = pt.vel.x * n.x + pt.vel.y * n.y;
         if (vn_s < 0.0) {
-            pt.vel -= vn_s * best_dir; // zerowanie składowej prędkości wnikającej
+            let vtX = pt.vel.x - vn_s * n.x;
+            let vtY = pt.vel.y - vn_s * n.y;
+            pt.vel = vec2<f32>(vtX * 0.9, vtY * 0.9);
         }
     }
 
@@ -337,20 +271,20 @@ fn mpm_g2p(@builtin(global_invocation_id) id: vec3<u32>) {
     pt.C1 = vec2<f32>(c10 * blend, c11 * blend);
     pt.pos += pt.vel * params.dt;
 
-    if (pt.pos.x < min_x) {
-        pt.pos.x = min_x;
+    if (pt.pos.x < b_min_x) {
+        pt.pos.x = b_min_x;
         pt.vel.x = max(0.0, pt.vel.x) * -0.5;
     }
-    if (pt.pos.x > max_x) {
-        pt.pos.x = max_x;
+    if (pt.pos.x > b_max_x) {
+        pt.pos.x = b_max_x;
         pt.vel.x = min(0.0, pt.vel.x) * -0.5;
     }
-    if (pt.pos.y < min_y) {
-        pt.pos.y = min_y;
+    if (pt.pos.y < b_min_y) {
+        pt.pos.y = b_min_y;
         pt.vel.y = max(0.0, pt.vel.y) * -0.5;
     }
-    if (pt.pos.y > max_y) {
-        pt.pos.y = max_y;
+    if (pt.pos.y > b_max_y) {
+        pt.pos.y = b_max_y;
         pt.vel.y = min(0.0, pt.vel.y) * -0.5;
     }
 
@@ -359,34 +293,46 @@ fn mpm_g2p(@builtin(global_invocation_id) id: vec3<u32>) {
         let info = getSDFInfo(pt.pos, obstacles[i]);
         if (info.x < minD) { minD = info.x; bestN = info.yz; }
     }
-    let mpmRadius = sqrt(pt.volume);
     if (minD < mpmRadius) {
-        pt.pos -= bestN * (minD - mpmRadius); let vn = pt.vel.x * bestN.x + pt.vel.y * bestN.y; if (vn < 0.0) {
-            let vtX = pt.vel.x - vn * bestN.x; let vtY = pt.vel.y - vn * bestN.y; let vtNorm = length(vec2<f32>(vtX, vtY));
-            pt.vel.x -= vn * bestN.x; pt.vel.y -= vn * bestN.y;
-            if (vtNorm > 1e-6) { let scale = max(0.0, 1.0 - (0.5 * abs(vn)) / vtNorm); pt.vel.x = vtX * scale; pt.vel.y = vtY * scale; } else { pt.vel = vec2<f32>(0.0); }
+        // Zmiękczone wypychanie z przeszkód statycznych
+        pt.pos -= bestN * (minD - mpmRadius) * 0.15; 
+        let vn = pt.vel.x * bestN.x + pt.vel.y * bestN.y; 
+        if (vn < 0.0) {
+            let vtX = pt.vel.x - vn * bestN.x; 
+            let vtY = pt.vel.y - vn * bestN.y; 
+            let vtNorm = length(vec2<f32>(vtX, vtY));
+            pt.vel.x -= vn * bestN.x; 
+            pt.vel.y -= vn * bestN.y;
+            if (vtNorm > 1e-6) { 
+                let scale = max(0.0, 1.0 - (0.5 * abs(vn)) / vtNorm); 
+                pt.vel.x = vtX * scale; 
+                pt.vel.y = vtY * scale; 
+            } else { 
+                pt.vel = vec2<f32>(0.0); 
+            }
         }
     }
     
-    // Płyny (typ <= 3u) nie mają elastyczności ścinania (shear elasticity).
-    // Aby uniknąć nieskończonej akumulacji napięć obrotowych i dryfu energii,
-    // resetujemy F do macierzy jednostkowej, a J całkujemy wyłącznie z dywergencji.
+    // Płyny nie mają elastyczności ścinania, resetujemy tensor odkształceń do tożsamości
     if (pt.type_mat <= 3u) {
         pt.F0 = vec2<f32>(1.0, 0.0);
         pt.F1 = vec2<f32>(0.0, 1.0);
-        if (pt.type_mat <= 2u) {
-            // Ciecze i gaz (woda/ropa/metan): ciśnienie z FAKTYCZNEJ gęstości odczytanej z
-            // gridu (f32), a nie z całkowanej dywergencji. Całkowane J≈1 nie ma odniesienia do
-            // gęstości, więc płyn rozłazi się w monowarstwę (woda na dnie, gaz pod sufitem).
-            // Tu J = rho0/rho z rho0 = masa/volume; ucięte do ≤1 = brak kohezji (swobodna
-            // powierzchnia / swobodna ekspansja gazu). Wyporność gazu liczona osobno w P2G.
-            let rho = mass_gathered * invDx * invDx;            // masa/pole_komórki
-            let rho0 = pt.mass / max(pt.volume, 1e-8);
-            pt.J = clamp(rho0 / max(rho, 1e-8), 0.6, 1.0);
-        } else {
-            // Ogień (typ 3u): ekspansja wybuchowa zależy od całkowanej dywergencji — zostawiamy.
-            pt.J *= 1.0 + params.dt * (c00 + c11);
+        
+        // Całkujemy zmianę objętości (J) z dywergencji pola prędkości (trace of C matrix).
+        // Zapobiega to efektowi "wrzenia" i dziur, które powstają, gdy liczymy gęstość z mass_gathered.
+        let div = c00 + c11;
+        pt.J = pt.J * (1.0 + params.dt * div);
+        
+        // Relaksacja powrotu do naturalnej gęstości TYLKO z rozciągnięcia (J > 1.0).
+        // Jeśli płyn jest ściśnięty (J < 1.0), musi trzymać ciśnienie by przeciwdziałać wyporności/grawitacji.
+        if (pt.J > 1.0) {
+            pt.J = mix(pt.J, 1.0, params.dt * 2.0);
+        }
+        
+        if (pt.type_mat == 3u) { // Ogień
             pt.J = clamp(pt.J, 0.85, 1.15);
+        } else { // Woda, Ropa, Gaz
+            pt.J = clamp(pt.J, 0.6, 1.5); // Pozwalamy na lekkie, naturalne rozprężanie by płyn zalał luki
         }
     } else {
         // Ciała stałe (elastyczne)
