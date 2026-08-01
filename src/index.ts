@@ -1,0 +1,27 @@
+export { Sandblaster } from "./engine";
+export { sandblaster } from "./scope";
+export type {
+	AnyBufferResource,
+	AnyComputeHandle,
+	ArkType,
+	BufferReadbackOptions,
+	BufferResource,
+	BufferResourceUse,
+	BufferWriteOptions,
+	ComputeDispatch,
+	ComputeHandle,
+	ComputePassRunner,
+	ExplicitBufferResourceUse,
+	LinkedBindingManifest,
+	LinkedComputeProgram,
+	LinkedComputeProgramManifest,
+	SandblasterBufferDescriptor,
+	SandblasterCompileDescriptor,
+	SandblasterComputePipelineDescriptor,
+	SandblasterComputeStage,
+	SandblasterLinkResult,
+	SandblasterOptions,
+	SandblasterState,
+	ShaderResources,
+	WorkgroupSize,
+} from "./types";
