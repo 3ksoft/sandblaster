@@ -3,6 +3,21 @@ import { scope } from "arktype";
 import { Sandblaster, sandblaster } from "../src";
 
 describe("Sandblaster linker", () => {
+	test("resolves engine.type(name) through the owning scope", () => {
+		const $ = scope({
+			...sandblaster.import(),
+			Result: { sumFixed: "au32 = 0" },
+		});
+		const engine = Sandblaster.create($);
+		const result = engine.buffer(engine.type("Result"));
+		engine.compute({
+			resources: { result },
+			compute: { workgroupSize: 1, code: "" },
+		});
+
+		expect(engine.link().programs[0]!.manifest.typeRoots).toEqual(["Result"]);
+	});
+
 	test("exports only resource roots and assigns stable bindings per group", () => {
 		const $ = scope({
 			...sandblaster.import(),

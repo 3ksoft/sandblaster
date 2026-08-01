@@ -75,3 +75,58 @@ bun run typecheck
 ```
 
 `test/link.test.ts` requires no GPU. `test/compile.test.ts` uses a fake `GPUDevice` and tests lifecycle, group gaps, pipeline creation and dispatch math.
+
+## Render pipeline slice
+
+Fullscreen rendering works without textures, samplers or vertex buffers:
+
+```ts
+const vertexParams = engine.type({ vertexIndex: "vertex_index" });
+const vertexReturns = engine.type({
+  position: "builtin_position",
+  uv: "location0_vec2f",
+});
+const fragmentParams = engine.type({ uv: "location0_vec2f" });
+const fragmentReturns = engine.type({ color: "location0_vec4f" });
+
+const fullscreen = engine.render({
+  vertex: {
+    params: vertexParams,
+    returns: vertexReturns,
+    code: `
+let x = f32((vertexIndex << 1u) & 2u);
+let y = f32(vertexIndex & 2u);
+out.uv = vec2f(x, y);
+out.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);`,
+  },
+  fragment: {
+    params: fragmentParams,
+    returns: fragmentReturns,
+    code: `out.color = vec4f(uv, 0.25, 1.0);`,
+    targets: [{ format: canvasFormat }],
+  },
+});
+
+await engine.compile({ device });
+
+engine.submit((encoder) => {
+  encoder.render({
+    colorAttachments: [{
+      view: context.getCurrentTexture().createView(),
+      clearValue: { r: 0, g: 0, b: 0, a: 1 },
+      loadOp: "clear",
+      storeOp: "store",
+    }],
+  }, (pass) => {
+    pass.setPipeline(fullscreen);
+    pass.draw(3);
+  });
+});
+```
+
+When a stage has `returns`, Sandblaster generates its output structure,
+predeclares `out`, and appends `return out`. The stage body only assigns fields
+such as `out.position` and `out.color`.
+
+Render resources use the same buffer resource-use descriptors as compute.
+Their generated bind-group visibility is currently `VERTEX | FRAGMENT`.

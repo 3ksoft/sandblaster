@@ -109,6 +109,56 @@ export interface ComputeHandle<
 
 export type AnyComputeHandle = ComputeHandle<any, any>;
 
+export type SandblasterVertexStage<
+	P extends ArkType | undefined,
+	O extends ArkType | undefined,
+> = Omit<GPUVertexState, "module"> & {
+	params?: P;
+	returns?: O;
+	/** Body of the generated vertex entry point. When returns is present, `out` is predeclared and returned automatically. */
+	code: string;
+};
+
+export type SandblasterFragmentStage<
+	P extends ArkType | undefined,
+	O extends ArkType | undefined,
+> = Omit<GPUFragmentState, "module"> & {
+	params?: P;
+	returns?: O;
+	/** Body of the generated fragment entry point. When returns is present, `out` is predeclared and returned automatically. */
+	code: string;
+};
+
+export type SandblasterRenderPipelineDescriptor<
+	VP extends ArkType | undefined,
+	VO extends ArkType | undefined,
+	FP extends ArkType | undefined,
+	FO extends ArkType | undefined,
+	R extends ShaderResources,
+> = Omit<GPURenderPipelineDescriptor, "layout" | "vertex" | "fragment"> & {
+	resources?: R;
+	vertex: SandblasterVertexStage<VP, VO>;
+	fragment?: SandblasterFragmentStage<FP, FO>;
+};
+
+export interface RenderHandle<
+	VP extends ArkType | undefined = ArkType | undefined,
+	VO extends ArkType | undefined = ArkType | undefined,
+	FP extends ArkType | undefined = ArkType | undefined,
+	FO extends ArkType | undefined = ArkType | undefined,
+	R extends ShaderResources = ShaderResources,
+> {
+	readonly kind: "render";
+	readonly descriptor: SandblasterRenderPipelineDescriptor<VP, VO, FP, FO, R>;
+	readonly ready: boolean;
+	readonly source: string;
+	readonly pipeline: GPURenderPipeline;
+	readonly manifest: LinkedRenderProgramManifest;
+}
+
+export type AnyRenderHandle = RenderHandle<any, any, any, any, any>;
+export type AnyProgramHandle = AnyComputeHandle | AnyRenderHandle;
+
 export interface SandblasterCompileDescriptor extends GPUDeviceDescriptor {
 	adapter?: GPURequestAdapterOptions;
 	device?: GPUDevice;
@@ -125,6 +175,7 @@ export interface LinkedBindingManifest {
 	buffer: GPUBufferBindingLayout;
 	resourceBinding?: Omit<GPUBufferBinding, "buffer">;
 	wgslType: string;
+	visibility: GPUShaderStageFlags;
 }
 
 export interface LinkedComputeProgramManifest {
@@ -138,15 +189,42 @@ export interface LinkedComputeProgramManifest {
 	typeRoots: readonly string[];
 }
 
+export interface LinkedRenderStageManifest {
+	entryPoint: string;
+	outputStruct?: string;
+}
+
+export interface LinkedRenderProgramManifest {
+	kind: "render";
+	id: number;
+	label: string;
+	vertex: LinkedRenderStageManifest;
+	fragment?: LinkedRenderStageManifest;
+	bindings: readonly LinkedBindingManifest[];
+	groups: readonly GPUIndex32[];
+	typeRoots: readonly string[];
+}
+
 export interface LinkedComputeProgram {
+	kind: "compute";
 	handle: AnyComputeHandle;
 	manifest: LinkedComputeProgramManifest;
 	source: string;
 	plan: import("@schema-pop/schema").LayoutPlan | null;
 }
 
+export interface LinkedRenderProgram {
+	kind: "render";
+	handle: AnyRenderHandle;
+	manifest: LinkedRenderProgramManifest;
+	source: string;
+	plan: import("@schema-pop/schema").LayoutPlan | null;
+}
+
+export type LinkedProgram = LinkedComputeProgram | LinkedRenderProgram;
+
 export interface SandblasterLinkResult {
-	programs: readonly LinkedComputeProgram[];
+	programs: readonly LinkedProgram[];
 }
 
 export type ComputeDispatch =
@@ -165,6 +243,46 @@ export type ComputeDispatch =
 
 export interface ComputePassRunner {
 	run(program: AnyComputeHandle, dispatch: ComputeDispatch): void;
+}
+
+export interface RenderPassRunner {
+	readonly gpu: GPURenderPassEncoder;
+	setPipeline(program: AnyRenderHandle): void;
+	setVertexBuffer(
+		slot: GPUIndex32,
+		buffer: GPUBuffer | null | undefined,
+		offset?: GPUSize64,
+		size?: GPUSize64,
+	): void;
+	setIndexBuffer(
+		buffer: GPUBuffer,
+		indexFormat: GPUIndexFormat,
+		offset?: GPUSize64,
+		size?: GPUSize64,
+	): void;
+	draw(
+		vertexCount: GPUSize32,
+		instanceCount?: GPUSize32,
+		firstVertex?: GPUSize32,
+		firstInstance?: GPUSize32,
+	): void;
+	drawIndexed(
+		indexCount: GPUSize32,
+		instanceCount?: GPUSize32,
+		firstIndex?: GPUSize32,
+		baseVertex?: GPUSignedOffset32,
+		firstInstance?: GPUSize32,
+	): void;
+	drawIndirect(indirectBuffer: GPUBuffer, indirectOffset: GPUSize64): void;
+	drawIndexedIndirect(indirectBuffer: GPUBuffer, indirectOffset: GPUSize64): void;
+}
+
+export interface SandblasterCommandEncoder {
+	readonly gpu: GPUCommandEncoder;
+	render(
+		descriptor: GPURenderPassDescriptor,
+		callback: (pass: RenderPassRunner) => void,
+	): void;
 }
 
 export interface CompiledBufferInfo {

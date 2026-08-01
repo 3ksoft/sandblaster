@@ -1,8 +1,9 @@
 export { Sandblaster } from "./engine";
-export { sandblaster } from "./scope";
+export { sandblaster, shaderLocation } from "./scope";
 export type {
 	AnyBufferResource,
 	AnyComputeHandle,
+	AnyRenderHandle,
 	ArkType,
 	BufferReadbackOptions,
 	BufferResource,
@@ -15,13 +16,22 @@ export type {
 	LinkedBindingManifest,
 	LinkedComputeProgram,
 	LinkedComputeProgramManifest,
+	LinkedProgram,
+	LinkedRenderProgram,
+	LinkedRenderProgramManifest,
+	RenderHandle,
+	RenderPassRunner,
 	SandblasterBufferDescriptor,
+	SandblasterCommandEncoder,
 	SandblasterCompileDescriptor,
 	SandblasterComputePipelineDescriptor,
 	SandblasterComputeStage,
+	SandblasterFragmentStage,
 	SandblasterLinkResult,
 	SandblasterOptions,
+	SandblasterRenderPipelineDescriptor,
 	SandblasterState,
+	SandblasterVertexStage,
 	ShaderResources,
 	WorkgroupSize,
 } from "./types";

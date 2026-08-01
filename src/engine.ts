@@ -11,11 +11,12 @@ import type {
 import type { Scope } from "arktype";
 import { buildTypeAliasIndex, resolveNamedType } from "./arktype";
 import { ComputeHandleImpl } from "./compute";
-import { GPU_BUFFER_USAGE, GPU_SHADER_STAGE, alignTo } from "./gpu";
-import { ComputeLinker } from "./linker";
+import { GPU_BUFFER_USAGE, alignTo } from "./gpu";
+import { ShaderLinker } from "./linker";
+import { RenderHandleImpl } from "./render";
 import { BufferResourceImpl } from "./resource";
 import type {
-	AnyComputeHandle,
+	AnyRenderHandle,
 	ArkType,
 	BufferResource,
 	CompiledBufferInfo,
@@ -23,11 +24,16 @@ import type {
 	ComputeHandle,
 	ComputePassRunner,
 	LinkedBindingManifest,
+	LinkedProgram,
+	RenderHandle,
+	RenderPassRunner,
 	SandblasterBufferDescriptor,
+	SandblasterCommandEncoder,
 	SandblasterCompileDescriptor,
 	SandblasterComputePipelineDescriptor,
 	SandblasterLinkResult,
 	SandblasterOptions,
+	SandblasterRenderPipelineDescriptor,
 	SandblasterState,
 	ShaderResources,
 } from "./types";
@@ -38,12 +44,19 @@ interface GlobalBufferPlan {
 	byName: Map<string, TypePlan>;
 }
 
+interface CompiledProgramBindings {
+	pipelineLayout: GPUPipelineLayout;
+	bindGroups: Map<number, GPUBindGroup>;
+	module: GPUShaderModule;
+}
+
 export class Sandblaster<$ extends object = object> {
 	readonly type: Scope<$>["type"];
 	readonly define: Scope<$>["define"];
 	private currentState: SandblasterState = "defining";
 	private readonly resources: BufferResourceImpl<any>[] = [];
-	private readonly programs: ComputeHandleImpl<any, any>[] = [];
+	private readonly computePrograms: ComputeHandleImpl<any, any>[] = [];
+	private readonly renderPrograms: RenderHandleImpl<any, any, any, any, any>[] = [];
 	private readonly aliases;
 	private gpuDevice: GPUDevice | undefined;
 	private emptyBindGroupLayout: GPUBindGroupLayout | undefined;
@@ -103,15 +116,29 @@ export class Sandblaster<$ extends object = object> {
 			this.nextProgramId++,
 			descriptor,
 		);
-		this.programs.push(handle);
+		this.computePrograms.push(handle);
 		return handle;
 	}
 
-	/**
-	 * Pure linking phase: no GPUDevice, no allocations. It is intentionally
-	 * public so generated WGSL and binding manifests can be unit-tested and
-	 * later reused by the build-time compiler.
-	 */
+	render<
+		const VP extends ArkType<$> | undefined = undefined,
+		const VO extends ArkType<$> | undefined = undefined,
+		const FP extends ArkType<$> | undefined = undefined,
+		const FO extends ArkType<$> | undefined = undefined,
+		const R extends ShaderResources = {},
+	>(
+		descriptor: SandblasterRenderPipelineDescriptor<VP, VO, FP, FO, R>,
+	): RenderHandle<VP, VO, FP, FO, R> {
+		this.assertDefining("define a render program");
+		const handle = new RenderHandleImpl(
+			this.nextProgramId++,
+			descriptor,
+		);
+		this.renderPrograms.push(handle);
+		return handle;
+	}
+
+	/** Pure linking phase: no GPUDevice and no allocations. */
 	link(options: {
 		autoPack?: boolean | undefined;
 		schema?: PopSchemaSettingsPartial | undefined;
@@ -119,14 +146,14 @@ export class Sandblaster<$ extends object = object> {
 		if (this.currentState === "destroyed") {
 			throw new Error("Cannot link a destroyed Sandblaster instance.");
 		}
-		const linker = new ComputeLinker(this.scope, this.aliases, {
+		const linker = new ShaderLinker(this.scope, this.aliases, {
 			schema: {
 				...this.options.schema,
 				...options.schema,
 			},
 			...(options.autoPack !== undefined ? { autoPack: options.autoPack } : {}),
 		});
-		this.lastLink = linker.link(this.programs);
+		this.lastLink = linker.link(this.computePrograms, this.renderPrograms);
 		return this.lastLink;
 	}
 
@@ -155,7 +182,10 @@ export class Sandblaster<$ extends object = object> {
 			);
 			this.gpuDevice = device;
 			device.addEventListener?.("uncapturederror", (event: any) => {
-				console.error("[Sandblaster] WebGPU validation error:", event.error?.message ?? event.error);
+				console.error(
+					"[Sandblaster] WebGPU validation error:",
+					event.error?.message ?? event.error,
+				);
 			});
 
 			const globalPlan = this.buildGlobalBufferPlan({
@@ -174,14 +204,19 @@ export class Sandblaster<$ extends object = object> {
 			}
 
 			for (const linked of link.programs) {
-				await this.compileComputeProgram(device, linked);
+				if (linked.kind === "compute") {
+					await this.compileComputeProgram(device, linked);
+				} else {
+					await this.compileRenderProgram(device, linked);
+				}
 			}
 
 			this.currentState = "ready";
 			return this;
 		} catch (error) {
 			for (const resource of createdResources) resource._destroy();
-			for (const program of this.programs) program._destroy();
+			for (const program of this.computePrograms) program._destroy();
+			for (const program of this.renderPrograms) program._destroy();
 			this.gpuDevice = undefined;
 			this.currentState = "defining";
 			throw error;
@@ -216,9 +251,54 @@ export class Sandblaster<$ extends object = object> {
 		device.queue.submit([encoder.finish()]);
 	}
 
+	/**
+	 * Encode one command buffer. Render passes are exposed as encoder.render(),
+	 * while untouched operations remain available through encoder.gpu.
+	 */
+	submit(
+		callback: (encoder: SandblasterCommandEncoder) => void,
+		descriptor: GPUCommandEncoderDescriptor = {},
+	): void {
+		this.assertReady("submit commands");
+		const device = this.device;
+		const gpu = device.createCommandEncoder(descriptor);
+		const encoder: SandblasterCommandEncoder = {
+			gpu,
+			render: (passDescriptor, passCallback) => {
+				const pass = gpu.beginRenderPass(passDescriptor);
+				const runner: RenderPassRunner = {
+					gpu: pass,
+					setPipeline: (rawProgram: AnyRenderHandle) => {
+						const program = rawProgram as RenderHandleImpl<any, any, any, any, any>;
+						pass.setPipeline(program.pipeline);
+						for (const [group, bindGroup] of program._getBindGroups()) {
+							pass.setBindGroup(group, bindGroup);
+						}
+					},
+					setVertexBuffer: (slot, buffer, offset, size) =>
+						pass.setVertexBuffer(slot, buffer, offset, size),
+					setIndexBuffer: (buffer, indexFormat, offset, size) =>
+						pass.setIndexBuffer(buffer, indexFormat, offset, size),
+					draw: (vertexCount, instanceCount, firstVertex, firstInstance) =>
+						pass.draw(vertexCount, instanceCount, firstVertex, firstInstance),
+					drawIndexed: (indexCount, instanceCount, firstIndex, baseVertex, firstInstance) =>
+						pass.drawIndexed(indexCount, instanceCount, firstIndex, baseVertex, firstInstance),
+					drawIndirect: (buffer, offset) => pass.drawIndirect(buffer, offset),
+					drawIndexedIndirect: (buffer, offset) =>
+						pass.drawIndexedIndirect(buffer, offset),
+				};
+				passCallback(runner);
+				pass.end();
+			},
+		};
+		callback(encoder);
+		device.queue.submit([gpu.finish()]);
+	}
+
 	destroy(): void {
 		if (this.currentState === "destroyed") return;
-		for (const program of this.programs) program._destroy();
+		for (const program of this.computePrograms) program._destroy();
+		for (const program of this.renderPrograms) program._destroy();
 		for (const resource of this.resources) resource._destroy();
 		this.gpuDevice = undefined;
 		this.emptyBindGroupLayout = undefined;
@@ -390,40 +470,37 @@ export class Sandblaster<$ extends object = object> {
 		}
 	}
 
-	private async compileComputeProgram(
-		device: GPUDevice,
-		linked: SandblasterLinkResult["programs"][number],
-	): Promise<void> {
-		const handle = linked.handle as ComputeHandleImpl<any, any>;
-		const [wgX, wgY, wgZ] = linked.manifest.workgroupSize;
-		if (wgX > device.limits.maxComputeWorkgroupSizeX
-			|| wgY > device.limits.maxComputeWorkgroupSizeY
-			|| wgZ > device.limits.maxComputeWorkgroupSizeZ
-			|| wgX * wgY * wgZ > device.limits.maxComputeInvocationsPerWorkgroup) {
-			throw new Error(
-				`Workgroup size [${wgX}, ${wgY}, ${wgZ}] exceeds device limits.`,
-			);
-		}
+	private validateProgramGroups(device: GPUDevice, linked: LinkedProgram): void {
 		if (linked.manifest.groups.some((group) => group >= device.limits.maxBindGroups)) {
 			throw new Error(
 				`Program '${linked.manifest.label}' uses a bind group outside maxBindGroups=${device.limits.maxBindGroups}.`,
 			);
 		}
+		const counts = new Map<number, number>();
+		for (const binding of linked.manifest.bindings) {
+			counts.set(binding.group, (counts.get(binding.group) ?? 0) + 1);
+		}
+		for (const [group, count] of counts) {
+			if (count > device.limits.maxBindingsPerBindGroup) {
+				throw new Error(
+					`Group ${group} has ${count} bindings, exceeding maxBindingsPerBindGroup=${device.limits.maxBindingsPerBindGroup}.`,
+				);
+			}
+	}
+	}
+
+	private async createProgramBindings(
+		device: GPUDevice,
+		linked: LinkedProgram,
+		entryPoints: readonly string[],
+	): Promise<CompiledProgramBindings> {
+		this.validateProgramGroups(device, linked);
 		const bindingsByGroup = new Map<number, LinkedBindingManifest[]>();
 		for (const binding of linked.manifest.bindings) {
 			const group = bindingsByGroup.get(binding.group) ?? [];
 			group.push(binding);
 			bindingsByGroup.set(binding.group, group);
 		}
-
-		for (const [group, bindings] of bindingsByGroup) {
-			if (bindings.length > device.limits.maxBindingsPerBindGroup) {
-				throw new Error(
-					`Group ${group} has ${bindings.length} bindings, exceeding maxBindingsPerBindGroup=${device.limits.maxBindingsPerBindGroup}.`,
-				);
-			}
-		}
-
 		const maxGroup = Math.max(-1, ...bindingsByGroup.keys());
 		const layouts: GPUBindGroupLayout[] = [];
 		const bindGroups = new Map<number, GPUBindGroup>();
@@ -437,7 +514,7 @@ export class Sandblaster<$ extends object = object> {
 				label: `${linked.manifest.label}-group-${groupIndex}`,
 				entries: groupBindings.map((binding) => ({
 					binding: binding.binding,
-					visibility: GPU_SHADER_STAGE.COMPUTE,
+					visibility: binding.visibility,
 					buffer: binding.buffer,
 				})),
 			});
@@ -469,10 +546,10 @@ export class Sandblaster<$ extends object = object> {
 		const module = device.createShaderModule({
 			label: linked.manifest.label,
 			code: linked.source,
-			compilationHints: [{
-				entryPoint: linked.manifest.entryPoint,
+			compilationHints: entryPoints.map((entryPoint) => ({
+				entryPoint,
 				layout: pipelineLayout,
-			}],
+			})),
 		});
 		const compilationInfo = await module.getCompilationInfo();
 		const errors = compilationInfo.messages.filter((message) => message.type === "error");
@@ -484,20 +561,88 @@ export class Sandblaster<$ extends object = object> {
 				`WGSL compilation failed for '${linked.manifest.label}':\n${details}\n\n${linked.source}`,
 			);
 		}
+		return { pipelineLayout, bindGroups, module };
+	}
+
+	private async compileComputeProgram(
+		device: GPUDevice,
+		linked: Extract<LinkedProgram, { kind: "compute" }>,
+	): Promise<void> {
+		const handle = linked.handle as ComputeHandleImpl<any, any>;
+		const [wgX, wgY, wgZ] = linked.manifest.workgroupSize;
+		if (wgX > device.limits.maxComputeWorkgroupSizeX
+			|| wgY > device.limits.maxComputeWorkgroupSizeY
+			|| wgZ > device.limits.maxComputeWorkgroupSizeZ
+			|| wgX * wgY * wgZ > device.limits.maxComputeInvocationsPerWorkgroup) {
+			throw new Error(
+				`Workgroup size [${wgX}, ${wgY}, ${wgZ}] exceeds device limits.`,
+			);
+		}
+		const compiled = await this.createProgramBindings(
+			device,
+			linked,
+			[linked.manifest.entryPoint],
+		);
 		const pipeline = await device.createComputePipelineAsync({
-			layout: pipelineLayout,
+			layout: compiled.pipelineLayout,
 			...(handle.descriptor.label !== undefined
 				? { label: handle.descriptor.label }
 				: {}),
 			compute: {
-				module,
+				module: compiled.module,
 				entryPoint: linked.manifest.entryPoint,
 				...(handle.descriptor.compute.constants !== undefined
 					? { constants: handle.descriptor.compute.constants }
 					: {}),
 			},
 		});
-		handle._compile(pipeline, bindGroups);
+		handle._compile(pipeline, compiled.bindGroups);
+	}
+
+	private async compileRenderProgram(
+		device: GPUDevice,
+		linked: Extract<LinkedProgram, { kind: "render" }>,
+	): Promise<void> {
+		const handle = linked.handle as RenderHandleImpl<any, any, any, any, any>;
+		const entryPoints = [
+			linked.manifest.vertex.entryPoint,
+			...(linked.manifest.fragment ? [linked.manifest.fragment.entryPoint] : []),
+		];
+		const compiled = await this.createProgramBindings(device, linked, entryPoints);
+		const descriptor = handle.descriptor;
+		const pipeline = await device.createRenderPipelineAsync({
+			layout: compiled.pipelineLayout,
+			...(descriptor.label !== undefined ? { label: descriptor.label } : {}),
+			vertex: {
+				module: compiled.module,
+				entryPoint: linked.manifest.vertex.entryPoint,
+				...(descriptor.vertex.constants !== undefined
+					? { constants: descriptor.vertex.constants }
+					: {}),
+				...(descriptor.vertex.buffers !== undefined
+					? { buffers: descriptor.vertex.buffers }
+					: {}),
+			},
+			...(descriptor.fragment && linked.manifest.fragment
+				? {
+					fragment: {
+						module: compiled.module,
+						entryPoint: linked.manifest.fragment.entryPoint,
+						targets: descriptor.fragment.targets,
+						...(descriptor.fragment.constants !== undefined
+							? { constants: descriptor.fragment.constants }
+							: {}),
+					},
+				} : {}),
+			...(descriptor.primitive !== undefined ? { primitive: descriptor.primitive } : {}),
+			...(descriptor.depthStencil !== undefined
+				? { depthStencil: descriptor.depthStencil }
+				: {}),
+			...(descriptor.multisample !== undefined
+				? { multisample: descriptor.multisample }
+				: {}),
+		});
+		handle._compile(pipeline, compiled.bindGroups);
 	}
 
 	private getEmptyBindGroupLayout(device: GPUDevice): GPUBindGroupLayout {

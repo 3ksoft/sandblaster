@@ -5,7 +5,10 @@ export interface FakeDeviceLog {
 	bindGroups: GPUBindGroupDescriptor[];
 	shaders: GPUShaderModuleDescriptor[];
 	pipelines: GPUComputePipelineDescriptor[];
+	renderPipelines: GPURenderPipelineDescriptor[];
+	renderPasses: GPURenderPassDescriptor[];
 	dispatches: number[][];
+	draws: number[][];
 	submits: number;
 }
 
@@ -17,7 +20,10 @@ export function createFakeDevice(): { device: GPUDevice; log: FakeDeviceLog } {
 		bindGroups: [],
 		shaders: [],
 		pipelines: [],
+		renderPipelines: [],
+		renderPasses: [],
 		dispatches: [],
+		draws: [],
 		submits: 0,
 	};
 	const queue = {
@@ -72,6 +78,10 @@ export function createFakeDevice(): { device: GPUDevice; log: FakeDeviceLog } {
 			log.pipelines.push(descriptor);
 			return { label: descriptor.label ?? "" } as GPUComputePipeline;
 		},
+		async createRenderPipelineAsync(descriptor: GPURenderPipelineDescriptor) {
+			log.renderPipelines.push(descriptor);
+			return { label: descriptor.label ?? "" } as GPURenderPipeline;
+		},
 		createCommandEncoder() {
 			return {
 				beginComputePass() {
@@ -82,6 +92,24 @@ export function createFakeDevice(): { device: GPUDevice; log: FakeDeviceLog } {
 							log.dispatches.push([x, y, z]);
 						},
 						dispatchWorkgroupsIndirect() {},
+						end() {},
+					};
+				},
+				beginRenderPass(descriptor: GPURenderPassDescriptor) {
+					log.renderPasses.push(descriptor);
+					return {
+						setPipeline() {},
+						setBindGroup() {},
+						setVertexBuffer() {},
+						setIndexBuffer() {},
+						draw(vertexCount: number, instanceCount = 1, firstVertex = 0, firstInstance = 0) {
+							log.draws.push([vertexCount, instanceCount, firstVertex, firstInstance]);
+						},
+						drawIndexed(indexCount: number, instanceCount = 1, firstIndex = 0, baseVertex = 0, firstInstance = 0) {
+							log.draws.push([indexCount, instanceCount, firstIndex, baseVertex, firstInstance]);
+						},
+						drawIndirect() {},
+						drawIndexedIndirect() {},
 						end() {},
 					};
 				},

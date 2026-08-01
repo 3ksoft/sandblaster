@@ -97,21 +97,59 @@ export function resolveNamedType(
 	);
 }
 
-export interface ShaderParam {
+export type ShaderStage = "compute" | "vertex" | "fragment";
+export type ShaderDirection = "input" | "output";
+
+export interface ShaderInterfaceField {
 	name: string;
-	builtin: string;
+	attribute: string;
 	wgslType: string;
+	builtin?: string;
+	location?: number;
 }
 
-const COMPUTE_BUILTIN_TYPES: Record<string, string> = {
+const BUILTIN_TYPES: Record<string, string> = {
 	global_invocation_id: "vec3u",
 	local_invocation_id: "vec3u",
 	local_invocation_index: "u32",
 	workgroup_id: "vec3u",
 	num_workgroups: "vec3u",
+	vertex_index: "u32",
+	instance_index: "u32",
+	position: "vec4f",
+	front_facing: "bool",
+	frag_depth: "f32",
+	sample_index: "u32",
+	sample_mask: "u32",
+	primitive_index: "u32",
 };
 
-const COMPUTE_BUILTINS = new Set(Object.keys(COMPUTE_BUILTIN_TYPES));
+const LEGAL_BUILTINS: Record<ShaderStage, Record<ShaderDirection, ReadonlySet<string>>> = {
+	compute: {
+		input: new Set([
+			"global_invocation_id",
+			"local_invocation_id",
+			"local_invocation_index",
+			"workgroup_id",
+			"num_workgroups",
+		]),
+		output: new Set(),
+	},
+	vertex: {
+		input: new Set(["vertex_index", "instance_index"]),
+		output: new Set(["position"]),
+	},
+	fragment: {
+		input: new Set([
+			"position",
+			"front_facing",
+			"sample_index",
+			"sample_mask",
+			"primitive_index",
+		]),
+		output: new Set(["frag_depth", "sample_mask"]),
+	},
+};
 
 function findRootMeta(node: any): Record<string, unknown> {
 	return (
@@ -123,8 +161,7 @@ function findRootMeta(node: any): Record<string, unknown> {
 	);
 }
 
-function readBuiltin(node: any): string | null {
-	const meta = findRootMeta(node);
+function readBuiltin(meta: Record<string, unknown>): string | null {
 	if (typeof meta.shaderBuiltin === "string") return meta.shaderBuiltin;
 	if (typeof meta.description === "string") {
 		const match = /^@builtin\(([^)]+)\)$/.exec(meta.description.trim());
@@ -133,35 +170,115 @@ function readBuiltin(node: any): string | null {
 	return null;
 }
 
-/** Read the top-level fields of a parsed ArkType object as shader arguments. */
-export function readComputeParams(params: ArkType | undefined): ShaderParam[] {
-	if (!params) return [];
-	const root = (params as any).internal;
+function readLocation(meta: Record<string, unknown>): number | null {
+	if (typeof meta.shaderLocation === "number") return meta.shaderLocation;
+	if (typeof meta.description === "string") {
+		const match = /^@location\((\d+)\)$/.exec(meta.description.trim());
+		if (match) return Number(match[1]);
+	}
+	return null;
+}
+
+function readShaderType(meta: Record<string, unknown>): string | null {
+	if (typeof meta.shaderType === "string") return meta.shaderType;
+	if (typeof meta.category === "string" && meta.category.startsWith("shader-type:")) {
+		return meta.category.slice("shader-type:".length);
+	}
+	return null;
+}
+
+function readObjectProps(type: ArkType, context: string): Record<string, any> {
+	const root = (type as any).internal;
 	const structure = root?.structure ?? root?.inner?.structure;
 	const props = structure?.propsByKey;
 	if (!props || typeof props !== "object") {
-		throw new Error("Compute params must be an object Type created by engine.type({...}).");
+		throw new Error(`${context} must be an object Type created by engine.type({...}) or engine.type(name).`);
+	}
+	return props as Record<string, any>;
+}
+
+/** Read top-level fields of a parsed ArkType object as a shader stage interface. */
+export function readShaderInterface(
+	type: ArkType | undefined,
+	stage: ShaderStage,
+	direction: ShaderDirection,
+	context: string,
+): ShaderInterfaceField[] {
+	if (!type) return [];
+	const props = readObjectProps(type, context);
+	const result: ShaderInterfaceField[] = [];
+	const usedBuiltins = new Set<string>();
+	const usedLocations = new Set<number>();
+
+	for (const [name, prop] of Object.entries(props)) {
+		const value = prop?.inner?.value ?? prop?.value ?? prop?.inner;
+		const meta = findRootMeta(value);
+		const builtin = readBuiltin(meta);
+		const location = readLocation(meta);
+
+		if (builtin !== null && location !== null) {
+			throw new Error(`${context} field '${name}' cannot be both a builtin and a location.`);
+		}
+
+		if (builtin !== null) {
+			if (!LEGAL_BUILTINS[stage][direction].has(builtin)) {
+				throw new Error(
+					`Builtin '${builtin}' is not valid for ${stage} ${direction}.`,
+				);
+			}
+			if (usedBuiltins.has(builtin)) {
+				throw new Error(`${context} contains duplicate builtin '${builtin}'.`);
+			}
+			usedBuiltins.add(builtin);
+			const wgslType = readShaderType(meta) ?? BUILTIN_TYPES[builtin];
+			if (!wgslType) {
+				throw new Error(`${context} builtin '${builtin}' is missing its WGSL value type.`);
+			}
+			result.push({
+				name,
+				builtin,
+				attribute: `@builtin(${builtin})`,
+				wgslType,
+			});
+			continue;
+		}
+
+		if (location !== null) {
+			if (stage === "compute") {
+				throw new Error(`@location(${location}) is not valid for a compute entry point.`);
+			}
+			if (!Number.isInteger(location) || location < 0) {
+				throw new Error(`${context} field '${name}' has invalid shader location ${location}.`);
+			}
+			if (usedLocations.has(location)) {
+				throw new Error(`${context} contains duplicate @location(${location}).`);
+			}
+			usedLocations.add(location);
+			const wgslType = readShaderType(meta);
+			if (!wgslType) {
+				throw new Error(
+					`${context} field '${name}' is missing shader value type metadata for @location(${location}).`,
+				);
+			}
+			result.push({
+				name,
+				location,
+				attribute: `@location(${location})`,
+				wgslType,
+			});
+			continue;
+		}
+
+		if (stage === "compute") {
+			throw new Error(`Compute parameter '${name}' is missing shader builtin metadata.`);
+		}
+		throw new Error(`${context} field '${name}' is missing shader builtin or location metadata.`);
 	}
 
-	const result: ShaderParam[] = [];
-	for (const [name, prop] of Object.entries(props as Record<string, any>)) {
-		const value = prop?.inner?.value ?? prop?.value ?? prop?.inner;
-		const builtin = readBuiltin(value);
-		if (!builtin) {
-			throw new Error(
-				`Compute parameter '${name}' is missing shader builtin metadata.`,
-			);
-		}
-		if (!COMPUTE_BUILTINS.has(builtin)) {
-			throw new Error(
-				`Builtin '${builtin}' is not valid for a compute entry point.`,
-			);
-		}
-		result.push({
-			name,
-			builtin,
-			wgslType: COMPUTE_BUILTIN_TYPES[builtin]!,
-		});
-	}
 	return result;
+}
+
+/** Compatibility helper for the compute linker. */
+export function readComputeParams(params: ArkType | undefined): ShaderInterfaceField[] {
+	return readShaderInterface(params, "compute", "input", "Compute params");
 }
