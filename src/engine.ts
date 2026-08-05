@@ -1,7 +1,7 @@
 import {
 	createRuntimeCodec,
+	createInterpretedCodec,
 	SchemaAnalyzer,
-	type RuntimeCodecSuite,
 } from "@schema-pop/core";
 import type {
 	LayoutPlan,
@@ -40,7 +40,12 @@ import type {
 
 interface GlobalBufferPlan {
 	plan: LayoutPlan;
-	codecs: RuntimeCodecSuite;
+	codecs: {
+		get<T = any>(typeName: string): {
+			deserialize(view: DataView, offset?: number, outObj?: unknown): T;
+			serialize(value: T, view: DataView, offset?: number): void;
+		};
+	};
 	byName: Map<string, TypePlan>;
 }
 
@@ -106,7 +111,7 @@ export class Sandblaster<$ extends object = object> {
 	}
 
 	compute<
-		const P extends ArkType<$> | undefined = undefined,
+		const P extends ArkType | undefined = undefined,
 		const R extends ShaderResources = {},
 	>(
 		descriptor: SandblasterComputePipelineDescriptor<P, R>,
@@ -121,10 +126,10 @@ export class Sandblaster<$ extends object = object> {
 	}
 
 	render<
-		const VP extends ArkType<$> | undefined = undefined,
-		const VO extends ArkType<$> | undefined = undefined,
-		const FP extends ArkType<$> | undefined = undefined,
-		const FO extends ArkType<$> | undefined = undefined,
+		const VP extends ArkType | undefined = undefined,
+		const VO extends ArkType | undefined = undefined,
+		const FP extends ArkType | undefined = undefined,
+		const FO extends ArkType | undefined = undefined,
 		const R extends ShaderResources = {},
 	>(
 		descriptor: SandblasterRenderPipelineDescriptor<VP, VO, FP, FO, R>,
@@ -167,6 +172,7 @@ export class Sandblaster<$ extends object = object> {
 			device: suppliedDevice,
 			autoPack,
 			schema,
+			codec,
 			...deviceDescriptor
 		} = descriptor;
 
@@ -191,6 +197,7 @@ export class Sandblaster<$ extends object = object> {
 			const globalPlan = this.buildGlobalBufferPlan({
 				...(autoPack !== undefined ? { autoPack } : {}),
 				...(schema !== undefined ? { schema } : {}),
+				...(codec !== undefined ? { codec } : {}),
 			});
 			const usageByResource = this.collectBufferUsages(link);
 			for (const resource of this.resources) {
@@ -368,6 +375,7 @@ export class Sandblaster<$ extends object = object> {
 	private buildGlobalBufferPlan(options: {
 		autoPack?: boolean | undefined;
 		schema?: PopSchemaSettingsPartial | undefined;
+		codec?: "jit" | "interpreted" | undefined;
 	}): GlobalBufferPlan | null {
 		const roots = [...new Set(
 			this.resources.map((resource) => resolveNamedType(resource.type, this.aliases)),
@@ -381,9 +389,12 @@ export class Sandblaster<$ extends object = object> {
 			mode: "binary",
 			autoPack: options.autoPack ?? options.schema?.autoPack ?? this.options.schema?.autoPack ?? false,
 		});
+		const codecMode = options.codec ?? this.options.codec ?? "jit";
 		return {
 			plan,
-			codecs: createRuntimeCodec(plan),
+			codecs: codecMode === "interpreted"
+				? createInterpretedCodec(plan)
+				: createRuntimeCodec(plan),
 			byName: new Map(plan.types.map((type) => [type.name, type])),
 		};
 	}

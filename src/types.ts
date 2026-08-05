@@ -3,6 +3,8 @@ import type { Type } from "arktype";
 
 export type ArkType<$ = any> = Type<any, $>;
 
+export type SandblasterCodecMode = "jit" | "interpreted";
+
 export type SandblasterState =
 	| "defining"
 	| "compiling"
@@ -19,6 +21,8 @@ export type WorkgroupSize =
 
 export interface SandblasterOptions extends GPUObjectDescriptorBase {
 	schema?: PopSchemaSettingsPartial;
+	/** Runtime buffer codec. JIT is faster; interpreted works with strict CSP. */
+	codec?: SandblasterCodecMode;
 }
 
 export type SandblasterBufferDescriptor<T extends ArkType> = Omit<
@@ -70,6 +74,8 @@ export type ExplicitBufferResourceUse<
 	group?: GPUIndex32;
 	/** GPUBindGroupLayoutEntry.buffer. Defaults to writable storage. */
 	buffer?: GPUBufferBindingLayout;
+	/** WGSL view of the record. Packed uses codec words; native uses the schema struct. */
+	representation?: "packed" | "native";
 };
 
 export type BufferResourceUse<
@@ -92,6 +98,12 @@ export type SandblasterComputePipelineDescriptor<
 	R extends ShaderResources,
 > = Omit<GPUComputePipelineDescriptor, "layout" | "compute"> & {
 	resources?: R;
+	/** Additional schema types referenced by shader code or includes. */
+	types?: readonly ArkType[];
+	/** Additional schema types requiring generated WGSL pack/unpack helpers. */
+	codecs?: readonly ArkType[];
+	/** Shared WGSL declarations inserted before the generated entry point. */
+	includes?: readonly string[];
 	compute: SandblasterComputeStage<P>;
 };
 
@@ -137,6 +149,10 @@ export type SandblasterRenderPipelineDescriptor<
 	R extends ShaderResources,
 > = Omit<GPURenderPipelineDescriptor, "layout" | "vertex" | "fragment"> & {
 	resources?: R;
+	/** Additional schema types referenced by shader code. */
+	types?: readonly ArkType[];
+	/** Additional schema types requiring generated WGSL pack/unpack helpers. */
+	codecs?: readonly ArkType[];
 	vertex: SandblasterVertexStage<VP, VO>;
 	fragment?: SandblasterFragmentStage<FP, FO>;
 };
@@ -164,6 +180,7 @@ export interface SandblasterCompileDescriptor extends GPUDeviceDescriptor {
 	device?: GPUDevice;
 	autoPack?: boolean;
 	schema?: PopSchemaSettingsPartial;
+	codec?: SandblasterCodecMode;
 }
 
 export interface LinkedBindingManifest {
@@ -175,6 +192,7 @@ export interface LinkedBindingManifest {
 	buffer: GPUBufferBindingLayout;
 	resourceBinding?: Omit<GPUBufferBinding, "buffer">;
 	wgslType: string;
+	representation: "packed" | "native";
 	visibility: GPUShaderStageFlags;
 }
 

@@ -1,5 +1,7 @@
 export { Sandblaster } from "./engine";
 export { sandblaster, shaderLocation } from "./scope";
+export { parseComputeShader } from "./wgsl";
+export type { ParsedComputeShader } from "./wgsl";
 export type {
 	AnyBufferResource,
 	AnyComputeHandle,
@@ -24,6 +26,7 @@ export type {
 	SandblasterBufferDescriptor,
 	SandblasterCommandEncoder,
 	SandblasterCompileDescriptor,
+	SandblasterCodecMode,
 	SandblasterComputePipelineDescriptor,
 	SandblasterComputeStage,
 	SandblasterFragmentStage,

@@ -46,6 +46,7 @@ interface NormalizedUse {
 	buffer: GPUBufferBindingLayout;
 	resourceBinding?: Omit<GPUBufferBinding, "buffer">;
 	typeName: string;
+	representation: "packed" | "native";
 }
 
 const WGSL_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -139,6 +140,7 @@ function normalizeResourceUse(
 		resource,
 		group,
 		buffer,
+		representation: explicit?.representation ?? "packed",
 		...((explicit?.offset !== undefined || explicit?.size !== undefined)
 			? {
 				resourceBinding: {
@@ -180,7 +182,9 @@ function emitResourceDeclarations(
 		if (!typePlan) {
 			throw new Error(`Type '${use.typeName}' was not emitted into the shader plan.`);
 		}
-		const itemType = getStorageItemType(typePlan, types);
+		const itemType = use.representation === "native"
+			? typePlan.name
+			: getStorageItemType(typePlan, types);
 		const count = use.resource.descriptor.count ?? 1;
 		const wgslType = count === 1 ? itemType : `array<${itemType}>`;
 		const access = use.buffer.type === "read-only-storage" ? "read" : "read_write";
@@ -199,7 +203,9 @@ function buildBindingManifest(
 	return uses.map((use) => {
 		const typePlan = types.get(use.typeName);
 		if (!typePlan) throw new Error(`Missing TypePlan for '${use.typeName}'.`);
-		const itemType = getStorageItemType(typePlan, types);
+		const itemType = use.representation === "native"
+			? typePlan.name
+			: getStorageItemType(typePlan, types);
 		const count = use.resource.descriptor.count ?? 1;
 		return {
 			name: use.name,
@@ -210,6 +216,7 @@ function buildBindingManifest(
 			buffer: use.buffer,
 			...(use.resourceBinding ? { resourceBinding: use.resourceBinding } : {}),
 			wgslType: count === 1 ? itemType : `array<${itemType}>`,
+			representation: use.representation,
 			visibility,
 		};
 	});
@@ -308,15 +315,46 @@ export class ShaderLinker {
 
 	private buildPlan(typeRoots: string[], label: string): LayoutPlan | null {
 		if (typeRoots.length === 0) return null;
-		const module = (this.scope as any).export(...typeRoots);
-		const { plan } = new SchemaAnalyzer().analyze(module, {
+		// ArkType's selective export does not retain every named dependency. Analyze
+		// the complete vocabulary first, then retain the transitive TypePlan closure.
+		const module = (this.scope as any).export();
+		const result = new SchemaAnalyzer().analyze(module, {
 			...this.options.schema,
 			schemaName: this.options.schema?.schemaName ?? label,
 			layout: "std430",
 			mode: "binary",
 			autoPack: this.options.autoPack ?? this.options.schema?.autoPack ?? false,
 		});
-		return plan;
+		if (result.errors?.length) {
+			throw new Error(`Schema analysis failed for '${label}': ${result.errors.join("; ")}`);
+		}
+		const plan = result.plan;
+		const byName = new Map(plan.types.map((type) => [type.name, type]));
+		const selected = new Set<string>();
+		const visitValue = (value: unknown): void => {
+			if (!value || typeof value !== "object") return;
+			if (Array.isArray(value)) {
+				for (const item of value) visitValue(item);
+				return;
+			}
+			const record = value as Record<string, unknown>;
+			if (record.kind === "reference" && typeof record.name === "string") {
+				visitType(record.name);
+			}
+			for (const child of Object.values(record)) visitValue(child);
+		};
+		const visitType = (name: string): void => {
+			if (selected.has(name)) return;
+			const type = byName.get(name);
+			if (!type) throw new Error(`Schema type '${name}' was not found while linking '${label}'.`);
+			selected.add(name);
+			visitValue(type);
+		};
+		for (const root of typeRoots) visitType(root);
+		return {
+			...plan,
+			types: plan.types.filter((type) => selected.has(type.name)),
+		};
 	}
 
 	private linkComputeProgram(
@@ -324,10 +362,25 @@ export class ShaderLinker {
 	): LinkedComputeProgram {
 		const descriptor = handle.descriptor;
 		const uses = normalizeResources(descriptor.resources ?? {}, this.aliases);
-		const typeRoots = [...new Set(uses.map((use) => use.typeName))];
+		const typeRoots = [...new Set([
+			...uses.map((use) => use.typeName),
+			...(descriptor.types ?? []).map((type) => resolveNamedType(type, this.aliases)),
+		])];
 		const label = descriptor.label ?? `compute-${handle.id}`;
 		const plan = this.buildPlan(typeRoots, label);
-		const typesSource = plan ? exportPlan(plan, "wgsl") : "";
+		const packedRoots = [...new Set(
+			[
+				...uses.filter((use) => use.representation === "packed").map((use) => use.typeName),
+				...(descriptor.codecs ?? []).map((type) => resolveNamedType(type, this.aliases)),
+			],
+		)];
+		const helperPlan = this.buildPlan(packedRoots, `${label}-helpers`);
+		const typesSource = plan
+			? exportPlan(plan, "wgsl", { outputStyle: "types" })
+			: "";
+		const helpersSource = helperPlan
+			? exportPlan(helperPlan, "wgsl", { outputStyle: "helpers" })
+			: "";
 		const declarations = emitResourceDeclarations(uses, plan);
 		const params = readComputeParams(descriptor.compute.params);
 		const paramsSource = emitParams(params);
@@ -337,7 +390,9 @@ export class ShaderLinker {
 		const source = [
 			"// Generated by Sandblaster",
 			typesSource.trim(),
+			helpersSource.trim(),
 			declarations,
+			...(descriptor.includes ?? []),
 			"@compute",
 			`@workgroup_size(${x}, ${y}, ${z})`,
 			`fn ${entryPoint}(${paramsSource ? `\n${paramsSource}\n` : ""}) {`,
@@ -363,10 +418,25 @@ export class ShaderLinker {
 	): LinkedRenderProgram {
 		const descriptor = handle.descriptor;
 		const uses = normalizeResources(descriptor.resources ?? {}, this.aliases);
-		const typeRoots = [...new Set(uses.map((use) => use.typeName))];
+		const typeRoots = [...new Set([
+			...uses.map((use) => use.typeName),
+			...(descriptor.types ?? []).map((type) => resolveNamedType(type, this.aliases)),
+		])];
 		const label = descriptor.label ?? `render-${handle.id}`;
 		const plan = this.buildPlan(typeRoots, label);
-		const typesSource = plan ? exportPlan(plan, "wgsl") : "";
+		const packedRoots = [...new Set(
+			[
+				...uses.filter((use) => use.representation === "packed").map((use) => use.typeName),
+				...(descriptor.codecs ?? []).map((type) => resolveNamedType(type, this.aliases)),
+			],
+		)];
+		const helperPlan = this.buildPlan(packedRoots, `${label}-helpers`);
+		const typesSource = plan
+			? exportPlan(plan, "wgsl", { outputStyle: "types" })
+			: "";
+		const helpersSource = helperPlan
+			? exportPlan(helperPlan, "wgsl", { outputStyle: "helpers" })
+			: "";
 		const declarations = emitResourceDeclarations(uses, plan);
 
 		const vertexEntryPoint = descriptor.vertex.entryPoint ?? "vertexMain";
@@ -413,6 +483,7 @@ export class ShaderLinker {
 		const sourceParts = [
 			"// Generated by Sandblaster",
 			typesSource.trim(),
+			helpersSource.trim(),
 			declarations,
 			vertexOutputStruct ? emitOutputStruct(vertexOutputStruct, vertexReturns) : "",
 			fragmentOutputStruct ? emitOutputStruct(fragmentOutputStruct, fragmentReturns) : "",

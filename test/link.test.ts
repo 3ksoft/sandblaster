@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { scope } from "arktype";
-import { Sandblaster, sandblaster } from "../src";
+import { parseComputeShader, Sandblaster, sandblaster } from "../src";
 
 describe("Sandblaster linker", () => {
 	test("resolves engine.type(name) through the owning scope", () => {
@@ -74,5 +74,39 @@ describe("Sandblaster linker", () => {
 			},
 		});
 		expect(() => engine.link()).toThrow("missing shader builtin metadata");
+	});
+
+	test("places shared WGSL includes before the generated entry point", () => {
+		const $ = scope({
+			...sandblaster.import(),
+			Result: { value: "u32" },
+		});
+		const engine = Sandblaster.create($);
+		const result = engine.buffer(engine.type("Result"));
+		const compute = engine.compute({
+			resources: { result },
+			includes: ["const SCALE: u32 = 2u;", "fn scaled(v: u32) -> u32 { return v * SCALE; }"],
+			compute: {
+				workgroupSize: 1,
+				code: "result.value = scaled(1u);",
+			},
+		});
+
+		engine.link();
+		expect(compute.source.indexOf("const SCALE")).toBeLessThan(compute.source.indexOf("@compute"));
+		expect(compute.source).toContain("fn scaled(v: u32)");
+	});
+
+	test("adapts a complete legacy compute shader", () => {
+		const parsed = parseComputeShader(`
+fn helper(v: u32) -> u32 { return v + 1u; }
+@compute @workgroup_size(64)
+fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
+	if (id.x > 0u) { let value = helper(id.x); }
+}`);
+		expect(parsed.entryPoint).toBe("integrate");
+		expect(parsed.workgroupSize).toEqual([64, 1, 1]);
+		expect(parsed.include).toContain("fn helper");
+		expect(parsed.code).toContain("if (id.x > 0u)");
 	});
 });

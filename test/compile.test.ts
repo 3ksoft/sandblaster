@@ -4,6 +4,23 @@ import { Sandblaster, sandblaster } from "../src";
 import { createFakeDevice } from "./fakeDevice";
 
 describe("Sandblaster compile lifecycle", () => {
+	test("supports the strict-CSP interpreted runtime codec", async () => {
+		const $ = scope({
+			...sandblaster.import(),
+			Value: { n: "u32" },
+		});
+		const engine = Sandblaster.create($, { codec: "interpreted" });
+		const value = engine.buffer(engine.type("Value"), { value: { n: 7 } });
+		engine.compute({
+			resources: { value },
+			compute: { workgroupSize: 1, code: "" },
+		});
+		const { device } = createFakeDevice();
+
+		await engine.compile({ device });
+		expect(engine.state).toBe("ready");
+	});
+
 	test("materializes buffers, groups and compute pipelines", async () => {
 		const $ = scope({
 			...sandblaster.import(),

@@ -130,3 +130,23 @@ such as `out.position` and `out.color`.
 
 Render resources use the same buffer resource-use descriptors as compute.
 Their generated bind-group visibility is currently `VERTEX | FRAGMENT`.
+
+## API direction notes
+
+The Salina compatibility spike established three intended API directions:
+
+1. A `Sandblaster` instance should augment its owning ArkType scope with the
+   Sandblaster shader vocabulary. Calls such as
+   `engine.type({ id: "global_invocation_id" })` must work without constructing
+   a separate builtins scope. The temporary `$builtins` scope in the Salina
+   example is migration scaffolding, not the target API.
+2. Packed versus native WGSL representation belongs to the resource definition,
+   not an individual resource use. A use should describe pipeline-local access
+   semantics such as group and read-only versus writable storage. The current
+   `resourceUse.representation` field is an exploratory implementation and is
+   expected to move to `engine.buffer(...)`.
+3. Explicit `types` and `codecs` are useful escape hatches for dependencies that
+   cannot yet be inferred. In the target model, include objects will carry their
+   own schema-type and codec-helper dependencies, allowing the linker to collect
+   them transitively. The explicit fields should remain available for custom raw
+   WGSL and migration adapters.
