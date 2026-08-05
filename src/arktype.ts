@@ -97,6 +97,123 @@ export function resolveNamedType(
 	);
 }
 
+/**
+ * A schema root for surgical analysis. Named scope types pass through with
+ * their exported name; anonymous types (inline expressions such as
+ * `engine.type("u32[] == 1024")`) carry a synthesized identifier that is only
+ * used as the plan/WGSL key and is never user-visible.
+ */
+export interface SurgicalRoot {
+	name: string;
+	instance: unknown;
+}
+
+function namedReferencesOf(
+	type: unknown,
+	aliases: TypeAliasIndex,
+): string[] {
+	const out: string[] = [];
+	const visited = new Set<unknown>();
+	const visitValue = (value: unknown): void => {
+		// ArkType Types are callable functions, so accept functions too.
+		if (!value
+			|| (typeof value !== "object" && typeof value !== "function")
+			|| visited.has(value)) {
+			return;
+		}
+		visited.add(value);
+
+		// Direct named reference (the parsed field value is the canonical
+		// instance the scope resolved, so identity lookup hits).
+		try {
+			out.push(resolveNamedType(value as ArkType, aliases));
+			return;
+		} catch {
+			// Not a direct named reference: keep inspecting.
+		}
+
+		// Arrays of a named type: strip trailing "[]" suffixes and match the
+		// element expression against exported names (handles Vec3[], Vec3[][],
+		// ...). Fixed-length arrays carry an exact-length suffix
+		// ("GameObject[] == 16") that must be dropped before stripping "[]"
+		// so named element types still resolve.
+		const expression = (value as any).expression;
+		if (typeof expression === "string") {
+			let stripped = expression.replace(/^(.+\[\])\s*==\s*\d+$/, "$1");
+			while (stripped.endsWith("[]")) {
+				stripped = stripped.slice(0, -2);
+				const itemNames = aliases.byExpression.get(stripped);
+				if (itemNames) {
+					for (const itemName of itemNames) out.push(itemName);
+					return;
+				}
+			}
+		}
+
+		// Anonymous inline object: recurse into its parsed fields.
+		const internal = (value as any).internal;
+		const structure = internal?.structure ?? internal?.inner?.structure;
+		const props = structure?.propsByKey;
+		if (props && typeof props === "object") {
+			for (const prop of Object.values(props) as Record<string, any>[]) {
+				visitValue(prop?.inner?.value ?? prop?.value ?? prop?.inner);
+			}
+		}
+	};
+
+	const internal = (type as any)?.internal;
+	const structure = internal?.structure ?? internal?.inner?.structure;
+	const props = structure?.propsByKey;
+	if (props && typeof props === "object") {
+		for (const prop of Object.values(props) as Record<string, any>[]) {
+			visitValue(prop?.inner?.value ?? prop?.value ?? prop?.inner);
+		}
+	}
+	return out;
+}
+
+/**
+ * Build a minimal, isolated module for analysis containing only the transitive
+ * closure of `roots`.
+ *
+ * The SchemaAnalyzer resolves named references by matching a field's
+ * expression against the module's top-level types, so every referenced type
+ * must be present in the module for references to stay named (selective
+ * `scope.export(...roots)` inlines them, which the WGSL exporter flattens to
+ * u32). Unrelated app types (state schemas, DTOs, rich types like maps) never
+ * reach the analyzer, so they cannot break binary plan generation.
+ *
+ * Roots are supplied as resolved instances, so anonymous buffer types need no
+ * scope registration or naming; only their named dependencies are resolved
+ * through the scope.
+ */
+export function exportSurgicalScope(
+	roots: readonly SurgicalRoot[],
+	scope: Scope<any>,
+	aliases: TypeAliasIndex,
+): Record<string, unknown> {
+	const module: Record<string, unknown> = {};
+	const seen = new Set<string>();
+	const queue: SurgicalRoot[] = [];
+	for (const root of roots) {
+		if (seen.has(root.name)) continue;
+		seen.add(root.name);
+		module[root.name] = root.instance;
+		queue.push(root);
+	}
+	while (queue.length > 0) {
+		const root = queue.pop()!;
+		for (const refName of namedReferencesOf(root.instance, aliases)) {
+			if (seen.has(refName)) continue;
+			seen.add(refName);
+			const instance = (scope as any).resolve(refName);
+			module[refName] = instance;
+			queue.push({ name: refName, instance });
+		}
+	}
+	return module;
+}
+
 export type ShaderStage = "compute" | "vertex" | "fragment";
 export type ShaderDirection = "input" | "output";
 

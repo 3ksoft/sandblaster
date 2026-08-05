@@ -1,8 +1,7 @@
 export { Sandblaster } from "./engine";
 export { sandblaster, shaderLocation } from "./scope";
 export { parseComputeShader } from "./wgsl";
-export type { ParsedComputeShader } from "./wgsl";
-export type {
+export type { ParsedComputeShader } from "./wgsl";	export type {
 	AnyBufferResource,
 	AnyComputeHandle,
 	AnyRenderHandle,
@@ -11,21 +10,33 @@ export type {
 	BufferResource,
 	BufferResourceUse,
 	BufferWriteOptions,
+	CompileFailurePhase,
 	ComputeDispatch,
 	ComputeHandle,
 	ComputePassRunner,
 	ExplicitBufferResourceUse,
 	LinkedBindingManifest,
+	LinkedBufferArtifact,
+	LinkedComputePipelineState,
 	LinkedComputeProgram,
+	LinkedComputeProgramArtifact,
 	LinkedComputeProgramManifest,
 	LinkedProgram,
+	LinkedProgramArtifact,
+	LinkedRenderPipelineState,
 	LinkedRenderProgram,
+	LinkedRenderProgramArtifact,
 	LinkedRenderProgramManifest,
+	LinkedVertexBufferLayout,
+	ProgramCompileResult,
 	RenderHandle,
 	RenderPassRunner,
+	SandblasterArtifact,
 	SandblasterBufferDescriptor,
 	SandblasterCommandEncoder,
 	SandblasterCompileDescriptor,
+	SandblasterCompileResult,
+	SandblasterCompileStatus,
 	SandblasterCodecMode,
 	SandblasterComputePipelineDescriptor,
 	SandblasterComputeStage,
@@ -35,6 +46,7 @@ export type {
 	SandblasterRenderPipelineDescriptor,
 	SandblasterState,
 	SandblasterVertexStage,
+	ShaderDiagnostic,
 	ShaderResources,
 	WorkgroupSize,
 } from "./types";

@@ -1,0 +1,296 @@
+import { describe, expect, test } from "bun:test";
+import { scope } from "arktype";
+import { fromModule } from "@schema-pop/core";
+import { Sandblaster, sandblaster } from "../src";
+import { createFakeDevice } from "./fakeDevice";
+
+describe("Sandblaster surgical scopes", () => {
+	test("isolates shader types from rich app types that break full-vocabulary analysis", () => {
+		const $ = scope({
+			...sandblaster.import(),
+			Vec3: { x: "f32", y: "f32", z: "f32" },
+			Particle: { pos: "Vec3", vel: "Vec3", mass: "f32" },
+			// Rich types (maps) fail binary analysis; they must never reach
+			// the surgical scope of a shader that does not use them.
+			UiState: { kv: "Record<string, number>", name: "string" },
+		});
+		const engine = Sandblaster.create($);
+		const particle = engine.buffer(engine.type("Particle"));
+		const compute = engine.compute({
+			label: "surgical",
+			resources: { particle },
+			compute: { workgroupSize: 1, code: "" },
+		});
+
+		engine.link();
+		const source = compute.source;
+		expect(source).toContain("struct Vec3");
+		expect(source).toContain("struct Particle");
+		expect(source).toContain("pos: Vec3");
+		expect(source).toContain("vel: Vec3");
+		expect(source).not.toContain("UiState");
+		expect(source).not.toContain("Record");
+	});
+
+	test("declares packed resources as codec words and native resources as structs", () => {
+		const $ = scope({
+			...sandblaster.import(),
+			Vec3: { x: "f32", y: "f32", z: "f32" },
+			Particle: { pos: "Vec3", mass: "f32" },
+		});
+		const engine = Sandblaster.create($);
+		const native = engine.buffer(engine.type("Particle"), { representation: "native" });
+		const packed = engine.buffer(engine.type("Particle"), { representation: "packed" });
+		const compute = engine.compute({
+			label: "mixed",
+			resources: { native, packed },
+			compute: { workgroupSize: 1, code: "" },
+		});
+
+		engine.link();
+		const source = compute.source;
+		// Native use binds the schema struct directly.
+		expect(source).toContain("var<storage, read_write> native: Particle;");
+		// Packed use binds raw codec words.
+		expect(source).toMatch(/var<storage, read_write> packed: array<u32, \d+>;/);
+		// Bitpacked pack/unpack helpers are generated for the packed plan.
+		expect(source).toContain("fn pack_particle_to_words(");
+		expect(source).toContain("fn unpack_words_to_particle(");
+
+		const manifest = compute.manifest;
+		const bindings = [...manifest.bindings];
+		expect(bindings.find((b) => b.name === "native")!.representation).toBe("native");
+		expect(bindings.find((b) => b.name === "packed")!.representation).toBe("packed");
+		expect(manifest.typeRoots).toEqual(["Particle"]);
+	});
+
+	test("links a render shader whose scope also holds rich types", () => {
+		const $ = scope({
+			...sandblaster.import(),
+			Data: { value: "u32" },
+			UiState: { kv: "Record<string, number>" },
+		});
+		const engine = Sandblaster.create($);
+		const data = engine.buffer(engine.type("Data"), { representation: "native" });
+		const vertexParams = engine.type({ vertexIndex: "vertex_index" });
+		const vertexReturns = engine.type({ position: "builtin_position" });
+		const fragmentReturns = engine.type({ color: "location0_vec4f" });
+		const render = engine.render({
+			label: "surgical-render",
+			resources: { data: { resource: data, buffer: { type: "read-only-storage" } } },
+			vertex: {
+				params: vertexParams,
+				returns: vertexReturns,
+				code: "out.position = vec4f(0.0, 0.0, 0.0, 1.0);",
+			},
+			fragment: {
+				returns: fragmentReturns,
+				code: "out.color = vec4f(1.0);",
+				targets: [{ format: "bgra8unorm" }],
+			},
+		});
+
+		engine.link();
+		expect(render.source).toContain("var<storage, read> data: Data;");
+		expect(render.source).toContain("@vertex");
+		expect(render.source).toContain("@fragment");
+		expect(render.source).not.toContain("UiState");
+	});
+
+	test("links anonymous array buffers without any named scope type", () => {
+		const $ = scope({
+			...sandblaster.import(),
+		});
+		const engine = Sandblaster.create($);
+		const tokens = engine.buffer(engine.type("u32[] == 1024"), {
+			representation: "native",
+		});
+		const arena = engine.buffer(engine.type("f32[] == 256"));
+		const compute = engine.compute({
+			label: "anonymous-arrays",
+			resources: { tokens, arena },
+			compute: { workgroupSize: 1, code: "" },
+		});
+
+		engine.link();
+		const source = compute.source;
+		// Internal keys are synthesized; no scope registration happened.
+		expect(source).toContain("alias _buffer_0 = array<u32, 1024>;");
+		expect(source).toContain("var<storage, read_write> tokens: _buffer_0;");
+		expect(source).toContain("var<storage, read_write> arena:");
+		const manifest = compute.manifest;
+		expect(manifest.bindings.find((b) => b.name === "tokens")!.resourceType).toBe("_buffer_0");
+		expect(manifest.bindings.find((b) => b.name === "arena")!.resourceType).toBe("_buffer_1");
+	});
+
+	test("links an anonymous struct buffer and preserves named references via the closure", () => {
+		const $ = scope({
+			...sandblaster.import(),
+			Vec3: { x: "f32", y: "f32", z: "f32" },
+		});
+		const engine = Sandblaster.create($);
+		const data = engine.buffer(engine.type({ pos: "Vec3", mass: "f32" }), {
+			representation: "native",
+		});
+		const compute = engine.compute({
+			label: "anonymous-struct",
+			resources: { data },
+			compute: { workgroupSize: 1, code: "" },
+		});
+
+		engine.link();
+		const source = compute.source;
+		// Vec3 is pulled in through the instance closure, so the reference
+		// stays named instead of being flattened to u32.
+		expect(source).toContain("struct Vec3");
+		expect(source).toContain("pos: Vec3");
+		expect(compute.manifest.bindings[0]!.resourceType).toBe("_buffer_0");
+	});
+
+	test("compiles an engine mixing named and anonymous buffer types", async () => {
+		const $ = scope({
+			...sandblaster.import(),
+			Result: { sum: "f32" },
+		});
+		const engine = Sandblaster.create($);
+		const result = engine.buffer(engine.type("Result"), { representation: "native" });
+		const tokens = engine.buffer(engine.type("u32[] == 64"));
+		engine.compute({
+			label: "mixed-kinds",
+			resources: { result, tokens },
+			compute: { workgroupSize: 1, code: "" },
+		});
+		const { device, log } = createFakeDevice();
+
+		await engine.compile({ device });
+
+		expect(engine.state).toBe("ready");
+		expect(result.ready).toBe(true);
+		expect(tokens.ready).toBe(true);
+		expect(log.buffers).toHaveLength(2);
+		expect(log.shaders).toHaveLength(1);
+	});
+
+	test("defaults buffers to native; bitpacking is opt-in", () => {
+		const $ = scope({
+			...sandblaster.import(),
+			Particle: { pos: "vec3f", mass: "f32" },
+		});
+		const engine = Sandblaster.create($);
+		const data = engine.buffer(engine.type("Particle"));
+		const compute = engine.compute({
+			resources: { data },
+			compute: { workgroupSize: 1, code: "" },
+		});
+
+		engine.link();
+		expect(data.representation).toBe("native");
+		expect(compute.source).toContain("var<storage, read_write> data: Particle;");
+	});
+
+	test("compiles a packed struct with several small unsigned fields (bitOffset regression)", async () => {
+		const $ = scope({
+			...sandblaster.import(),
+			// Under autoPack these are bit-packed into 32-bit words at
+			// bitOffsets 0/8/16/24, which used to fail plan validation.
+			Bits: { a: "u8", b: "u8", c: "u8", d: "u8" },
+		});
+		const engine = Sandblaster.create($);
+		const bits = engine.buffer(engine.type("Bits"), {
+			representation: "packed",
+			value: { a: 1, b: 2, c: 3, d: 4 },
+		});
+		const compute = engine.compute({
+			resources: { bits },
+			compute: { workgroupSize: 1, code: "" },
+		});
+
+		engine.link();
+		expect(bits.representation).toBe("packed");
+		// The fourth u8 lands at bitOffset 24 inside the 32-bit word; the
+		// generated helpers and runtime codec must both handle it.
+		expect(compute.source).toContain("extractBits(raw[0u], 24u, 8u)");
+		expect(compute.source).toContain("insertBits(out[0u], u32(unpacked.d), 24u, 8u)");
+
+		const { device } = createFakeDevice();
+		await engine.compile({ device });
+		expect(engine.state).toBe("ready");
+		expect(bits.ready).toBe(true);
+	});
+
+	test("exposes the surgical scope on linked programs for downstream inspection", () => {
+		const $ = scope({
+			...sandblaster.import(),
+			OpParamsMode: "'none' | 'a' | 'b'",
+			OpParams: {
+				// Nested anonymous fixed-length array + defaulted fields, the
+				// shape whose nested array shares an ArkType expression with
+				// top-level anonymous buffers of different lengths.
+				reserved: ["u32[] == 48", "=", () => new Array(48).fill(0)],
+				inputOffset: "u32 = 0",
+				mode: "OpParamsMode = 'none'",
+			},
+		});
+		const engine = Sandblaster.create($);
+		const op = engine.buffer(engine.type("OpParams"), { label: "lfm2.op" });
+		const tokens = engine.buffer(engine.type("u32[] == 1152"), { label: "lfm2.tokens" });
+		const compute = engine.compute({
+			label: "lfm2",
+			resources: { op, tokens },
+			compute: { workgroupSize: 64, code: "" },
+		});
+
+		const { programs } = engine.link();
+		const program = programs.find((p) => p.manifest.label === "lfm2")!;
+		expect(program.kind).toBe("compute");
+		expect(program.label).toBe("lfm2");
+		expect(program.manifest.label).toBe(program.label);
+		expect(compute.source).toContain("struct OpParams");
+
+		// The surgical scope exposes the resolved instances for this program:
+		// named structs, their closure dependencies, and anonymous buffers
+		// under their synthesized keys.
+		const module = program.module;
+		expect(module).toHaveProperty("OpParams");
+		expect(module).toHaveProperty("OpParamsMode");
+		expect(Object.keys(module).some((k) => k.startsWith("_buffer_"))).toBe(true);
+		for (const root of program.manifest.typeRoots) {
+			expect(module).toHaveProperty(root);
+		}
+
+		// The module round-trips through schema-pop's fromModule, so the
+		// extracted PopSchema is inspectable without any sandblaster changes.
+		const ctx = fromModule(module as any);
+		const opParams = ctx.schema.types.OpParams as {
+			type: string;
+			fields: Record<string, { required?: boolean }>;
+		};
+		expect(opParams.type).toBe("object");
+		expect(opParams.fields).toHaveProperty("reserved");
+		expect(opParams.fields.reserved.required).toBe(true);
+	});
+
+	test("compiles packed and native buffers of the same type in one engine", async () => {
+		const $ = scope({
+			...sandblaster.import(),
+			Flags: { ready: "bool", done: "bool" },
+		});
+		const engine = Sandblaster.create($);
+		const packed = engine.buffer(engine.type("Flags"), { representation: "packed" });
+		const native = engine.buffer(engine.type("Flags"), { representation: "native" });
+		engine.compute({
+			resources: { packed, native },
+			compute: { workgroupSize: 1, code: "" },
+		});
+		const { device, log } = createFakeDevice();
+
+		await engine.compile({ device });
+
+		expect(engine.state).toBe("ready");
+		expect(packed.ready).toBe(true);
+		expect(native.ready).toBe(true);
+		expect(log.buffers).toHaveLength(2);
+		expect(log.shaders).toHaveLength(1);
+		expect(log.pipelines).toHaveLength(1);
+	});
+});

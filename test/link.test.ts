@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { scope } from "arktype";
 import { parseComputeShader, Sandblaster, sandblaster } from "../src";
+import { createFakeDevice } from "./fakeDevice";
 
 describe("Sandblaster linker", () => {
 	test("resolves engine.type(name) through the owning scope", () => {
@@ -95,6 +96,38 @@ describe("Sandblaster linker", () => {
 		engine.link();
 		expect(compute.source.indexOf("const SCALE")).toBeLessThan(compute.source.indexOf("@compute"));
 		expect(compute.source).toContain("fn scaled(v: u32)");
+	});
+
+	test("links uniform buffer uses when explicitly requested", async () => {
+		const $ = scope({
+			...sandblaster.import(),
+			Params: { scale: "f32", bias: "f32" },
+		});
+		const engine = Sandblaster.create($);
+		const params = engine.buffer(engine.type("Params"));
+		const compute = engine.compute({
+			label: "uniform-test",
+			resources: {
+				params: { resource: params, buffer: { type: "uniform" } },
+			},
+			compute: {
+				workgroupSize: 1,
+				code: "let v = params.scale;",
+			},
+		});
+
+		const linked = engine.link().programs[0]!;
+		expect(linked.manifest.bindings[0]!.buffer.type).toBe("uniform");
+		expect(compute.source).toContain("var<uniform> params: Params;");
+
+		// Uniform usage propagates to the buffer and bind group layout.
+		const { device, log } = createFakeDevice();
+		await engine.compile({ device });
+		expect(engine.state).toBe("ready");
+		const group0 = log.bindGroupLayouts.find(
+			(layout) => layout.label?.endsWith("-group-0"),
+		);
+		expect(group0?.entries[0]?.buffer?.type).toBe("uniform");
 	});
 
 	test("adapts a complete legacy compute shader", () => {

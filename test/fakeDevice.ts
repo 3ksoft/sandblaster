@@ -12,7 +12,33 @@ export interface FakeDeviceLog {
 	submits: number;
 }
 
-export function createFakeDevice(): { device: GPUDevice; log: FakeDeviceLog } {
+/** Structural stand-in for GPUCompilationMessage (no __brand required). */
+export interface FakeCompilationMessage {
+	message: string;
+	type: "error" | "warning" | "info";
+	lineNum?: number;
+	linePos?: number;
+	offset?: number;
+	length?: number;
+}
+
+export interface FakeDeviceOptions {
+	/**
+	 * Compilation messages returned by getCompilationInfo(), keyed by shader
+	 * module label (the program's manifest label). Read lazily at compile time,
+	 * so tests can mutate the map between compiles.
+	 */
+	shaderDiagnostics?: Record<string, FakeCompilationMessage[]>;
+	/**
+	 * Program labels whose async pipeline creation should reject, simulating
+	 * GPU pipeline validation errors.
+	 */
+	pipelineFailures?: readonly string[];
+}
+
+export function createFakeDevice(
+	options: FakeDeviceOptions = {},
+): { device: GPUDevice; log: FakeDeviceLog } {
 	const log: FakeDeviceLog = {
 		buffers: [],
 		bindGroupLayouts: [],
@@ -71,14 +97,22 @@ export function createFakeDevice(): { device: GPUDevice; log: FakeDeviceLog } {
 			log.shaders.push(descriptor);
 			return {
 				label: descriptor.label ?? "",
-				getCompilationInfo: async () => ({ messages: [] }),
+				getCompilationInfo: async () => ({
+					messages: options.shaderDiagnostics?.[descriptor.label ?? ""] ?? [],
+				}),
 			} as unknown as GPUShaderModule;
 		},
 		async createComputePipelineAsync(descriptor: GPUComputePipelineDescriptor) {
+			if (options.pipelineFailures?.includes(descriptor.label ?? "")) {
+				throw new Error(`pipeline rejected for '${descriptor.label}'`);
+			}
 			log.pipelines.push(descriptor);
 			return { label: descriptor.label ?? "" } as GPUComputePipeline;
 		},
 		async createRenderPipelineAsync(descriptor: GPURenderPipelineDescriptor) {
+			if (options.pipelineFailures?.includes(descriptor.label ?? "")) {
+				throw new Error(`pipeline rejected for '${descriptor.label}'`);
+			}
 			log.renderPipelines.push(descriptor);
 			return { label: descriptor.label ?? "" } as GPURenderPipeline;
 		},

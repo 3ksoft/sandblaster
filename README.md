@@ -7,6 +7,7 @@ Scope<$>
   → Type
   → Resource / Compute definition
   → link()                 (pure, unit-testable)
+  → serialize() / deserialize()  (optional AOT JSON boundary)
   → compile({ device? })   (WebGPU materialization)
   → computePass()
 ```
@@ -34,7 +35,6 @@ Scope<$>
 - Textures and samplers.
 - Includes.
 - Vertex and fragment stages.
-- Build-time file emission (the pure `link()` result is the starting point).
 - `Sandblaster.create(definitions)` scope inference shorthand.
 
 Uniforms currently fail explicitly instead of silently using a wrong physical representation.
@@ -67,6 +67,22 @@ resources: {
 
 There is no public numeric `binding` field. `link()` assigns it from declaration order within each group and exposes the result in the manifest.
 
+## AOT linked artifacts
+
+`link()` can be moved entirely to build time. `serialize()` emits a versioned JSON artifact containing generated WGSL, manifests, pipeline state and the physical `LayoutPlan` for every buffer. `deserialize()` binds that artifact to an otherwise identical runtime definition, after which `compile()` skips linking and schema analysis.
+
+```ts
+// build
+const linked = engine.link();
+const json = engine.serialize(linked);
+
+// runtime (string or imported JSON object)
+engine.deserialize(json);
+await engine.compile({ device });
+```
+
+The artifact starts with `{ format: "sandblaster", version: 1 }`. Buffer ids, schema root names, representations and counts are checked against the runtime definition before compilation, so stale artifacts fail explicitly. Runtime-only fields such as external `GPUBuffer` objects and initial values remain on the runtime resource descriptor and are not serialized.
+
 ## Tests
 
 ```bash
@@ -74,7 +90,7 @@ bun test
 bun run typecheck
 ```
 
-`test/link.test.ts` requires no GPU. `test/compile.test.ts` uses a fake `GPUDevice` and tests lifecycle, group gaps, pipeline creation and dispatch math.
+`test/link.test.ts` requires no GPU. `test/compile.test.ts` uses a fake `GPUDevice` and tests lifecycle, group gaps, pipeline creation and dispatch math. `test/artifact.test.ts` covers the AOT JSON roundtrip and stale-artifact rejection.
 
 ## Render pipeline slice
 

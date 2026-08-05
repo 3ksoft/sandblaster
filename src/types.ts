@@ -5,6 +5,9 @@ export type ArkType<$ = any> = Type<any, $>;
 
 export type SandblasterCodecMode = "jit" | "interpreted";
 
+/** Physical WGSL memory format of a buffer. 'packed' triggers schema-pop bitpacking. */
+export type BufferRepresentation = "packed" | "native";
+
 export type SandblasterState =
 	| "defining"
 	| "compiling"
@@ -23,6 +26,8 @@ export interface SandblasterOptions extends GPUObjectDescriptorBase {
 	schema?: PopSchemaSettingsPartial;
 	/** Runtime buffer codec. JIT is faster; interpreted works with strict CSP. */
 	codec?: SandblasterCodecMode;
+	/** Legacy opt-in: treat every buffer as packed unless overridden per-buffer. */
+	autoPack?: boolean;
 }
 
 export type SandblasterBufferDescriptor<T extends ArkType> = Omit<
@@ -41,12 +46,17 @@ export type SandblasterBufferDescriptor<T extends ArkType> = Omit<
 	value?: T["inferIn"] | readonly T["inferIn"][];
 	/** Add COPY_SRC and enable readback(). */
 	readback?: boolean;
-};
-
-export interface BufferResource<T extends ArkType = ArkType> {
+	/**
+	 * Physical WGSL memory format. Defaults to 'native' (struct layout);
+	 * 'packed' opts into schema-pop bitpacking.
+	 */
+	representation?: BufferRepresentation;
+};	export interface BufferResource<T extends ArkType = ArkType> {
 	readonly kind: "buffer";
 	readonly type: T;
 	readonly descriptor: SandblasterBufferDescriptor<T>;
+	/** Physical memory format this buffer was defined with. Defaults to 'native'. */
+	readonly representation: BufferRepresentation;
 	readonly ready: boolean;
 	readonly gpu: GPUBuffer;
 	write(value: T["inferIn"], options?: BufferWriteOptions): void;
@@ -64,9 +74,7 @@ export interface BufferReadbackOptions {
 	dropIfBusy?: boolean;
 }
 
-export type AnyBufferResource = BufferResource<ArkType>;
-
-export type ExplicitBufferResourceUse<
+export type AnyBufferResource = BufferResource<ArkType>;	export type ExplicitBufferResourceUse<
 	R extends AnyBufferResource = AnyBufferResource,
 > = Omit<GPUBufferBinding, "buffer"> & {
 	resource: R;
@@ -74,8 +82,6 @@ export type ExplicitBufferResourceUse<
 	group?: GPUIndex32;
 	/** GPUBindGroupLayoutEntry.buffer. Defaults to writable storage. */
 	buffer?: GPUBufferBindingLayout;
-	/** WGSL view of the record. Packed uses codec words; native uses the schema struct. */
-	representation?: "packed" | "native";
 };
 
 export type BufferResourceUse<
@@ -183,6 +189,61 @@ export interface SandblasterCompileDescriptor extends GPUDeviceDescriptor {
 	codec?: SandblasterCodecMode;
 }
 
+/** Normalized copy of a GPUCompilationMessage; also used for non-WGSL failures. */
+export interface ShaderDiagnostic {
+	type: "error" | "warning" | "info";
+	message: string;
+	lineNum?: number;
+	linePos?: number;
+	offset?: number;
+	length?: number;
+}
+
+/**
+ * Phase in which a program failed to compile. Fatal failures (device
+ * acquisition, linking, buffer materialization) still throw from compile();
+ * only per-program failures appear in the aggregated report.
+ */
+export type CompileFailurePhase = "wgsl" | "validate" | "pipeline";
+
+export type ProgramCompileResult =
+	| {
+		status: "compiled";
+		id: number;
+		kind: "compute" | "render";
+		label: string;
+		/** Everything getCompilationInfo() reported, including warnings. */
+		diagnostics: readonly ShaderDiagnostic[];
+	}
+	| {
+		status: "failed";
+		id: number;
+		kind: "compute" | "render";
+		label: string;
+		phase: CompileFailurePhase;
+		/** The WGSL source that failed, for diagnosis without re-running. */
+		source: string;
+		/** Every error diagnostic that caused the failure. */
+		errors: readonly ShaderDiagnostic[];
+	};
+
+export type SandblasterCompileStatus = "ok" | "partial" | "failed";
+
+export interface SandblasterCompileResult {
+	/** ok: every program compiled; partial: some compiled; failed: none compiled. */
+	status: SandblasterCompileStatus;
+	/** Number of defined programs. */
+	total: number;
+	/** Programs compiled successfully. */
+	ok: number;
+	/** Programs that failed to compile. */
+	failed: number;
+	/** One entry per defined program, in definition order. */
+	programs: readonly ProgramCompileResult[];
+	/** Wall time the compile pass took, in milliseconds. */
+	elapsedMs: number;
+}
+
 export interface LinkedBindingManifest {
 	name: string;
 	resourceId: number;
@@ -192,8 +253,18 @@ export interface LinkedBindingManifest {
 	buffer: GPUBufferBindingLayout;
 	resourceBinding?: Omit<GPUBufferBinding, "buffer">;
 	wgslType: string;
-	representation: "packed" | "native";
+	representation: BufferRepresentation;
 	visibility: GPUShaderStageFlags;
+}
+
+/** Fully lowered physical layout for one runtime buffer. */
+export interface LinkedBufferArtifact {
+	kind: "buffer";
+	resourceId: number;
+	typeName: string;
+	representation: BufferRepresentation;
+	count: number;
+	plan: import("@schema-pop/schema").LayoutPlan;
 }
 
 export interface LinkedComputeProgramManifest {
@@ -223,26 +294,89 @@ export interface LinkedRenderProgramManifest {
 	typeRoots: readonly string[];
 }
 
-export interface LinkedComputeProgram {
-	kind: "compute";
-	handle: AnyComputeHandle;
-	manifest: LinkedComputeProgramManifest;
-	source: string;
-	plan: import("@schema-pop/schema").LayoutPlan | null;
+/** Serializable compute pipeline state needed after WGSL linking. */
+export interface LinkedComputePipelineState {
+	label?: string;
+	constants?: Record<string, GPUPipelineConstantValue>;
 }
 
-export interface LinkedRenderProgram {
+export type LinkedVertexBufferLayout = Omit<GPUVertexBufferLayout, "attributes"> & {
+	attributes: GPUVertexAttribute[];
+};
+
+/** Serializable render pipeline state needed after WGSL linking. */
+export interface LinkedRenderPipelineState {
+	label?: string;
+	vertex: {
+		constants?: Record<string, GPUPipelineConstantValue>;
+		buffers?: (LinkedVertexBufferLayout | null)[];
+	};
+	fragment?: {
+		constants?: Record<string, GPUPipelineConstantValue>;
+		targets: (GPUColorTargetState | null)[];
+	};
+	primitive?: GPUPrimitiveState;
+	depthStencil?: GPUDepthStencilState;
+	multisample?: GPUMultisampleState;
+}
+
+/** Runtime-independent linked compute program stored in an AOT artifact. */
+export interface LinkedComputeProgramArtifact {
+	kind: "compute";
+	label: string;
+	manifest: LinkedComputeProgramManifest;
+	source: string;
+	pipeline: LinkedComputePipelineState;
+}
+
+/** Runtime-independent linked render program stored in an AOT artifact. */
+export interface LinkedRenderProgramArtifact {
 	kind: "render";
-	handle: AnyRenderHandle;
+	label: string;
 	manifest: LinkedRenderProgramManifest;
 	source: string;
+	pipeline: LinkedRenderPipelineState;
+}
+
+export type LinkedProgramArtifact =
+	| LinkedComputeProgramArtifact
+	| LinkedRenderProgramArtifact;
+
+export interface LinkedComputeProgram extends LinkedComputeProgramArtifact {
+	handle: AnyComputeHandle;
 	plan: import("@schema-pop/schema").LayoutPlan | null;
+	/**
+	 * Surgical scope that produced this program's type declarations: plan key
+	 * → resolved ArkType instance. Inspect it with schema-pop's fromModule()
+	 * to see the extracted PopSchema before analysis.
+	 */
+	module: Record<string, unknown>;
+}
+
+export interface LinkedRenderProgram extends LinkedRenderProgramArtifact {
+	handle: AnyRenderHandle;
+	plan: import("@schema-pop/schema").LayoutPlan | null;
+	/**
+	 * Surgical scope that produced this program's type declarations: plan key
+	 * → resolved ArkType instance. Inspect it with schema-pop's fromModule()
+	 * to see the extracted PopSchema before analysis.
+	 */
+	module: Record<string, unknown>;
 }
 
 export type LinkedProgram = LinkedComputeProgram | LinkedRenderProgram;
 
 export interface SandblasterLinkResult {
+	buffers: readonly LinkedBufferArtifact[];
 	programs: readonly LinkedProgram[];
+}
+
+/** Stable JSON boundary between build-time linking and runtime compilation. */
+export interface SandblasterArtifact {
+	format: "sandblaster";
+	version: 1;
+	buffers: readonly LinkedBufferArtifact[];
+	programs: readonly LinkedProgramArtifact[];
 }
 
 export type ComputeDispatch =

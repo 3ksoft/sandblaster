@@ -1,7 +1,27 @@
 import { describe, expect, test } from "bun:test";
 import { scope } from "arktype";
-import { Sandblaster, sandblaster } from "../src";
-import { createFakeDevice } from "./fakeDevice";
+import { Sandblaster, sandblaster, type ProgramCompileResult } from "../src";
+import { GPU_BUFFER_USAGE } from "../src/gpu";
+import {
+	createFakeDevice,
+	type FakeCompilationMessage,
+} from "./fakeDevice";
+
+const wgslError = (lineNum: number, linePos: number, message: string): FakeCompilationMessage => ({
+	message,
+	type: "error",
+	lineNum,
+	linePos,
+	length: 0,
+});
+
+const wgslWarning = (lineNum: number, linePos: number, message: string): FakeCompilationMessage => ({
+	message,
+	type: "warning",
+	lineNum,
+	linePos,
+	length: 0,
+});
 
 describe("Sandblaster compile lifecycle", () => {
 	test("supports the strict-CSP interpreted runtime codec", async () => {
@@ -65,5 +85,213 @@ describe("Sandblaster compile lifecycle", () => {
 		expect(log.submits).toBe(1);
 
 		expect(() => engine.buffer(Result)).toThrow("state is 'ready'");
+	});
+});
+
+describe("aggregated shader compilation", () => {
+	test("aggregates WGSL failures across programs instead of stopping at the first", async () => {
+		const $ = scope({
+			...sandblaster.import(),
+			Value: { n: "u32" },
+		});
+		const engine = Sandblaster.create($);
+		const value = engine.buffer(engine.type("Value"), { value: { n: 0 } });
+		engine.compute({
+			label: "first",
+			resources: { value },
+			compute: { workgroupSize: 1, code: "bad syntax(" },
+		});
+		engine.compute({
+			label: "second",
+			resources: { value },
+			compute: { workgroupSize: 1, code: "nope;" },
+		});
+		const { device, log } = createFakeDevice({
+			shaderDiagnostics: {
+				first: [wgslError(1, 1, "expected '}'")],
+				second: [wgslError(2, 3, "expected expression"), wgslWarning(3, 1, "unused")],
+			},
+		});
+
+		const result = await engine.compile({ device });
+
+		expect(result.status).toBe("failed");
+		expect(result.total).toBe(2);
+		expect(result.ok).toBe(0);
+		expect(result.failed).toBe(2);
+		expect(result.programs).toHaveLength(2);
+
+		const first = result.programs[0] as Extract<ProgramCompileResult, { status: "failed" }>;
+		expect(first).toMatchObject({ status: "failed", kind: "compute", label: "first", phase: "wgsl" });
+		expect(first.errors).toEqual([
+			expect.objectContaining({ type: "error", message: "expected '}'", lineNum: 1, linePos: 1 }),
+		]);
+		expect(first.source).toContain("bad syntax");
+
+		const second = result.programs[1] as Extract<ProgramCompileResult, { status: "failed" }>;
+		expect(second.errors).toEqual([
+			expect.objectContaining({ message: "expected expression", lineNum: 2, linePos: 3 }),
+		]);
+		// Warnings on a failed program are dropped from errors.
+		expect(second.errors).toHaveLength(1);
+
+		// Every program was still attempted (compilation did not stop early).
+		expect(log.shaders).toHaveLength(2);
+		// Full rollback: the engine returns to 'defining'.
+		expect(engine.state).toBe("defining");
+	});
+
+	test("reports partial success and rolls back buffers and programs", async () => {
+		const $ = scope({
+			...sandblaster.import(),
+			Value: { n: "u32" },
+		});
+		const engine = Sandblaster.create($);
+		const value = engine.buffer(engine.type("Value"), { value: { n: 0 } });
+		const good = engine.compute({
+			label: "good",
+			resources: { value },
+			compute: { workgroupSize: 1, code: "" },
+		});
+		const bad = engine.compute({
+			label: "bad",
+			resources: { value },
+			compute: { workgroupSize: 1, code: "oops" },
+		});
+		const { device } = createFakeDevice({
+			shaderDiagnostics: { bad: [wgslError(1, 1, "boom")] },
+		});
+
+		const result = await engine.compile({ device });
+
+		expect(result.status).toBe("partial");
+		expect(result.ok).toBe(1);
+		expect(result.failed).toBe(1);
+		expect(result.programs[0]).toMatchObject({ status: "compiled", label: "good" });
+		expect(result.programs[1]).toMatchObject({ status: "failed", label: "bad", phase: "wgsl" });
+
+		// Even the successful program is rolled back.
+		expect(engine.state).toBe("defining");
+		expect(good.ready).toBe(false);
+		expect(bad.ready).toBe(false);
+		expect(value.ready).toBe(false);
+	});
+
+	test("reports a fully successful compile with per-program entries", async () => {
+		const $ = scope({
+			...sandblaster.import(),
+			Value: { n: "u32" },
+		});
+		const engine = Sandblaster.create($);
+		const value = engine.buffer(engine.type("Value"), { value: { n: 0 } });
+		engine.compute({
+			label: "ok",
+			resources: { value },
+			compute: { workgroupSize: 1, code: "" },
+		});
+		const { device } = createFakeDevice();
+
+		const result = await engine.compile({ device });
+
+		expect(result.status).toBe("ok");
+		expect(result.total).toBe(1);
+		expect(result.ok).toBe(1);
+		expect(result.failed).toBe(0);
+		expect(result.programs[0]).toMatchObject({ status: "compiled", kind: "compute", label: "ok" });
+		expect(result.elapsedMs).toBeGreaterThanOrEqual(0);
+		expect(engine.state).toBe("ready");
+	});
+
+	test("can recover: a later compile after an aggregated failure succeeds", async () => {
+		const $ = scope({
+			...sandblaster.import(),
+			Value: { n: "u32" },
+		});
+		const engine = Sandblaster.create($);
+		const value = engine.buffer(engine.type("Value"), { value: { n: 0 } });
+		engine.compute({
+			label: "prog",
+			resources: { value },
+			compute: { workgroupSize: 1, code: "" },
+		});
+		const diagnostics: Record<string, FakeCompilationMessage[]> = {
+			prog: [wgslError(1, 1, "boom")],
+		};
+		const { device } = createFakeDevice({ shaderDiagnostics: diagnostics });
+
+		const first = await engine.compile({ device });
+		expect(first.status).toBe("failed");
+		expect(engine.state).toBe("defining");
+
+		delete diagnostics.prog;
+		const second = await engine.compile({ device });
+		expect(second.status).toBe("ok");
+		expect(engine.state).toBe("ready");
+	});
+
+	test("aggregates validate and pipeline failures alongside wgsl failures", async () => {
+		const $ = scope({
+			...sandblaster.import(),
+			Value: { n: "u32" },
+		});
+		const engine = Sandblaster.create($);
+		engine.compute({
+			label: "huge",
+			resources: {},
+			// Exceeds the fake device's maxComputeWorkgroupSizeX of 256.
+			compute: { workgroupSize: 512, code: "" },
+		});
+		engine.compute({
+			label: "pipe",
+			resources: {},
+			compute: { workgroupSize: 1, code: "" },
+		});
+		engine.compute({
+			label: "fine",
+			resources: {},
+			compute: { workgroupSize: 1, code: "" },
+		});
+		const { device } = createFakeDevice({
+			pipelineFailures: ["pipe"],
+		});
+
+		const result = await engine.compile({ device });
+
+		expect(result.status).toBe("partial");
+		expect(result.ok).toBe(1);
+		expect(result.failed).toBe(2);
+		const byLabel = new Map(result.programs.map((program) => [program.label, program]));
+		expect(byLabel.get("huge")).toMatchObject({ status: "failed", phase: "validate" });
+		expect(byLabel.get("pipe")).toMatchObject({ status: "failed", phase: "pipeline" });
+		expect(byLabel.get("fine")).toMatchObject({ status: "compiled" });
+		// All three programs were attempted.
+		expect(
+			(byLabel.get("huge") as Extract<ProgramCompileResult, { status: "failed" }>).errors[0]!.message,
+		).toMatch(/exceeds device limits/);
+		expect(
+			(byLabel.get("pipe") as Extract<ProgramCompileResult, { status: "failed" }>).errors[0]!.message,
+		).toMatch(/pipeline rejected/);
+		expect(engine.state).toBe("defining");
+	});
+
+	test("still throws on fatal errors like buffer materialization", async () => {
+		const $ = scope({
+			...sandblaster.import(),
+			Value: { n: "u32" },
+		});
+		const engine = Sandblaster.create($);
+		const { device } = createFakeDevice();
+		const tiny = device.createBuffer({
+			size: 1,
+			usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_DST,
+		});
+		engine.buffer(engine.type("Value"), { buffer: tiny });
+		engine.compute({
+			resources: {},
+			compute: { workgroupSize: 1, code: "" },
+		});
+
+		await expect(engine.compile({ device })).rejects.toThrow(/has 1 bytes/);
+		expect(engine.state).toBe("defining");
 	});
 });

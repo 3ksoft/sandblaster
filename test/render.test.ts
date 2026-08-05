@@ -48,7 +48,7 @@ describe("Sandblaster render pipeline", () => {
 		expect(render.source).toContain("@location(0) uv: vec2f");
 		expect(render.source).toContain("@fragment");
 		expect(render.source).toContain("@location(0) color: vec4f");
-		expect(render.source).toContain("var out: __sandblaster_vertex_output_0;");
+		expect(render.source).toContain("var out: _sandblaster_vertex_output_0;");
 		expect(render.source).toContain("return out;");
 	});
 

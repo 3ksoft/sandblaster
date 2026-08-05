@@ -35,32 +35,39 @@ export function defineSalinaIntegrate(
 	const simulation = engine.buffer(engine.type("Simulation"), {
 		label: "simulation",
 		buffer: buffers.simulation,
+		representation: "native",
 	});
 	const state = engine.buffer(engine.type("SimulationState"), {
 		label: "state",
 		buffer: buffers.state,
+		representation: "packed",
 	});
 	const spatials = engine.buffer(engine.type("Spatials"), {
 		label: "spatials",
 		buffer: buffers.spatials,
+		representation: "native",
 	});
 	const particles = engine.buffer(engine.type("Particle"), {
 		label: "particles",
 		buffer: buffers.particles,
 		count: ENGINE.MAX_PARTICLES,
+		representation: "packed",
 	});
 	const particlesSnap = engine.buffer(engine.type("Particle"), {
 		label: "particles_snap",
 		buffer: buffers.particlesSnap,
 		count: ENGINE.MAX_PARTICLES,
+		representation: "packed",
 	});
 	const xpbdAcc = engine.buffer(engine.type("XpbdAccumulators"), {
 		label: "xpbd_acc",
 		buffer: buffers.xpbdAcc,
+		representation: "native",
 	});
 	const audioSignals = engine.buffer(engine.type("AudioSignals"), {
 		label: "audioSignals",
 		buffer: buffers.audioSignals,
+		representation: "native",
 	});
 
 	// const buffers = engine.buffers(
@@ -86,15 +93,14 @@ export function defineSalinaIntegrate(
 			simulation: {
 				resource: simulation,
 				group: 0,
-				representation: "native",
 				buffer: { type: "read-only-storage" },
 			},
 			state_raw: { resource: state, group: 0 },
-			spatials: { resource: spatials, group: 0, representation: "native" },
+			spatials: { resource: spatials, group: 0 },
 			particles: { resource: particles, group: 1 },
 			particles_snap: { resource: particlesSnap, group: 1 },
-			xpbd_acc: { resource: xpbdAcc, group: 1, representation: "native" },
-			audioSignals: { resource: audioSignals, group: 3, representation: "native" },
+			xpbd_acc: { resource: xpbdAcc, group: 1 },
+			audioSignals: { resource: audioSignals, group: 3 },
 		},
 		includes: [
 			sources.constants,

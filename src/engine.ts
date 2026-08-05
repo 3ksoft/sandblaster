@@ -3,57 +3,81 @@ import {
 	createInterpretedCodec,
 	SchemaAnalyzer,
 } from "@schema-pop/core";
-import type {
-	LayoutPlan,
-	PopSchemaSettingsPartial,
-	TypePlan,
-} from "@schema-pop/schema";
+import type { PopSchemaSettingsPartial } from "@schema-pop/schema";
 import type { Scope } from "arktype";
-import { buildTypeAliasIndex, resolveNamedType } from "./arktype";
+import { buildTypeAliasIndex, exportSurgicalScope, resolveNamedType } from "./arktype";
 import { ComputeHandleImpl } from "./compute";
 import { GPU_BUFFER_USAGE, alignTo } from "./gpu";
-import { ShaderLinker } from "./linker";
+import { prunePlan, ShaderLinker } from "./linker";
 import { RenderHandleImpl } from "./render";
 import { BufferResourceImpl } from "./resource";
 import type {
 	AnyRenderHandle,
 	ArkType,
 	BufferResource,
+	CompileFailurePhase,
 	CompiledBufferInfo,
 	ComputeDispatch,
 	ComputeHandle,
 	ComputePassRunner,
 	LinkedBindingManifest,
-	LinkedProgram,
+	LinkedBufferArtifact,
+	LinkedComputeProgramArtifact,
+	LinkedProgramArtifact,
+	LinkedRenderProgramArtifact,
+	ProgramCompileResult,
 	RenderHandle,
 	RenderPassRunner,
 	SandblasterBufferDescriptor,
 	SandblasterCommandEncoder,
 	SandblasterCompileDescriptor,
+	SandblasterCompileResult,
 	SandblasterComputePipelineDescriptor,
+	SandblasterArtifact,
 	SandblasterLinkResult,
 	SandblasterOptions,
 	SandblasterRenderPipelineDescriptor,
 	SandblasterState,
+	ShaderDiagnostic,
 	ShaderResources,
 } from "./types";
 
-interface GlobalBufferPlan {
-	plan: LayoutPlan;
-	codecs: {
-		get<T = any>(typeName: string): {
-			deserialize(view: DataView, offset?: number, outObj?: unknown): T;
-			serialize(value: T, view: DataView, offset?: number): void;
-		};
-	};
-	byName: Map<string, TypePlan>;
-}
+type CompilableComputeProgram = LinkedComputeProgramArtifact & {
+	handle: ComputeHandleImpl<any, any>;
+};
+
+type CompilableRenderProgram = LinkedRenderProgramArtifact & {
+	handle: RenderHandleImpl<any, any, any, any, any>;
+};
+
+type CompilableProgram = CompilableComputeProgram | CompilableRenderProgram;
 
 interface CompiledProgramBindings {
 	pipelineLayout: GPUPipelineLayout;
 	bindGroups: Map<number, GPUBindGroup>;
 	module: GPUShaderModule;
+	/** All diagnostics reported by getCompilationInfo() on success. */
+	diagnostics: ShaderDiagnostic[];
 }
+
+/**
+ * Internal error tagged with the compile phase it came from, so per-program
+ * failures can be classified when aggregated. WGSL errors carry the full
+ * diagnostic list; other phases carry a single synthesized diagnostic.
+ */
+class CompilePhaseError extends Error {
+	constructor(
+		readonly phase: CompileFailurePhase,
+		message: string,
+		readonly diagnostics: readonly ShaderDiagnostic[] = [],
+	) {
+		super(message);
+		this.name = "CompilePhaseError";
+	}
+}
+
+const now = (): number =>
+	typeof performance !== "undefined" ? performance.now() : Date.now();
 
 export class Sandblaster<$ extends object = object> {
 	readonly type: Scope<$>["type"];
@@ -68,6 +92,7 @@ export class Sandblaster<$ extends object = object> {
 	private nextResourceId = 0;
 	private nextProgramId = 0;
 	private lastLink: SandblasterLinkResult | undefined;
+	private loadedArtifact: SandblasterArtifact | undefined;
 
 	private constructor(
 		readonly scope: Scope<$>,
@@ -101,13 +126,35 @@ export class Sandblaster<$ extends object = object> {
 		descriptor: SandblasterBufferDescriptor<T> = {},
 	): BufferResource<T> {
 		this.assertDefining("define a buffer");
+		this.invalidateLinkState();
+		const id = this.nextResourceId++;
 		const resource = new BufferResourceImpl(
-			this.nextResourceId++,
+			id,
 			type,
-			descriptor,
+			{
+				...descriptor,
+				// Native is the default; bitpacking is opt-in via the per-buffer
+				// `representation` or the legacy global `autoPack: true` toggle.
+				representation: descriptor.representation
+					?? (this.options.autoPack === true ? "packed" : "native"),
+			},
+			this.nameForBuffer(id, type),
 		);
 		this.resources.push(resource);
 		return resource;
+	}
+
+	/**
+	 * Resolve the schema root name for a buffer type. Named scope types pass
+	 * through; anonymous inline types get an internal key (`_buffer_<id>`) that
+	 * is only used as the plan/WGSL identifier and is never user-visible.
+	 */
+	private nameForBuffer(id: number, type: ArkType<$>): string {
+		try {
+			return resolveNamedType(type, this.aliases);
+		} catch {
+			return `_buffer_${id}`;
+		}
 	}
 
 	compute<
@@ -117,6 +164,7 @@ export class Sandblaster<$ extends object = object> {
 		descriptor: SandblasterComputePipelineDescriptor<P, R>,
 	): ComputeHandle<P, R> {
 		this.assertDefining("define a compute program");
+		this.invalidateLinkState();
 		const handle = new ComputeHandleImpl(
 			this.nextProgramId++,
 			descriptor,
@@ -135,6 +183,7 @@ export class Sandblaster<$ extends object = object> {
 		descriptor: SandblasterRenderPipelineDescriptor<VP, VO, FP, FO, R>,
 	): RenderHandle<VP, VO, FP, FO, R> {
 		this.assertDefining("define a render program");
+		this.invalidateLinkState();
 		const handle = new RenderHandleImpl(
 			this.nextProgramId++,
 			descriptor,
@@ -151,37 +200,87 @@ export class Sandblaster<$ extends object = object> {
 		if (this.currentState === "destroyed") {
 			throw new Error("Cannot link a destroyed Sandblaster instance.");
 		}
-		const linker = new ShaderLinker(this.scope, this.aliases, {
-			schema: {
-				...this.options.schema,
-				...options.schema,
-			},
-			...(options.autoPack !== undefined ? { autoPack: options.autoPack } : {}),
-		});
-		this.lastLink = linker.link(this.computePrograms, this.renderPrograms);
+		const schema = {
+			...this.options.schema,
+			...options.schema,
+		};
+		const linker = new ShaderLinker(this.scope, this.aliases, { schema });
+		const linkedPrograms = linker.link(this.computePrograms, this.renderPrograms);
+		const buffers = this.resources.map((resource) =>
+			this.linkBuffer(resource, schema)
+		);
+		this.loadedArtifact = undefined;
+		this.lastLink = { buffers, programs: linkedPrograms.programs };
 		return this.lastLink;
 	}
 
+	/** Serialize a linked engine into the stable JSON artifact consumed by deserialize(). */
+	serialize(
+		link?: SandblasterLinkResult,
+		space?: string | number,
+	): string {
+		if (this.currentState === "destroyed") {
+			throw new Error("Cannot serialize a destroyed Sandblaster instance.");
+		}
+		const artifact = link
+			? this.artifactFromLink(link)
+			: this.loadedArtifact
+				?? this.artifactFromLink(this.lastLink ?? this.link());
+		return JSON.stringify(artifact, null, space);
+	}
+
+	/**
+	 * Load a build-time artifact and bind it to the resources/program handles
+	 * already defined on this engine. compile() will skip linking entirely.
+	 */
+	deserialize(serialized: string | object): SandblasterArtifact {
+		this.assertDefining("deserialize a linked artifact");
+		const value: unknown = typeof serialized === "string"
+			? JSON.parse(serialized)
+			: serialized;
+		const artifact = this.validateArtifact(value);
+		this.bindArtifact(artifact);
+		this.loadedArtifact = artifact;
+		this.lastLink = undefined;
+		return artifact;
+	}
+
+	/**
+	 * Compile every defined program and return an aggregated report. Per-program
+	 * failures (WGSL diagnostics, validation, pipeline creation) are collected
+	 * instead of stopping at the first one. Fatal errors that prevent
+	 * compilation entirely (device acquisition, linking, buffer materialization)
+	 * still throw. Any program failure rolls back the whole engine: state
+	 * returns to 'defining' and all GPU objects are destroyed; the returned
+	 * report is then purely informational.
+	 */
 	async compile(
 		descriptor: SandblasterCompileDescriptor = {},
-	): Promise<this> {
+	): Promise<SandblasterCompileResult> {
 		this.assertDefining("compile");
 		this.currentState = "compiling";
+		const startedAt = now();
 		const {
 			adapter: adapterOptions,
 			device: suppliedDevice,
-			autoPack,
 			schema,
 			codec,
+			// Superseded by per-buffer `representation`; kept for API compatibility.
+			autoPack,
 			...deviceDescriptor
 		} = descriptor;
+		void autoPack;
 
 		const createdResources: BufferResourceImpl<any>[] = [];
 		try {
-			const link = this.link({
-				...(autoPack !== undefined ? { autoPack } : {}),
+			const artifact = this.loadedArtifact ?? this.artifactFromLink(this.link({
 				...(schema !== undefined ? { schema } : {}),
-			});
+			}));
+			this.bindArtifact(artifact);
+			const linkedPrograms = this.resolveArtifactPrograms(artifact);
+			const buffersById = new Map(
+				artifact.buffers.map((buffer) => [buffer.resourceId, buffer]),
+			);
 			const device = suppliedDevice ?? await this.requestDevice(
 				adapterOptions,
 				deviceDescriptor,
@@ -194,38 +293,59 @@ export class Sandblaster<$ extends object = object> {
 				);
 			});
 
-			const globalPlan = this.buildGlobalBufferPlan({
-				...(autoPack !== undefined ? { autoPack } : {}),
-				...(schema !== undefined ? { schema } : {}),
-				...(codec !== undefined ? { codec } : {}),
-			});
-			const usageByResource = this.collectBufferUsages(link);
+			const effectiveCodec = codec ?? this.options.codec ?? "jit";
+			const usageByResource = this.collectBufferUsages(artifact);
 			for (const resource of this.resources) {
+				const linkedBuffer = buffersById.get(resource.id);
+				if (!linkedBuffer) {
+					throw new Error(`Linked artifact is missing buffer ${resource.id}.`);
+				}
 				createdResources.push(resource);
 				this.materializeBuffer(
 					device,
 					resource,
-					globalPlan,
+					linkedBuffer,
 					usageByResource.get(resource.id) ?? 0,
+					effectiveCodec,
 				);
 			}
 
-			for (const linked of link.programs) {
-				if (linked.kind === "compute") {
-					await this.compileComputeProgram(device, linked);
-				} else {
-					await this.compileRenderProgram(device, linked);
-				}
+			// Compile every program; failures are aggregated, not thrown.
+			const programs: ProgramCompileResult[] = [];
+			for (const linked of linkedPrograms) {
+				programs.push(
+					linked.kind === "compute"
+						? await this.tryCompileComputeProgram(device, linked)
+						: await this.tryCompileRenderProgram(device, linked),
+				);
 			}
+			const failed = programs.reduce(
+				(count, program) => count + (program.status === "failed" ? 1 : 0),
+				0,
+			);
+			const result: SandblasterCompileResult = {
+				status: failed === 0
+					? "ok"
+					: failed === programs.length
+						? "failed"
+						: "partial",
+				total: programs.length,
+				ok: programs.length - failed,
+				failed,
+				programs,
+				elapsedMs: now() - startedAt,
+			};
 
-			this.currentState = "ready";
-			return this;
+			if (result.failed > 0) {
+				// Full rollback, matching the previous throw behavior. The engine
+				// returns to 'defining' and can be compiled again.
+				this.rollbackCompile(createdResources);
+			} else {
+				this.currentState = "ready";
+			}
+			return result;
 		} catch (error) {
-			for (const resource of createdResources) resource._destroy();
-			for (const program of this.computePrograms) program._destroy();
-			for (const program of this.renderPrograms) program._destroy();
-			this.gpuDevice = undefined;
-			this.currentState = "defining";
+			this.rollbackCompile(createdResources);
 			throw error;
 		}
 	}
@@ -309,6 +429,8 @@ export class Sandblaster<$ extends object = object> {
 		for (const resource of this.resources) resource._destroy();
 		this.gpuDevice = undefined;
 		this.emptyBindGroupLayout = undefined;
+		this.lastLink = undefined;
+		this.loadedArtifact = undefined;
 		this.currentState = "destroyed";
 	}
 
@@ -350,8 +472,158 @@ export class Sandblaster<$ extends object = object> {
 		);
 	}
 
+	private linkBuffer(
+		resource: BufferResourceImpl<any>,
+		schema: PopSchemaSettingsPartial,
+	): LinkedBufferArtifact {
+		const typeName = resource.typeName;
+		const count = resource.descriptor.count ?? 1;
+		if (!Number.isInteger(count) || count <= 0) {
+			throw new Error(`Buffer count must be a positive integer, got ${count}.`);
+		}
+		const module = exportSurgicalScope(
+			[{ name: typeName, instance: resource.type }],
+			this.scope,
+			this.aliases,
+		);
+		const result = new SchemaAnalyzer().analyze(module as any, {
+			...schema,
+			layout: "std430",
+			mode: "binary",
+			autoPack: resource.representation === "packed",
+		});
+		if (result.errors?.length) {
+			throw new Error(
+				`Schema analysis failed for buffer '${resource.descriptor.label ?? typeName}': ${result.errors.join("; ")}`,
+			);
+		}
+		return {
+			kind: "buffer",
+			resourceId: resource.id,
+			typeName,
+			representation: resource.representation,
+			count,
+			plan: prunePlan(result.plan, [typeName]),
+		};
+	}
+
+	private artifactFromLink(link: SandblasterLinkResult): SandblasterArtifact {
+		return {
+			format: "sandblaster",
+			version: 1,
+			buffers: link.buffers,
+			programs: link.programs.map((program): LinkedProgramArtifact =>
+				program.kind === "compute"
+					? {
+						kind: "compute",
+						label: program.label,
+						manifest: program.manifest,
+						source: program.source,
+						pipeline: program.pipeline,
+					}
+					: {
+						kind: "render",
+						label: program.label,
+						manifest: program.manifest,
+						source: program.source,
+						pipeline: program.pipeline,
+					}
+			),
+		};
+	}
+
+	private validateArtifact(value: unknown): SandblasterArtifact {
+		if (!value || typeof value !== "object") {
+			throw new Error("Invalid Sandblaster artifact: expected an object.");
+		}
+		const artifact = value as Partial<SandblasterArtifact>;
+		if (artifact.format !== "sandblaster") {
+			throw new Error("Invalid Sandblaster artifact format.");
+		}
+		if (artifact.version !== 1) {
+			throw new Error(`Unsupported Sandblaster artifact version '${String(artifact.version)}'.`);
+		}
+		if (!Array.isArray(artifact.buffers) || !Array.isArray(artifact.programs)) {
+			throw new Error("Invalid Sandblaster artifact: buffers and programs must be arrays.");
+		}
+		for (const buffer of artifact.buffers) {
+			if (!buffer || buffer.kind !== "buffer" || !Number.isInteger(buffer.resourceId)
+				|| typeof buffer.typeName !== "string" || !Number.isInteger(buffer.count)
+				|| !buffer.plan || !Array.isArray(buffer.plan.types)) {
+				throw new Error("Invalid Sandblaster artifact buffer entry.");
+			}
+		}
+		for (const program of artifact.programs) {
+			if (!program || (program.kind !== "compute" && program.kind !== "render")
+				|| typeof program.source !== "string" || !program.manifest
+				|| program.manifest.kind !== program.kind
+				|| !Number.isInteger(program.manifest.id) || !program.pipeline) {
+				throw new Error("Invalid Sandblaster artifact program entry.");
+			}
+		}
+		return artifact as SandblasterArtifact;
+	}
+
+	private bindArtifact(artifact: SandblasterArtifact): void {
+		if (artifact.buffers.length !== this.resources.length) {
+			throw new Error(
+				`Sandblaster artifact defines ${artifact.buffers.length} buffers, but runtime defines ${this.resources.length}.`,
+			);
+		}
+		const buffersById = new Map(artifact.buffers.map((buffer) => [buffer.resourceId, buffer]));
+		for (const resource of this.resources) {
+			const linked = buffersById.get(resource.id);
+			if (!linked) throw new Error(`Sandblaster artifact is missing buffer ${resource.id}.`);
+			const count = resource.descriptor.count ?? 1;
+			if (linked.typeName !== resource.typeName
+				|| linked.representation !== resource.representation
+				|| linked.count !== count) {
+				throw new Error(
+					`Sandblaster artifact buffer ${resource.id} does not match the runtime definition.`,
+				);
+			}
+		}
+
+		const handles = new Map<number, ComputeHandleImpl<any, any> | RenderHandleImpl<any, any, any, any, any>>();
+		for (const handle of this.computePrograms) handles.set(handle.id, handle);
+		for (const handle of this.renderPrograms) handles.set(handle.id, handle);
+		if (artifact.programs.length !== handles.size) {
+			throw new Error(
+				`Sandblaster artifact defines ${artifact.programs.length} programs, but runtime defines ${handles.size}.`,
+			);
+		}
+		for (const program of artifact.programs) {
+			const handle = handles.get(program.manifest.id);
+			if (!handle || handle.kind !== program.kind) {
+				throw new Error(
+					`Sandblaster artifact program ${program.manifest.id} does not match the runtime definition.`,
+				);
+			}
+			if (program.kind === "compute") {
+				(handle as ComputeHandleImpl<any, any>)._link(program.source, program.manifest);
+			} else {
+				(handle as RenderHandleImpl<any, any, any, any, any>)._link(program.source, program.manifest);
+			}
+		}
+	}
+
+	private resolveArtifactPrograms(artifact: SandblasterArtifact): CompilableProgram[] {
+		const computeById = new Map(this.computePrograms.map((handle) => [handle.id, handle]));
+		const renderById = new Map(this.renderPrograms.map((handle) => [handle.id, handle]));
+		return artifact.programs.map((program) => {
+			if (program.kind === "compute") {
+				const handle = computeById.get(program.manifest.id);
+				if (!handle) throw new Error(`Missing compute handle ${program.manifest.id}.`);
+				return { ...program, handle };
+			}
+			const handle = renderById.get(program.manifest.id);
+			if (!handle) throw new Error(`Missing render handle ${program.manifest.id}.`);
+			return { ...program, handle };
+		});
+	}
+
 	private collectBufferUsages(
-		link: SandblasterLinkResult,
+		artifact: SandblasterArtifact,
 	): Map<number, GPUBufferUsageFlags> {
 		const usages = new Map<number, GPUBufferUsageFlags>();
 		for (const resource of this.resources) {
@@ -360,7 +632,7 @@ export class Sandblaster<$ extends object = object> {
 			if (resource.descriptor.readback) usage |= GPU_BUFFER_USAGE.COPY_SRC;
 			usages.set(resource.id, usage);
 		}
-		for (const program of link.programs) {
+		for (const program of artifact.programs) {
 			for (const binding of program.manifest.bindings) {
 				const previous = usages.get(binding.resourceId) ?? 0;
 				const required = binding.buffer.type === "uniform"
@@ -372,47 +644,17 @@ export class Sandblaster<$ extends object = object> {
 		return usages;
 	}
 
-	private buildGlobalBufferPlan(options: {
-		autoPack?: boolean | undefined;
-		schema?: PopSchemaSettingsPartial | undefined;
-		codec?: "jit" | "interpreted" | undefined;
-	}): GlobalBufferPlan | null {
-		const roots = [...new Set(
-			this.resources.map((resource) => resolveNamedType(resource.type, this.aliases)),
-		)];
-		if (roots.length === 0) return null;
-		const module = (this.scope as any).export(...roots);
-		const { plan } = new SchemaAnalyzer().analyze(module, {
-			...this.options.schema,
-			...options.schema,
-			layout: "std430",
-			mode: "binary",
-			autoPack: options.autoPack ?? options.schema?.autoPack ?? this.options.schema?.autoPack ?? false,
-		});
-		const codecMode = options.codec ?? this.options.codec ?? "jit";
-		return {
-			plan,
-			codecs: codecMode === "interpreted"
-				? createInterpretedCodec(plan)
-				: createRuntimeCodec(plan),
-			byName: new Map(plan.types.map((type) => [type.name, type])),
-		};
-	}
-
 	private materializeBuffer(
 		device: GPUDevice,
 		resource: BufferResourceImpl<any>,
-		global: GlobalBufferPlan | null,
+		linked: LinkedBufferArtifact,
 		usage: GPUBufferUsageFlags,
+		codecMode: "jit" | "interpreted",
 	): void {
-		if (!global) throw new Error("Internal error: missing global buffer plan.");
-		const typeName = resolveNamedType(resource.type, this.aliases);
-		const typePlan = global.byName.get(typeName);
+		const typeName = linked.typeName;
+		const typePlan = linked.plan.types.find((type) => type.name === typeName);
 		if (!typePlan) throw new Error(`Missing TypePlan for '${typeName}'.`);
-		const count = resource.descriptor.count ?? 1;
-		if (!Number.isInteger(count) || count <= 0) {
-			throw new Error(`Buffer count must be a positive integer, got ${count}.`);
-		}
+		const count = linked.count;
 		const physicalStride = alignTo(
 			Math.max(4, typePlan.paddedSize ?? typePlan.size ?? 4),
 			4,
@@ -439,7 +681,10 @@ export class Sandblaster<$ extends object = object> {
 			byteSize,
 			usage,
 		};
-		const codec = global.codecs.get(typeName);
+		const codecs = codecMode === "interpreted"
+			? createInterpretedCodec(linked.plan)
+			: createRuntimeCodec(linked.plan);
+		const codec = codecs.get(typeName);
 		const existing = resource.descriptor.buffer;
 		let buffer: GPUBuffer;
 		if (existing) {
@@ -481,9 +726,10 @@ export class Sandblaster<$ extends object = object> {
 		}
 	}
 
-	private validateProgramGroups(device: GPUDevice, linked: LinkedProgram): void {
+	private validateProgramGroups(device: GPUDevice, linked: CompilableProgram): void {
 		if (linked.manifest.groups.some((group) => group >= device.limits.maxBindGroups)) {
-			throw new Error(
+			throw new CompilePhaseError(
+				"validate",
 				`Program '${linked.manifest.label}' uses a bind group outside maxBindGroups=${device.limits.maxBindGroups}.`,
 			);
 		}
@@ -493,16 +739,17 @@ export class Sandblaster<$ extends object = object> {
 		}
 		for (const [group, count] of counts) {
 			if (count > device.limits.maxBindingsPerBindGroup) {
-				throw new Error(
+				throw new CompilePhaseError(
+					"validate",
 					`Group ${group} has ${count} bindings, exceeding maxBindingsPerBindGroup=${device.limits.maxBindingsPerBindGroup}.`,
 				);
 			}
-	}
+		}
 	}
 
 	private async createProgramBindings(
 		device: GPUDevice,
-		linked: LinkedProgram,
+		linked: CompilableProgram,
 		entryPoints: readonly string[],
 	): Promise<CompiledProgramBindings> {
 		this.validateProgramGroups(device, linked);
@@ -515,145 +762,236 @@ export class Sandblaster<$ extends object = object> {
 		const maxGroup = Math.max(-1, ...bindingsByGroup.keys());
 		const layouts: GPUBindGroupLayout[] = [];
 		const bindGroups = new Map<number, GPUBindGroup>();
-		for (let groupIndex = 0; groupIndex <= maxGroup; groupIndex++) {
-			const groupBindings = bindingsByGroup.get(groupIndex);
-			if (!groupBindings) {
-				layouts.push(this.getEmptyBindGroupLayout(device));
-				continue;
+
+		// Bind group / pipeline layout creation failures are per-program
+		// pipeline-phase failures, caught so the next program still compiles.
+		let pipelineLayout: GPUPipelineLayout;
+		let module: GPUShaderModule;
+		try {
+			for (let groupIndex = 0; groupIndex <= maxGroup; groupIndex++) {
+				const groupBindings = bindingsByGroup.get(groupIndex);
+				if (!groupBindings) {
+					layouts.push(this.getEmptyBindGroupLayout(device));
+					continue;
+				}
+				const layout = device.createBindGroupLayout({
+					label: `${linked.manifest.label}-group-${groupIndex}`,
+					entries: groupBindings.map((binding) => ({
+						binding: binding.binding,
+						visibility: binding.visibility,
+						buffer: binding.buffer,
+					})),
+				});
+				layouts.push(layout);
+				const entries: GPUBindGroupEntry[] = groupBindings.map((binding) => {
+					const resource = this.resources.find(
+						(candidate) => candidate.id === binding.resourceId,
+					);
+					if (!resource) throw new Error(`Missing resource ${binding.resourceId}.`);
+					return {
+						binding: binding.binding,
+						resource: {
+							buffer: resource.gpu,
+							...(binding.resourceBinding ?? {}),
+						},
+					};
+				});
+				bindGroups.set(groupIndex, device.createBindGroup({
+					label: `${linked.manifest.label}-group-${groupIndex}`,
+					layout,
+					entries,
+				}));
 			}
-			const layout = device.createBindGroupLayout({
-				label: `${linked.manifest.label}-group-${groupIndex}`,
-				entries: groupBindings.map((binding) => ({
-					binding: binding.binding,
-					visibility: binding.visibility,
-					buffer: binding.buffer,
+
+			pipelineLayout = device.createPipelineLayout({
+				label: `${linked.manifest.label}-layout`,
+				bindGroupLayouts: layouts,
+			});
+			module = device.createShaderModule({
+				label: linked.manifest.label,
+				code: linked.source,
+				compilationHints: entryPoints.map((entryPoint) => ({
+					entryPoint,
+					layout: pipelineLayout,
 				})),
 			});
-			layouts.push(layout);
-			const entries: GPUBindGroupEntry[] = groupBindings.map((binding) => {
-				const resource = this.resources.find(
-					(candidate) => candidate.id === binding.resourceId,
-				);
-				if (!resource) throw new Error(`Missing resource ${binding.resourceId}.`);
-				return {
-					binding: binding.binding,
-					resource: {
-						buffer: resource.gpu,
-						...(binding.resourceBinding ?? {}),
-					},
-				};
-			});
-			bindGroups.set(groupIndex, device.createBindGroup({
-				label: `${linked.manifest.label}-group-${groupIndex}`,
-				layout,
-				entries,
-			}));
+		} catch (error) {
+			if (error instanceof CompilePhaseError) throw error;
+			throw new CompilePhaseError(
+				"pipeline",
+				error instanceof Error ? error.message : String(error),
+			);
 		}
 
-		const pipelineLayout = device.createPipelineLayout({
-			label: `${linked.manifest.label}-layout`,
-			bindGroupLayouts: layouts,
-		});
-		const module = device.createShaderModule({
-			label: linked.manifest.label,
-			code: linked.source,
-			compilationHints: entryPoints.map((entryPoint) => ({
-				entryPoint,
-				layout: pipelineLayout,
-			})),
-		});
 		const compilationInfo = await module.getCompilationInfo();
-		const errors = compilationInfo.messages.filter((message) => message.type === "error");
+		const diagnostics: ShaderDiagnostic[] = compilationInfo.messages.map((message) => ({
+			type: message.type,
+			message: message.message,
+			lineNum: message.lineNum,
+			linePos: message.linePos,
+			offset: message.offset,
+			length: message.length,
+		}));
+		const errors = diagnostics.filter((diagnostic) => diagnostic.type === "error");
 		if (errors.length > 0) {
 			const details = errors.map((error) =>
 				`[${error.lineNum}:${error.linePos}] ${error.message}`,
 			).join("\n");
-			throw new Error(
-				`WGSL compilation failed for '${linked.manifest.label}':\n${details}\n\n${linked.source}`,
+			throw new CompilePhaseError(
+				"wgsl",
+				`WGSL compilation failed for '${linked.manifest.label}':\n${details}`,
+				diagnostics,
 			);
 		}
-		return { pipelineLayout, bindGroups, module };
+		return { pipelineLayout, bindGroups, module, diagnostics };
 	}
 
-	private async compileComputeProgram(
+	/**
+	 * Normalize any error thrown while compiling one program into the failure
+	 * arm of ProgramCompileResult. Untyped errors (e.g. pipeline creation
+	 * rejections) default to the pipeline phase.
+	 */
+	private programFailure(
+		base: { id: number; kind: "compute" | "render"; label: string },
+		linked: CompilableProgram,
+		error: unknown,
+	): ProgramCompileResult {
+		const typed = error instanceof CompilePhaseError ? error : null;
+		// Message-only phase errors (validate, layout creation) carry no
+		// diagnostics, so synthesize one from the error message.
+		const diagnostics: ShaderDiagnostic[] = typed
+			? (typed.diagnostics.length > 0
+				? [...typed.diagnostics]
+				: [{ type: "error", message: typed.message }])
+			: [{
+				type: "error",
+				message: error instanceof Error ? error.message : String(error),
+			}];
+		return {
+			...base,
+			status: "failed",
+			phase: typed?.phase ?? "pipeline",
+			source: linked.source,
+			errors: diagnostics.filter((diagnostic) => diagnostic.type === "error"),
+		};
+	}
+
+	/**
+	 * Roll the engine back to 'defining' after a failed compile: all buffers
+	 * and programs are destroyed and the device reference is dropped.
+	 */
+	private rollbackCompile(createdResources: readonly BufferResourceImpl<any>[]): void {
+		for (const resource of createdResources) resource._destroy();
+		for (const program of this.computePrograms) program._destroy();
+		for (const program of this.renderPrograms) program._destroy();
+		this.gpuDevice = undefined;
+		// Drop layouts created from the discarded device so a retry cannot
+		// reuse objects belonging to it.
+		this.emptyBindGroupLayout = undefined;
+		this.currentState = "defining";
+	}
+
+
+	private async tryCompileComputeProgram(
 		device: GPUDevice,
-		linked: Extract<LinkedProgram, { kind: "compute" }>,
-	): Promise<void> {
+		linked: CompilableComputeProgram,
+	): Promise<ProgramCompileResult> {
 		const handle = linked.handle as ComputeHandleImpl<any, any>;
-		const [wgX, wgY, wgZ] = linked.manifest.workgroupSize;
-		if (wgX > device.limits.maxComputeWorkgroupSizeX
-			|| wgY > device.limits.maxComputeWorkgroupSizeY
-			|| wgZ > device.limits.maxComputeWorkgroupSizeZ
-			|| wgX * wgY * wgZ > device.limits.maxComputeInvocationsPerWorkgroup) {
-			throw new Error(
-				`Workgroup size [${wgX}, ${wgY}, ${wgZ}] exceeds device limits.`,
+		const base = {
+			id: linked.manifest.id,
+			kind: "compute" as const,
+			label: linked.manifest.label,
+		};
+		try {
+			const [wgX, wgY, wgZ] = linked.manifest.workgroupSize;
+			if (wgX > device.limits.maxComputeWorkgroupSizeX
+				|| wgY > device.limits.maxComputeWorkgroupSizeY
+				|| wgZ > device.limits.maxComputeWorkgroupSizeZ
+				|| wgX * wgY * wgZ > device.limits.maxComputeInvocationsPerWorkgroup) {
+				throw new CompilePhaseError(
+					"validate",
+					`Workgroup size [${wgX}, ${wgY}, ${wgZ}] exceeds device limits.`,
+				);
+			}
+			const compiled = await this.createProgramBindings(
+				device,
+				linked,
+				[linked.manifest.entryPoint],
 			);
-		}
-		const compiled = await this.createProgramBindings(
-			device,
-			linked,
-			[linked.manifest.entryPoint],
-		);
-		const pipeline = await device.createComputePipelineAsync({
-			layout: compiled.pipelineLayout,
-			...(handle.descriptor.label !== undefined
-				? { label: handle.descriptor.label }
-				: {}),
-			compute: {
-				module: compiled.module,
-				entryPoint: linked.manifest.entryPoint,
-				...(handle.descriptor.compute.constants !== undefined
-					? { constants: handle.descriptor.compute.constants }
+			const pipeline = await device.createComputePipelineAsync({
+				layout: compiled.pipelineLayout,
+				...(linked.pipeline.label !== undefined
+					? { label: linked.pipeline.label }
 					: {}),
-			},
-		});
-		handle._compile(pipeline, compiled.bindGroups);
+				compute: {
+					module: compiled.module,
+					entryPoint: linked.manifest.entryPoint,
+					...(linked.pipeline.constants !== undefined
+						? { constants: linked.pipeline.constants }
+						: {}),
+				},
+			});
+			handle._compile(pipeline, compiled.bindGroups);
+			return { ...base, status: "compiled", diagnostics: compiled.diagnostics };
+		} catch (error) {
+			return this.programFailure(base, linked, error);
+		}
 	}
 
-	private async compileRenderProgram(
+	private async tryCompileRenderProgram(
 		device: GPUDevice,
-		linked: Extract<LinkedProgram, { kind: "render" }>,
-	): Promise<void> {
+		linked: CompilableRenderProgram,
+	): Promise<ProgramCompileResult> {
 		const handle = linked.handle as RenderHandleImpl<any, any, any, any, any>;
-		const entryPoints = [
-			linked.manifest.vertex.entryPoint,
-			...(linked.manifest.fragment ? [linked.manifest.fragment.entryPoint] : []),
-		];
-		const compiled = await this.createProgramBindings(device, linked, entryPoints);
-		const descriptor = handle.descriptor;
-		const pipeline = await device.createRenderPipelineAsync({
-			layout: compiled.pipelineLayout,
-			...(descriptor.label !== undefined ? { label: descriptor.label } : {}),
-			vertex: {
-				module: compiled.module,
-				entryPoint: linked.manifest.vertex.entryPoint,
-				...(descriptor.vertex.constants !== undefined
-					? { constants: descriptor.vertex.constants }
+		const base = {
+			id: linked.manifest.id,
+			kind: "render" as const,
+			label: linked.manifest.label,
+		};
+		try {
+			const entryPoints = [
+				linked.manifest.vertex.entryPoint,
+				...(linked.manifest.fragment ? [linked.manifest.fragment.entryPoint] : []),
+			];
+			const compiled = await this.createProgramBindings(device, linked, entryPoints);
+			const descriptor = linked.pipeline;
+			const pipeline = await device.createRenderPipelineAsync({
+				layout: compiled.pipelineLayout,
+				...(descriptor.label !== undefined ? { label: descriptor.label } : {}),
+				vertex: {
+					module: compiled.module,
+					entryPoint: linked.manifest.vertex.entryPoint,
+					...(descriptor.vertex.constants !== undefined
+						? { constants: descriptor.vertex.constants }
+						: {}),
+					...(descriptor.vertex.buffers !== undefined
+						? { buffers: descriptor.vertex.buffers }
+						: {}),
+				},
+				...(descriptor.fragment && linked.manifest.fragment
+					? {
+						fragment: {
+							module: compiled.module,
+							entryPoint: linked.manifest.fragment.entryPoint,
+							targets: descriptor.fragment.targets,
+							...(descriptor.fragment.constants !== undefined
+								? { constants: descriptor.fragment.constants }
+								: {}),
+						},
+					} : {}),
+				...(descriptor.primitive !== undefined ? { primitive: descriptor.primitive } : {}),
+				...(descriptor.depthStencil !== undefined
+					? { depthStencil: descriptor.depthStencil }
 					: {}),
-				...(descriptor.vertex.buffers !== undefined
-					? { buffers: descriptor.vertex.buffers }
+				...(descriptor.multisample !== undefined
+					? { multisample: descriptor.multisample }
 					: {}),
-			},
-			...(descriptor.fragment && linked.manifest.fragment
-				? {
-					fragment: {
-						module: compiled.module,
-						entryPoint: linked.manifest.fragment.entryPoint,
-						targets: descriptor.fragment.targets,
-						...(descriptor.fragment.constants !== undefined
-							? { constants: descriptor.fragment.constants }
-							: {}),
-					},
-				} : {}),
-			...(descriptor.primitive !== undefined ? { primitive: descriptor.primitive } : {}),
-			...(descriptor.depthStencil !== undefined
-				? { depthStencil: descriptor.depthStencil }
-				: {}),
-			...(descriptor.multisample !== undefined
-				? { multisample: descriptor.multisample }
-				: {}),
-		});
-		handle._compile(pipeline, compiled.bindGroups);
+			});
+			handle._compile(pipeline, compiled.bindGroups);
+			return { ...base, status: "compiled", diagnostics: compiled.diagnostics };
+		} catch (error) {
+			return this.programFailure(base, linked, error);
+		}
 	}
 
 	private getEmptyBindGroupLayout(device: GPUDevice): GPUBindGroupLayout {
@@ -679,6 +1017,11 @@ export class Sandblaster<$ extends object = object> {
 		const adapter = await gpu.requestAdapter(adapterOptions);
 		if (!adapter) throw new Error("Failed to acquire a GPUAdapter.");
 		return adapter.requestDevice(descriptor);
+	}
+
+	private invalidateLinkState(): void {
+		this.lastLink = undefined;
+		this.loadedArtifact = undefined;
 	}
 
 	private assertDefining(action: string): void {

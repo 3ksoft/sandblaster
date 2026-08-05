@@ -6,6 +6,7 @@ interface RuntimeTypeCodec {
 import type {
 	ArkType,
 	BufferReadbackOptions,
+	BufferRepresentation,
 	BufferResource,
 	BufferWriteOptions,
 	CompiledBufferInfo,
@@ -28,7 +29,18 @@ export class BufferResourceImpl<T extends ArkType>
 		readonly id: number,
 		readonly type: T,
 		readonly descriptor: SandblasterBufferDescriptor<T>,
+		/**
+		 * Resolved schema root name. Named scope types keep their exported
+		 * name; anonymous types carry an internal key (`_buffer_<id>`) that is
+		 * only used as the plan/WGSL identifier.
+		 */
+		readonly typeName: string,
 	) {}
+
+	/** Physical memory format for this buffer. Defaults to 'native'. */
+	get representation(): BufferRepresentation {
+		return this.descriptor.representation ?? "native";
+	}
 
 	get ready(): boolean {
 		return !!this.gpuBuffer;

@@ -5,22 +5,23 @@ import type {
 	PopSchemaSettingsPartial,
 	TypePlan,
 } from "@schema-pop/schema";
-import type { Scope } from "arktype";
-import {
+import type { Scope } from "arktype";	import {
+	exportSurgicalScope,
 	readComputeParams,
 	readShaderInterface,
 	resolveNamedType,
 	type ShaderInterfaceField,
+	type SurgicalRoot,
 	type TypeAliasIndex,
 } from "./arktype";
 import { ComputeHandleImpl } from "./compute";
 import { GPU_SHADER_STAGE } from "./gpu";
 import { RenderHandleImpl } from "./render";
-import { BufferResourceImpl } from "./resource";
-import type {
+import { BufferResourceImpl } from "./resource";	import type {
 	AnyBufferResource,
 	AnyComputeHandle,
 	AnyRenderHandle,
+	ArkType,
 	ExplicitBufferResourceUse,
 	LinkedBindingManifest,
 	LinkedComputeProgram,
@@ -28,14 +29,12 @@ import type {
 	LinkedProgram,
 	LinkedRenderProgram,
 	LinkedRenderProgramManifest,
-	SandblasterLinkResult,
 	ShaderResources,
 	WorkgroupSize,
 } from "./types";
 
 export interface LinkerOptions {
 	schema?: PopSchemaSettingsPartial | undefined;
-	autoPack?: boolean | undefined;
 }
 
 interface NormalizedUse {
@@ -126,11 +125,10 @@ function normalizeResourceUse(
 		type: "storage",
 		...(explicit?.buffer ?? {}),
 	};
-	if (buffer.type === "uniform") {
-		throw new Error(
-			`Uniform buffer use '${name}' is intentionally deferred. Storage and read-only-storage are supported.`,
-		);
-	}
+	// Uniform buffers are supported, but note the schema is analyzed with a
+	// std430 layout. If the struct does not satisfy std140 uniform alignment,
+	// pipeline creation will reject it — that mismatch surfaces as a GPU
+	// validation error rather than being blocked here.
 	const group = explicit?.group ?? 0;
 	if (!Number.isInteger(group) || group < 0) {
 		throw new Error(`Bind group must be a non-negative integer, got ${group}.`);
@@ -140,7 +138,7 @@ function normalizeResourceUse(
 		resource,
 		group,
 		buffer,
-		representation: explicit?.representation ?? "packed",
+		representation: resource.representation,
 		...((explicit?.offset !== undefined || explicit?.size !== undefined)
 			? {
 				resourceBinding: {
@@ -164,20 +162,42 @@ function normalizeResources(
 		normalized.push({
 			...use,
 			binding,
-			typeName: resolveNamedType(use.resource.type, aliases),
+			// Resolved once at buffer creation: scope names for schema-defined
+			// types, internal `_buffer_<id>` keys for anonymous ones. The
+			// fallback covers resources created outside engine.buffer().
+			typeName: use.resource.typeName ?? resolveNamedType(use.resource.type, aliases),
 		});
 	}
 	return normalized;
 }
 
+function planTypesMap(plan: LayoutPlan | null): Map<string, TypePlan> {
+	return new Map(plan?.types.map((type) => [type.name, type]) ?? []);
+}
+
+/**
+ * Pick the plan whose packing layout matches a resource use. Packed uses are
+ * declared as codec words sized by the packed plan; native uses as the struct
+ * emitted by the native (unpacked) plan. Falls back to the other plan so a
+ * type declared in only one plan still resolves.
+ */
+function planForUse(
+	use: NormalizedUse,
+	typesPlan: LayoutPlan | null,
+	helpersPlan: LayoutPlan | null,
+): LayoutPlan | null {
+	const primary = use.representation === "packed" ? helpersPlan : typesPlan;
+	return primary ?? (use.representation === "packed" ? typesPlan : helpersPlan);
+}
+
 function emitResourceDeclarations(
 	uses: NormalizedUse[],
-	plan: LayoutPlan | null,
+	typesPlan: LayoutPlan | null,
+	helpersPlan: LayoutPlan | null,
 ): string {
-	const types = new Map<string, TypePlan>(
-		plan?.types.map((type) => [type.name, type]) ?? [],
-	);
 	return uses.map((use) => {
+		const plan = planForUse(use, typesPlan, helpersPlan);
+		const types = planTypesMap(plan);
 		const typePlan = types.get(use.typeName);
 		if (!typePlan) {
 			throw new Error(`Type '${use.typeName}' was not emitted into the shader plan.`);
@@ -187,6 +207,9 @@ function emitResourceDeclarations(
 			: getStorageItemType(typePlan, types);
 		const count = use.resource.descriptor.count ?? 1;
 		const wgslType = count === 1 ? itemType : `array<${itemType}>`;
+		if (use.buffer.type === "uniform") {
+			return `@group(${use.group}) @binding(${use.binding}) var<uniform> ${use.name}: ${wgslType};`;
+		}
 		const access = use.buffer.type === "read-only-storage" ? "read" : "read_write";
 		return `@group(${use.group}) @binding(${use.binding}) var<storage, ${access}> ${use.name}: ${wgslType};`;
 	}).join("\n");
@@ -194,13 +217,13 @@ function emitResourceDeclarations(
 
 function buildBindingManifest(
 	uses: NormalizedUse[],
-	plan: LayoutPlan | null,
+	typesPlan: LayoutPlan | null,
+	helpersPlan: LayoutPlan | null,
 	visibility: GPUShaderStageFlags,
 ): LinkedBindingManifest[] {
-	const types = new Map<string, TypePlan>(
-		plan?.types.map((type) => [type.name, type]) ?? [],
-	);
 	return uses.map((use) => {
+		const plan = planForUse(use, typesPlan, helpersPlan);
+		const types = planTypesMap(plan);
 		const typePlan = types.get(use.typeName);
 		if (!typePlan) throw new Error(`Missing TypePlan for '${use.typeName}'.`);
 		const itemType = use.representation === "native"
@@ -294,17 +317,120 @@ function validateRenderInterface(
 	}
 }
 
+/**
+ * Keep only the transitive TypePlan closure of the requested roots. The
+ * reconstructed surgical scope may still carry base vocabulary aliases
+ * (vec3f, mat4x4f, ...); they are referenced by name only in predeclared
+ * WGSL and do not need struct emission.
+ */
+export function prunePlan(plan: LayoutPlan, typeRoots: readonly string[]): LayoutPlan {
+	const byName = new Map(plan.types.map((type) => [type.name, type]));
+	const selected = new Set<string>();
+	const visitValue = (value: unknown): void => {
+		if (!value || typeof value !== "object") return;
+		if (Array.isArray(value)) {
+			for (const item of value) visitValue(item);
+			return;
+		}
+		const record = value as Record<string, unknown>;
+		if (record.kind === "reference" && typeof record.name === "string") {
+			visitType(record.name);
+		}
+		for (const child of Object.values(record)) visitValue(child);
+	};
+	const visitType = (name: string): void => {
+		if (selected.has(name)) return;
+		const type = byName.get(name);
+		if (!type) {
+			throw new Error(`Schema type '${name}' was not found in the surgical scope.`);
+		}
+		selected.add(name);
+		visitValue(type);
+	};
+	for (const root of typeRoots) visitType(root);
+	return {
+		...plan,
+		types: plan.types.filter((type) => selected.has(type.name)),
+	};
+}
+
 export class ShaderLinker {
+	private readonly nameCache = new Map<object, string>();
+	private nameCounter = 0;
+
 	constructor(
 		private readonly scope: Scope<any>,
 		private readonly aliases: TypeAliasIndex,
 		private readonly options: LinkerOptions = {},
 	) {}
 
+	/**
+	 * Resolve the schema root name for a declared shader type or codec. Named
+	 * scope types pass through; anonymous types get a per-link internal key
+	 * (`_type_<n>`), only used as the plan/WGSL identifier.
+	 */
+	private nameFor(type: ArkType): string {
+		const existing = this.nameCache.get(type as object);
+		if (existing) return existing;
+		let name: string;
+		try {
+			name = resolveNamedType(type, this.aliases);
+		} catch {
+			name = `_type_${this.nameCounter++}`;
+		}
+		this.nameCache.set(type as object, name);
+		return name;
+	}
+
+	/**
+	 * Partition the program's schema roots (buffer uses plus declared types
+	 * and codecs) into native and packed sets, as name+instance pairs.
+	 */
+	private collectRoots(
+		uses: NormalizedUse[],
+		declaredTypes: readonly ArkType[],
+		codecTypes: readonly ArkType[],
+	): {
+		nativeRoots: SurgicalRoot[];
+		packedRoots: SurgicalRoot[];
+		allTypeRoots: string[];
+	} {
+		const declaredRoots = declaredTypes.map((type) => ({
+			name: this.nameFor(type),
+			instance: type,
+		}));
+		const codecRoots = codecTypes.map((type) => ({
+			name: this.nameFor(type),
+			instance: type,
+		}));
+		const useRoots = uses.map((use) => ({
+			name: use.typeName,
+			instance: use.resource.type,
+		}));
+		const byName = new Map<string, SurgicalRoot>(
+			[...useRoots, ...declaredRoots, ...codecRoots].map((root) => [root.name, root]),
+		);
+		const nativeRoots = [...new Set([
+			...uses.filter((use) => use.representation === "native").map((use) => use.typeName),
+			...declaredRoots.map((root) => root.name),
+		])].map((name) => byName.get(name)!);
+		const packedRoots = [...new Set([
+			...uses.filter((use) => use.representation === "packed").map((use) => use.typeName),
+			...codecRoots.map((root) => root.name),
+		])].map((name) => byName.get(name)!);
+		return {
+			nativeRoots,
+			packedRoots,
+			allTypeRoots: [...new Set(
+				[...nativeRoots, ...packedRoots].map((root) => root.name),
+			)],
+		};
+	}
+
 	link(
 		computePrograms: readonly ComputeHandleImpl<any, any>[],
 		renderPrograms: readonly RenderHandleImpl<any, any, any, any, any>[],
-	): SandblasterLinkResult {
+	): { programs: readonly LinkedProgram[] } {
 		const programs: LinkedProgram[] = [
 			...computePrograms.map((program) => this.linkComputeProgram(program)),
 			...renderPrograms.map((program) => this.linkRenderProgram(program)),
@@ -313,48 +439,32 @@ export class ShaderLinker {
 		return { programs };
 	}
 
-	private buildPlan(typeRoots: string[], label: string): LayoutPlan | null {
-		if (typeRoots.length === 0) return null;
-		// ArkType's selective export does not retain every named dependency. Analyze
-		// the complete vocabulary first, then retain the transitive TypePlan closure.
-		const module = (this.scope as any).export();
-		const result = new SchemaAnalyzer().analyze(module, {
+	/**
+	 * Analyze an isolated scope containing only the transitive closure of
+	 * `roots`, imported into the base sandblaster vocabulary. Unrelated app
+	 * types never reach the SchemaAnalyzer, so rich types (maps, DTOs, state
+	 * schemas) cannot break binary plan generation. Roots are supplied as
+	 * resolved instances, so anonymous buffer types need no scope
+	 * registration.
+	 */
+	private buildSurgicalPlan(
+		roots: SurgicalRoot[],
+		label: string,
+		autoPack: boolean,
+	): { plan: LayoutPlan | null; module: Record<string, unknown> } {
+		const module = exportSurgicalScope(roots, this.scope, this.aliases);
+		if (roots.length === 0) return { plan: null, module };
+		const result = new SchemaAnalyzer().analyze(module as any, {
 			...this.options.schema,
 			schemaName: this.options.schema?.schemaName ?? label,
 			layout: "std430",
 			mode: "binary",
-			autoPack: this.options.autoPack ?? this.options.schema?.autoPack ?? false,
+			autoPack,
 		});
 		if (result.errors?.length) {
 			throw new Error(`Schema analysis failed for '${label}': ${result.errors.join("; ")}`);
 		}
-		const plan = result.plan;
-		const byName = new Map(plan.types.map((type) => [type.name, type]));
-		const selected = new Set<string>();
-		const visitValue = (value: unknown): void => {
-			if (!value || typeof value !== "object") return;
-			if (Array.isArray(value)) {
-				for (const item of value) visitValue(item);
-				return;
-			}
-			const record = value as Record<string, unknown>;
-			if (record.kind === "reference" && typeof record.name === "string") {
-				visitType(record.name);
-			}
-			for (const child of Object.values(record)) visitValue(child);
-		};
-		const visitType = (name: string): void => {
-			if (selected.has(name)) return;
-			const type = byName.get(name);
-			if (!type) throw new Error(`Schema type '${name}' was not found while linking '${label}'.`);
-			selected.add(name);
-			visitValue(type);
-		};
-		for (const root of typeRoots) visitType(root);
-		return {
-			...plan,
-			types: plan.types.filter((type) => selected.has(type.name)),
-		};
+		return { plan: prunePlan(result.plan, roots.map((root) => root.name)), module };
 	}
 
 	private linkComputeProgram(
@@ -362,26 +472,33 @@ export class ShaderLinker {
 	): LinkedComputeProgram {
 		const descriptor = handle.descriptor;
 		const uses = normalizeResources(descriptor.resources ?? {}, this.aliases);
-		const typeRoots = [...new Set([
-			...uses.map((use) => use.typeName),
-			...(descriptor.types ?? []).map((type) => resolveNamedType(type, this.aliases)),
-		])];
+
+		// Collect native vs packed roots separately: native types are emitted
+		// as structs; packed types additionally get bitpacked pack/unpack
+		// helpers sized by their packed layout. Roots carry resolved instances
+		// so anonymous buffer types work without scope registration.
+		const { nativeRoots, packedRoots, allTypeRoots } = this.collectRoots(
+			uses,
+			descriptor.types ?? [],
+			descriptor.codecs ?? [],
+		);
 		const label = descriptor.label ?? `compute-${handle.id}`;
-		const plan = this.buildPlan(typeRoots, label);
-		const packedRoots = [...new Set(
-			[
-				...uses.filter((use) => use.representation === "packed").map((use) => use.typeName),
-				...(descriptor.codecs ?? []).map((type) => resolveNamedType(type, this.aliases)),
-			],
-		)];
-		const helperPlan = this.buildPlan(packedRoots, `${label}-helpers`);
-		const typesSource = plan
-			? exportPlan(plan, "wgsl", { outputStyle: "types" })
+
+		const { plan: typesPlan, module: typesModule } = this.buildSurgicalPlan(
+			[...nativeRoots, ...packedRoots],
+			label,
+			false,
+		);
+		const { plan: helpersPlan } = this.buildSurgicalPlan(packedRoots, `${label}-packed`, true);
+
+		const typesSource = typesPlan
+			? exportPlan(typesPlan, "wgsl", { outputStyle: "types" })
 			: "";
-		const helpersSource = helperPlan
-			? exportPlan(helperPlan, "wgsl", { outputStyle: "helpers" })
+		const helpersSource = helpersPlan
+			? exportPlan(helpersPlan, "wgsl", { outputStyle: "helpers" })
 			: "";
-		const declarations = emitResourceDeclarations(uses, plan);
+
+		const declarations = emitResourceDeclarations(uses, typesPlan, helpersPlan);
 		const params = readComputeParams(descriptor.compute.params);
 		const paramsSource = emitParams(params);
 		const entryPoint = descriptor.compute.entryPoint ?? "main";
@@ -405,12 +522,27 @@ export class ShaderLinker {
 			label,
 			entryPoint,
 			workgroupSize: [x, y, z],
-			bindings: buildBindingManifest(uses, plan, GPU_SHADER_STAGE.COMPUTE),
+			bindings: buildBindingManifest(uses, typesPlan, helpersPlan, GPU_SHADER_STAGE.COMPUTE),
 			groups: [...new Set(uses.map((use) => use.group))].sort((a, b) => a - b),
-			typeRoots,
+			typeRoots: allTypeRoots,
+		};
+		const pipeline = {
+			...(descriptor.label !== undefined ? { label: descriptor.label } : {}),
+			...(descriptor.compute.constants !== undefined
+				? { constants: { ...descriptor.compute.constants } }
+				: {}),
 		};
 		handle._link(source, manifest);
-		return { kind: "compute", handle: handle as AnyComputeHandle, manifest, source, plan };
+		return {
+			kind: "compute",
+			label,
+			handle: handle as AnyComputeHandle,
+			manifest,
+			source,
+			pipeline,
+			plan: typesPlan ?? helpersPlan,
+			module: typesModule,
+		};
 	}
 
 	private linkRenderProgram(
@@ -418,26 +550,28 @@ export class ShaderLinker {
 	): LinkedRenderProgram {
 		const descriptor = handle.descriptor;
 		const uses = normalizeResources(descriptor.resources ?? {}, this.aliases);
-		const typeRoots = [...new Set([
-			...uses.map((use) => use.typeName),
-			...(descriptor.types ?? []).map((type) => resolveNamedType(type, this.aliases)),
-		])];
+
+		const { nativeRoots, packedRoots, allTypeRoots } = this.collectRoots(
+			uses,
+			descriptor.types ?? [],
+			descriptor.codecs ?? [],
+		);
 		const label = descriptor.label ?? `render-${handle.id}`;
-		const plan = this.buildPlan(typeRoots, label);
-		const packedRoots = [...new Set(
-			[
-				...uses.filter((use) => use.representation === "packed").map((use) => use.typeName),
-				...(descriptor.codecs ?? []).map((type) => resolveNamedType(type, this.aliases)),
-			],
-		)];
-		const helperPlan = this.buildPlan(packedRoots, `${label}-helpers`);
-		const typesSource = plan
-			? exportPlan(plan, "wgsl", { outputStyle: "types" })
+
+		const { plan: typesPlan, module: typesModule } = this.buildSurgicalPlan(
+			[...nativeRoots, ...packedRoots],
+			label,
+			false,
+		);
+		const { plan: helpersPlan } = this.buildSurgicalPlan(packedRoots, `${label}-packed`, true);
+
+		const typesSource = typesPlan
+			? exportPlan(typesPlan, "wgsl", { outputStyle: "types" })
 			: "";
-		const helpersSource = helperPlan
-			? exportPlan(helperPlan, "wgsl", { outputStyle: "helpers" })
+		const helpersSource = helpersPlan
+			? exportPlan(helpersPlan, "wgsl", { outputStyle: "helpers" })
 			: "";
-		const declarations = emitResourceDeclarations(uses, plan);
+		const declarations = emitResourceDeclarations(uses, typesPlan, helpersPlan);
 
 		const vertexEntryPoint = descriptor.vertex.entryPoint ?? "vertexMain";
 		const vertexParams = readShaderInterface(
@@ -524,11 +658,54 @@ export class ShaderLinker {
 						...(fragmentOutputStruct ? { outputStruct: fragmentOutputStruct } : {}),
 					},
 				} : {}),
-			bindings: buildBindingManifest(uses, plan, visibility),
+			bindings: buildBindingManifest(uses, typesPlan, helpersPlan, visibility),
 			groups: [...new Set(uses.map((use) => use.group))].sort((a, b) => a - b),
-			typeRoots,
+			typeRoots: allTypeRoots,
+		};
+		const pipeline = {
+			...(descriptor.label !== undefined ? { label: descriptor.label } : {}),
+			vertex: {
+				...(descriptor.vertex.constants !== undefined
+					? { constants: { ...descriptor.vertex.constants } }
+					: {}),
+				...(descriptor.vertex.buffers !== undefined
+					? {
+						buffers: Array.from(descriptor.vertex.buffers, (buffer) =>
+							buffer
+								? { ...buffer, attributes: Array.from(buffer.attributes) }
+								: null
+						),
+					}
+					: {}),
+			},
+			...(descriptor.fragment
+				? {
+					fragment: {
+						targets: Array.from(descriptor.fragment.targets, (target) => target ?? null),
+						...(descriptor.fragment.constants !== undefined
+							? { constants: { ...descriptor.fragment.constants } }
+							: {}),
+					},
+				}
+				: {}),
+			...(descriptor.primitive !== undefined ? { primitive: descriptor.primitive } : {}),
+			...(descriptor.depthStencil !== undefined
+				? { depthStencil: descriptor.depthStencil }
+				: {}),
+			...(descriptor.multisample !== undefined
+				? { multisample: descriptor.multisample }
+				: {}),
 		};
 		handle._link(source, manifest);
-		return { kind: "render", handle: handle as AnyRenderHandle, manifest, source, plan };
+		return {
+			kind: "render",
+			label,
+			handle: handle as AnyRenderHandle,
+			manifest,
+			source,
+			pipeline,
+			plan: typesPlan ?? helpersPlan,
+			module: typesModule,
+		};
 	}
 }
