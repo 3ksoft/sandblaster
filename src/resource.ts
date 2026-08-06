@@ -103,6 +103,18 @@ export class BufferResourceImpl<T extends ArkType>
 		return bytes;
 	}
 
+	encodeInto(value: T["inferIn"], view: DataView, offset = 0): void {
+		if (!this.info || !this.codec) {
+			throw new Error("Cannot encode a buffer record before engine.compile().");
+		}
+		if (offset < 0 || offset + this.info.physicalStride > view.byteLength) {
+			throw new RangeError(
+				`Encoded buffer record [${offset}, ${offset + this.info.physicalStride}) exceeds target view size ${view.byteLength}.`,
+			);
+		}
+		this.codec.serialize(value, view, offset);
+	}
+
 	write(value: T["inferIn"], options: BufferWriteOptions = {}): void {
 		if (!this.device || !this.gpuBuffer || !this.info || !this.codec) {
 			throw new Error("Cannot write a buffer before engine.compile().");

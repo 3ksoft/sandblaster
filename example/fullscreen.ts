@@ -1,11 +1,27 @@
 import { scope } from "arktype";
-import { Sandblaster, sandblaster } from "../src";
+import { wgsl } from "@schema-pop/schema";
+import { Sandblaster } from "../src";
+
+// Shader-IO location keywords are example-local vocabulary since src/scope.ts
+// was dropped: a WGSL value type decorated with an @location(0) attribute.
+const location0_vec2f = wgsl.type("vec2f").configure({
+	description: "@location(0)",
+	category: "shader-type:vec2f",
+});
+const location0_vec4f = wgsl.type("vec4f").configure({
+	description: "@location(0)",
+	category: "shader-type:vec4f",
+});
 
 export async function createFullscreenRenderer(
 	device: GPUDevice,
 	format: GPUTextureFormat,
 ) {
-	const $ = scope({ ...sandblaster.import() });
+	const $ = scope({
+		...wgsl.import(),
+		location0_vec2f,
+		location0_vec4f,
+	});
 	const engine = Sandblaster.create($);
 	const vertexParams = engine.type({ vertexIndex: "vertex_index" });
 	const vertexReturns = engine.type({

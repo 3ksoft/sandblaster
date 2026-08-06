@@ -87,6 +87,58 @@ describe("Sandblaster compile lifecycle", () => {
 
 		expect(() => engine.buffer(Result)).toThrow("state is 'ready'");
 	});
+
+	test("batches compute passes with named dynamic offsets and cached resource overrides", async () => {
+		const $ = scope({
+			...wgsl.import(),
+			Op: { value: "u32" },
+		});
+		const engine = Sandblaster.create($);
+		const op = engine.buffer(engine.type("Op"), { size: 1024 });
+		const weights = engine.buffer(engine.type("u32"), { label: "default-weight" });
+		const compute = engine.compute({
+			label: "runtime-bindings",
+			resources: {
+				op: {
+					resource: op,
+					buffer: { type: "uniform", hasDynamicOffset: true, minBindingSize: 4 },
+					size: 4,
+				},
+				weights: {
+					resource: weights,
+					group: 1,
+					buffer: { type: "read-only-storage" },
+				},
+			},
+			compute: { workgroupSize: 1, code: "" },
+		});
+		const { device, log } = createFakeDevice();
+		await engine.compile({ device });
+
+		const page = device.createBuffer({ size: 64, usage: GPU_BUFFER_USAGE.STORAGE });
+		const compiledBindGroups = log.bindGroups.length;
+		engine.submit((encoder) => {
+			encoder.compute({}, (pass) => {
+				pass.run(compute, { workgroups: [1] }, {
+					dynamicOffsets: { op: 256 },
+					resources: { weights: page },
+				});
+				pass.run(compute, { workgroups: [1] }, {
+					dynamicOffsets: { op: 512 },
+					resources: { weights: page },
+				});
+			});
+		});
+
+		expect(log.submits).toBe(1);
+		expect(log.dispatches).toEqual([[1, 1, 1], [1, 1, 1]]);
+		// The first runtime page creates one group-1 override; the second dispatch reuses it.
+		expect(log.bindGroups).toHaveLength(compiledBindGroups + 1);
+		const group0Sets = log.bindGroupSets.filter((entry) => entry.group === 0);
+		expect(group0Sets.map((entry) => entry.dynamicOffsets)).toEqual([[256], [512]]);
+		const group1Sets = log.bindGroupSets.filter((entry) => entry.group === 1);
+		expect(group1Sets[0]!.bindGroup).toBe(group1Sets[1]!.bindGroup);
+	});
 });
 
 describe("aggregated shader compilation", () => {

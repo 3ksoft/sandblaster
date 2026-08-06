@@ -239,6 +239,14 @@ const BUILTIN_TYPES: Record<string, string> = {
 	sample_index: "u32",
 	sample_mask: "u32",
 	primitive_index: "u32",
+	// schema-pop's wgsl vocabulary also carries these u32 builtins, whose
+	// meta has wgslBuiltin but no wgslType decoration.
+	global_invocation_index: "u32",
+	workgroup_index: "u32",
+	subgroup_invocation_id: "u32",
+	subgroup_size: "u32",
+	subgroup_id: "u32",
+	num_subgroups: "u32",
 };
 
 const LEGAL_BUILTINS: Record<ShaderStage, Record<ShaderDirection, ReadonlySet<string>>> = {
@@ -249,6 +257,12 @@ const LEGAL_BUILTINS: Record<ShaderStage, Record<ShaderDirection, ReadonlySet<st
 			"local_invocation_index",
 			"workgroup_id",
 			"num_workgroups",
+			"global_invocation_index",
+			"workgroup_index",
+			"subgroup_invocation_id",
+			"subgroup_size",
+			"subgroup_id",
+			"num_subgroups",
 		]),
 		output: new Set(),
 	},
@@ -279,12 +293,16 @@ function findRootMeta(node: any): Record<string, unknown> {
 }
 
 function readBuiltin(meta: Record<string, unknown>): string | null {
-	if (typeof meta.shaderBuiltin === "string") return meta.shaderBuiltin;
-	if (typeof meta.description === "string") {
-		const match = /^@builtin\(([^)]+)\)$/.exec(meta.description.trim());
-		if (match) return match[1]!;
-	}
-	return null;
+	const raw = typeof meta.shaderBuiltin === "string"
+		? meta.shaderBuiltin
+		: typeof meta.wgslBuiltin === "string"
+			? meta.wgslBuiltin
+			: typeof meta.description === "string"
+				? /^@builtin\(([^)]+)\)$/.exec(meta.description.trim())?.[1] ?? null
+				: null;
+	// schema-pop's vocabulary key for @builtin(position) is 'builtin_position';
+	// WGSL (and Sandblaster's interface model) call the builtin 'position'.
+	return raw ? (raw === "builtin_position" ? "position" : raw) : null;
 }
 
 function readLocation(meta: Record<string, unknown>): number | null {
@@ -298,6 +316,7 @@ function readLocation(meta: Record<string, unknown>): number | null {
 
 function readShaderType(meta: Record<string, unknown>): string | null {
 	if (typeof meta.shaderType === "string") return meta.shaderType;
+	if (typeof meta.wgslType === "string") return meta.wgslType;
 	if (typeof meta.category === "string" && meta.category.startsWith("shader-type:")) {
 		return meta.category.slice("shader-type:".length);
 	}

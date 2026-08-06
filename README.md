@@ -140,6 +140,18 @@ engine.submit((encoder) => {
 });
 ```
 
+Shader-IO keywords such as `location0_vec2f` are application vocabulary, not
+part of the Sandblaster package (the former `src/scope.ts` was dropped). The
+tests and examples define them locally as a WGSL value type decorated with
+`@location(0)`:
+
+```ts
+const location0_vec2f = wgsl.type("vec2f").configure({
+	description: "@location(0)",
+	category: "shader-type:vec2f",
+});
+```
+
 When a stage has `returns`, Sandblaster generates its output structure,
 predeclares `out`, and appends `return out`. The stage body only assigns fields
 such as `out.position` and `out.color`.

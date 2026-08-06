@@ -1,8 +1,9 @@
 import { $ as salinaScope, ENGINE } from "../../sandblaster/packages/schema/src/schema";
 import { scope } from "arktype";
-import { parseComputeShader, sandblaster, Sandblaster } from "../src";
+import { parseComputeShader, Sandblaster } from "../src";
+import { wgsl } from "@schema-pop/schema";
 
-const $builtins = scope({ ...sandblaster.import() });
+const $builtins = scope({ ...wgsl.import() });
 
 export interface SalinaIntegrateBuffers {
 	simulation: GPUBuffer;

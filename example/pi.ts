@@ -1,11 +1,12 @@
 import { scope } from "arktype";
-import { Sandblaster, sandblaster } from "../src";
+import { wgsl } from "@schema-pop/schema";
+import { Sandblaster } from "../src";
 
 const TOTAL_STEPS = 1 << 21;
 const FIXED_SCALE = 1_000_000;
 
 const $ = scope({
-	...sandblaster.import(),
+	...wgsl.import(),
 	Result: {
 		sumFixed: "au32 = 0",
 	},

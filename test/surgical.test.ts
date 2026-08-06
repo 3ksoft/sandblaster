@@ -3,7 +3,14 @@ import { scope } from "arktype";
 import { fromModule } from "@schema-pop/core";
 import { Sandblaster } from "../src";
 import { createFakeDevice } from "./fakeDevice";
-import { wgsl } from "@schema-pop/schema"
+import { wgsl } from "@schema-pop/schema";
+
+// Shader-IO location keywords are test-local vocabulary since src/scope.ts was
+// dropped: a WGSL value type decorated with an @location(0) attribute.
+const location0_vec4f = wgsl.type("vec4f").configure({
+	description: "@location(0)",
+	category: "shader-type:vec4f",
+});
 
 describe("Sandblaster surgical scopes", () => {
 	test("isolates shader types from rich app types that break full-vocabulary analysis", () => {
@@ -66,16 +73,17 @@ describe("Sandblaster surgical scopes", () => {
 	});
 
 	test("links a render shader whose scope also holds rich types", () => {
-		const $ = scope({
-			...wgsl.import(),
-			Data: { value: "u32" },
-			UiState: { kv: "Record<string, number>" },
-		});
-		const engine = Sandblaster.create($);
-		const data = engine.buffer(engine.type("Data"), { representation: "native" });
-		const vertexParams = engine.type({ vertexIndex: "vertex_index" });
-		const vertexReturns = engine.type({ position: "builtin_position" });
-		const fragmentReturns = engine.type({ color: "vec4f" });
+	const $ = scope({
+		...wgsl.import(),
+		location0_vec4f,
+		Data: { value: "u32" },
+		UiState: { kv: "Record<string, number>" },
+	});
+	const engine = Sandblaster.create($);
+	const data = engine.buffer(engine.type("Data"), { representation: "native" });
+	const vertexParams = engine.type({ vertexIndex: "vertex_index" });
+	const vertexReturns = engine.type({ position: "builtin_position" });
+	const fragmentReturns = engine.type({ color: "location0_vec4f" });
 		const render = engine.render({
 			label: "surgical-render",
 			resources: { data: { resource: data, buffer: { type: "read-only-storage" } } },
@@ -268,13 +276,13 @@ describe("Sandblaster surgical scopes", () => {
 		};
 		expect(opParams.type).toBe("object");
 		expect(opParams.fields).toHaveProperty("reserved");
-		expect(opParams.fields.reserved.required).toBe(true);
+		expect(opParams.fields.reserved?.required).toBe(true);
 	});
 
 	test("compiles packed and native buffers of the same type in one engine", async () => {
 		const $ = scope({
 			...wgsl.import(),
-			Flags: { ready: "bool", done: "bool" },
+			Flags: { ready: "boolean", done: "boolean" },
 		});
 		const engine = Sandblaster.create($);
 		const packed = engine.buffer(engine.type("Flags"), { representation: "packed" });

@@ -2,20 +2,17 @@ import { describe, expect, test } from "bun:test";
 import { scope } from "arktype";
 import { Sandblaster } from "../src";
 import { createFakeDevice } from "./fakeDevice";
-import { wgsl } from "@schema-pop/schema"
+import { wgsl } from "@schema-pop/schema";
 
 function createFullscreenEngine() {
-	const $ = scope({
-		...wgsl.import(),
-	});
-	const engine = Sandblaster.create($);
+	const engine = Sandblaster.blank();
 	const vertexParams = engine.type({ vertexIndex: "vertex_index" });
 	const vertexReturns = engine.type({
 		position: "builtin_position",
-		uv: "location0_vec2f",
+		uv: "vec2f",
 	});
-	const fragmentParams = engine.type({ uv: "location0_vec2f" });
-	const fragmentReturns = engine.type({ color: "location0_vec4f" });
+	const fragmentParams = engine.type({ uv: "vec2f" });
+	const fragmentReturns = engine.type({ color: "vec4f" });
 	const render = engine.render({
 		label: "fullscreen",
 		vertex: {
@@ -90,7 +87,7 @@ describe("Sandblaster render pipeline", () => {
 		const data = engine.buffer(engine.type("Data"));
 		const vertexParams = engine.type({ vertexIndex: "vertex_index" });
 		const vertexReturns = engine.type({ position: "builtin_position" });
-		const fragmentReturns = engine.type({ color: "location0_vec4f" });
+		const fragmentReturns = engine.type({ color: "vec4f" });
 		engine.render({
 			resources: {
 				data: { resource: data, group: 1, buffer: { type: "read-only-storage" } },

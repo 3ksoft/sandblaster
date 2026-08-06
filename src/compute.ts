@@ -15,6 +15,8 @@ export class ComputeHandleImpl<
 	private linkedSource: string | undefined;
 	private linkedManifest: LinkedComputeProgramManifest | undefined;
 	private bindGroups = new Map<number, GPUBindGroup>();
+	private bindGroupLayouts = new Map<number, GPUBindGroupLayout>();
+	private overrideBindGroups = new Map<string, GPUBindGroup>();
 
 	constructor(
 		readonly id: number,
@@ -54,17 +56,34 @@ export class ComputeHandleImpl<
 	_compile(
 		pipeline: GPUComputePipeline,
 		bindGroups: Map<number, GPUBindGroup>,
+		bindGroupLayouts: Map<number, GPUBindGroupLayout>,
 	): void {
 		this.compiledPipeline = pipeline;
 		this.bindGroups = bindGroups;
+		this.bindGroupLayouts = bindGroupLayouts;
+		this.overrideBindGroups.clear();
 	}
 
 	_getBindGroups(): ReadonlyMap<number, GPUBindGroup> {
 		return this.bindGroups;
 	}
 
+	_getBindGroupLayout(group: number): GPUBindGroupLayout | undefined {
+		return this.bindGroupLayouts.get(group);
+	}
+
+	_getOverrideBindGroup(key: string): GPUBindGroup | undefined {
+		return this.overrideBindGroups.get(key);
+	}
+
+	_setOverrideBindGroup(key: string, bindGroup: GPUBindGroup): void {
+		this.overrideBindGroups.set(key, bindGroup);
+	}
+
 	_destroy(): void {
 		this.compiledPipeline = undefined;
 		this.bindGroups.clear();
+		this.bindGroupLayouts.clear();
+		this.overrideBindGroups.clear();
 	}
 }

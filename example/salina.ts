@@ -1,11 +1,12 @@
 import { scope } from "arktype";
-import { Sandblaster, sandblaster } from "../src";
+import { wgsl } from "@schema-pop/schema";
+import { Sandblaster } from "../src";
 
 // Compatibility spike based on Salina's real mpmClearGrid pipeline. The full
 // migration will import these definitions from @sandblaster/schema once GPU
 // bindings and shader metadata no longer live in that schema.
 const $ = scope({
-	...sandblaster.import(),
+	...wgsl.import(),
 	MpmGridNode: {
 		mass: "au32",
 		velX: "au32",

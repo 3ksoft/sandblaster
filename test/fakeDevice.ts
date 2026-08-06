@@ -8,6 +8,7 @@ export interface FakeDeviceLog {
 	renderPipelines: GPURenderPipelineDescriptor[];
 	renderPasses: GPURenderPassDescriptor[];
 	dispatches: number[][];
+	bindGroupSets: Array<{ group: number; bindGroup: GPUBindGroup; dynamicOffsets: number[] }>;
 	draws: number[][];
 	submits: number;
 }
@@ -49,6 +50,7 @@ export function createFakeDevice(
 		renderPipelines: [],
 		renderPasses: [],
 		dispatches: [],
+		bindGroupSets: [],
 		draws: [],
 		submits: 0,
 	};
@@ -121,7 +123,13 @@ export function createFakeDevice(
 				beginComputePass() {
 					return {
 						setPipeline() {},
-						setBindGroup() {},
+						setBindGroup(group: number, bindGroup: GPUBindGroup, dynamicOffsets?: Iterable<number>) {
+							log.bindGroupSets.push({
+								group,
+								bindGroup,
+								dynamicOffsets: dynamicOffsets ? [...dynamicOffsets] : [],
+							});
+						},
 						dispatchWorkgroups(x: number, y = 1, z = 1) {
 							log.dispatches.push([x, y, z]);
 						},

@@ -59,6 +59,9 @@ export type SandblasterBufferDescriptor<T extends ArkType> = Omit<
 	readonly representation: BufferRepresentation;
 	readonly ready: boolean;
 	readonly gpu: GPUBuffer;
+	readonly compiledInfo: CompiledBufferInfo;
+	/** Encode one logical record into caller-owned staging memory without submitting it. */
+	encodeInto(value: T["inferIn"], view: DataView, offset?: number): void;
 	write(value: T["inferIn"], options?: BufferWriteOptions): void;
 	readback(options?: BufferReadbackOptions): Promise<T["infer"] | T["infer"][] | null>;
 }
@@ -393,8 +396,45 @@ export type ComputeDispatch =
 		indirectOffset?: GPUSize64;
 	};
 
+export type RuntimeBufferBinding =
+	| GPUBuffer
+	| AnyBufferResource
+	| GPUBufferBinding;
+
+export type ComputeRunResourceOverrides<R extends ShaderResources> = Partial<
+	Record<Extract<keyof R, string>, RuntimeBufferBinding>
+>;
+
+export type ComputeRunDynamicOffsets<R extends ShaderResources> = Partial<
+	Record<Extract<keyof R, string>, GPUBufferDynamicOffset>
+>;
+
+export interface ComputeRunOptions<R extends ShaderResources = ShaderResources> {
+	/**
+	 * Per-dispatch buffer overrides keyed by the resource name declared on the
+	 * compute program. Bind groups are cached by the concrete GPUBuffer
+	 * identities and binding ranges, so repeated tensor pages do not allocate a
+	 * new GPUBindGroup every dispatch.
+	 */
+	resources?: ComputeRunResourceOverrides<R>;
+	/**
+	 * Dynamic buffer offsets keyed by resource name. Only bindings declared
+	 * with `buffer.hasDynamicOffset: true` accept an offset. Omitted dynamic
+	 * bindings use offset 0.
+	 */
+	dynamicOffsets?: ComputeRunDynamicOffsets<R>;
+}
+
 export interface ComputePassRunner {
-	run(program: AnyComputeHandle, dispatch: ComputeDispatch): void;
+	readonly gpu: GPUComputePassEncoder;
+	run<
+		P extends ArkType | undefined,
+		R extends ShaderResources,
+	>(
+		program: ComputeHandle<P, R>,
+		dispatch: ComputeDispatch,
+		options?: ComputeRunOptions<R>,
+	): void;
 }
 
 export interface RenderPassRunner {
@@ -402,7 +442,7 @@ export interface RenderPassRunner {
 	setPipeline(program: AnyRenderHandle): void;
 	setVertexBuffer(
 		slot: GPUIndex32,
-		buffer: GPUBuffer | null | undefined,
+		buffer: GPUBuffer | null,
 		offset?: GPUSize64,
 		size?: GPUSize64,
 	): void;
@@ -431,6 +471,10 @@ export interface RenderPassRunner {
 
 export interface SandblasterCommandEncoder {
 	readonly gpu: GPUCommandEncoder;
+	compute(
+		descriptor: GPUComputePassDescriptor,
+		callback: (pass: ComputePassRunner) => void,
+	): void;
 	render(
 		descriptor: GPURenderPassDescriptor,
 		callback: (pass: RenderPassRunner) => void,

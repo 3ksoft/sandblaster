@@ -1,17 +1,32 @@
 {
   "name": "@sandblaster/core-next",
-  "version": "0.0.0",
-  "private": true,
-  "type": "module",
-  "exports": {
-    ".": "./src/index.ts"
-  },
+  "version": "0.2.0",
+	"type": "module",
+	"main": "./dist/index.js",
+	"module": "./dist/index.js",
+	"bun:main": "./src/index.ts",
+	"types": "./dist/src/index.d.ts",
+	"files": [
+		"dist",
+		"src"
+	],
+	"exports": {
+		".": {
+			"types": "./dist/src/index.d.ts",
+			"default": "./dist/index.js"
+		}
+	},
   "scripts": {
+    "build": "rm -rf dist && bun build ./src/index.ts --outdir ./dist --target node --packages external && tsgo --declaration --emitDeclarationOnly --outDir dist --noEmit false && bun link",
     "typecheck": "tsgo --noEmit",
-    "test": "bun test"
+    "test": "bun test",
+    "node:cleanup": "rm -rf $(fd --no-ignore tsconfig.tsbuildinfo) && rm -rf $(fd --no-ignore bun.lock) && rm -rf $(fd --no-ignore node_modules) && bun pm cache rm && bun i"
   },
   "dependencies": {
-    "arktype": "2.2.1"
+    "arktype": "2.2.3",
+    "@schema-pop/schema": "link:@schema-pop/schema",
+    "@schema-pop/core": "link:@schema-pop/core",
+    "@schema-pop/exporter": "link:@schema-pop/exporter"
   },
   "devDependencies": {
     "@types/bun": "^1.3.13",
