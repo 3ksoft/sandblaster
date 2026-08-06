@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { scope } from "arktype";
-import { Sandblaster, sandblaster } from "../src";
+import { Sandblaster } from "../src";
 import { createFakeDevice } from "./fakeDevice";
+import { wgsl } from "@schema-pop/schema"
 
 function createFullscreenEngine() {
 	const $ = scope({
-		...sandblaster.import(),
+		...wgsl.import(),
 	});
 	const engine = Sandblaster.create($);
 	const vertexParams = engine.type({ vertexIndex: "vertex_index" });
@@ -82,7 +83,7 @@ describe("Sandblaster render pipeline", () => {
 	});
 	test("binds render resources with vertex and fragment visibility", async () => {
 		const $ = scope({
-			...sandblaster.import(),
+			...wgsl.import(),
 			Data: { value: "u32" },
 		});
 		const engine = Sandblaster.create($);

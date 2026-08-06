@@ -1,12 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { scope } from "arktype";
-import { parseComputeShader, Sandblaster, sandblaster } from "../src";
+import { parseComputeShader, Sandblaster } from "../src";
 import { createFakeDevice } from "./fakeDevice";
+import { wgsl } from "@schema-pop/schema"
 
 describe("Sandblaster linker", () => {
 	test("resolves engine.type(name) through the owning scope", () => {
 		const $ = scope({
-			...sandblaster.import(),
+			...wgsl.import(),
 			Result: { sumFixed: "au32 = 0" },
 		});
 		const engine = Sandblaster.create($);
@@ -21,7 +22,7 @@ describe("Sandblaster linker", () => {
 
 	test("exports only resource roots and assigns stable bindings per group", () => {
 		const $ = scope({
-			...sandblaster.import(),
+			...wgsl.import(),
 			Result: { sumFixed: "au32 = 0" },
 			Other: { something: "Result" },
 		});
@@ -59,7 +60,7 @@ describe("Sandblaster linker", () => {
 
 	test("rejects non-builtin compute params during linking", () => {
 		const $ = scope({
-			...sandblaster.import(),
+			...wgsl.import(),
 			Result: { value: "u32" },
 		});
 		const engine = Sandblaster.create($);
@@ -79,7 +80,7 @@ describe("Sandblaster linker", () => {
 
 	test("places shared WGSL includes before the generated entry point", () => {
 		const $ = scope({
-			...sandblaster.import(),
+			...wgsl.import(),
 			Result: { value: "u32" },
 		});
 		const engine = Sandblaster.create($);
@@ -100,7 +101,7 @@ describe("Sandblaster linker", () => {
 
 	test("links uniform buffer uses when explicitly requested", async () => {
 		const $ = scope({
-			...sandblaster.import(),
+			...wgsl.import(),
 			Params: { scale: "f32", bias: "f32" },
 		});
 		const engine = Sandblaster.create($);

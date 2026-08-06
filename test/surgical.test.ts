@@ -1,13 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { scope } from "arktype";
 import { fromModule } from "@schema-pop/core";
-import { Sandblaster, sandblaster } from "../src";
+import { Sandblaster } from "../src";
 import { createFakeDevice } from "./fakeDevice";
+import { wgsl } from "@schema-pop/schema"
 
 describe("Sandblaster surgical scopes", () => {
 	test("isolates shader types from rich app types that break full-vocabulary analysis", () => {
 		const $ = scope({
-			...sandblaster.import(),
+			...wgsl.import(),
 			Vec3: { x: "f32", y: "f32", z: "f32" },
 			Particle: { pos: "Vec3", vel: "Vec3", mass: "f32" },
 			// Rich types (maps) fail binary analysis; they must never reach
@@ -34,7 +35,7 @@ describe("Sandblaster surgical scopes", () => {
 
 	test("declares packed resources as codec words and native resources as structs", () => {
 		const $ = scope({
-			...sandblaster.import(),
+			...wgsl.import(),
 			Vec3: { x: "f32", y: "f32", z: "f32" },
 			Particle: { pos: "Vec3", mass: "f32" },
 		});
@@ -66,7 +67,7 @@ describe("Sandblaster surgical scopes", () => {
 
 	test("links a render shader whose scope also holds rich types", () => {
 		const $ = scope({
-			...sandblaster.import(),
+			...wgsl.import(),
 			Data: { value: "u32" },
 			UiState: { kv: "Record<string, number>" },
 		});
@@ -74,7 +75,7 @@ describe("Sandblaster surgical scopes", () => {
 		const data = engine.buffer(engine.type("Data"), { representation: "native" });
 		const vertexParams = engine.type({ vertexIndex: "vertex_index" });
 		const vertexReturns = engine.type({ position: "builtin_position" });
-		const fragmentReturns = engine.type({ color: "location0_vec4f" });
+		const fragmentReturns = engine.type({ color: "vec4f" });
 		const render = engine.render({
 			label: "surgical-render",
 			resources: { data: { resource: data, buffer: { type: "read-only-storage" } } },
@@ -99,7 +100,7 @@ describe("Sandblaster surgical scopes", () => {
 
 	test("links anonymous array buffers without any named scope type", () => {
 		const $ = scope({
-			...sandblaster.import(),
+			...wgsl.import(),
 		});
 		const engine = Sandblaster.create($);
 		const tokens = engine.buffer(engine.type("u32[] == 1024"), {
@@ -125,7 +126,7 @@ describe("Sandblaster surgical scopes", () => {
 
 	test("links an anonymous struct buffer and preserves named references via the closure", () => {
 		const $ = scope({
-			...sandblaster.import(),
+			...wgsl.import(),
 			Vec3: { x: "f32", y: "f32", z: "f32" },
 		});
 		const engine = Sandblaster.create($);
@@ -149,7 +150,7 @@ describe("Sandblaster surgical scopes", () => {
 
 	test("compiles an engine mixing named and anonymous buffer types", async () => {
 		const $ = scope({
-			...sandblaster.import(),
+			...wgsl.import(),
 			Result: { sum: "f32" },
 		});
 		const engine = Sandblaster.create($);
@@ -173,7 +174,7 @@ describe("Sandblaster surgical scopes", () => {
 
 	test("defaults buffers to native; bitpacking is opt-in", () => {
 		const $ = scope({
-			...sandblaster.import(),
+			...wgsl.import(),
 			Particle: { pos: "vec3f", mass: "f32" },
 		});
 		const engine = Sandblaster.create($);
@@ -190,7 +191,7 @@ describe("Sandblaster surgical scopes", () => {
 
 	test("compiles a packed struct with several small unsigned fields (bitOffset regression)", async () => {
 		const $ = scope({
-			...sandblaster.import(),
+			...wgsl.import(),
 			// Under autoPack these are bit-packed into 32-bit words at
 			// bitOffsets 0/8/16/24, which used to fail plan validation.
 			Bits: { a: "u8", b: "u8", c: "u8", d: "u8" },
@@ -220,7 +221,7 @@ describe("Sandblaster surgical scopes", () => {
 
 	test("exposes the surgical scope on linked programs for downstream inspection", () => {
 		const $ = scope({
-			...sandblaster.import(),
+			...wgsl.import(),
 			OpParamsMode: "'none' | 'a' | 'b'",
 			OpParams: {
 				// Nested anonymous fixed-length array + defaulted fields, the
@@ -272,7 +273,7 @@ describe("Sandblaster surgical scopes", () => {
 
 	test("compiles packed and native buffers of the same type in one engine", async () => {
 		const $ = scope({
-			...sandblaster.import(),
+			...wgsl.import(),
 			Flags: { ready: "bool", done: "bool" },
 		});
 		const engine = Sandblaster.create($);

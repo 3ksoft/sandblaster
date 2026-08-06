@@ -6,7 +6,7 @@
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true,
-    "types": ["@webgpu/types", "bun"]
+    "types": ["bun"]
   },
   "include": ["src/**/*.ts", "test/**/*.ts"]
 }

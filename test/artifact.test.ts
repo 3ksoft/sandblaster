@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { scope } from "arktype";
-import { Sandblaster, sandblaster } from "../src";
+import { Sandblaster } from "../src";
 import { createFakeDevice } from "./fakeDevice";
+import { wgsl } from "@schema-pop/schema"
 
 function defineEngine(count = 2) {
 	const $ = scope({
-		...sandblaster.import(),
+		...wgsl.import(),
 		Value: { n: "u32" },
 	});
 	const engine = Sandblaster.create($);

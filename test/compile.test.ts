@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { scope } from "arktype";
-import { Sandblaster, sandblaster, type ProgramCompileResult } from "../src";
+import { Sandblaster, type ProgramCompileResult } from "../src";
 import { GPU_BUFFER_USAGE } from "../src/gpu";
+import { wgsl } from "@schema-pop/schema"
 import {
 	createFakeDevice,
 	type FakeCompilationMessage,
@@ -26,7 +27,7 @@ const wgslWarning = (lineNum: number, linePos: number, message: string): FakeCom
 describe("Sandblaster compile lifecycle", () => {
 	test("supports the strict-CSP interpreted runtime codec", async () => {
 		const $ = scope({
-			...sandblaster.import(),
+			...wgsl.import(),
 			Value: { n: "u32" },
 		});
 		const engine = Sandblaster.create($, { codec: "interpreted" });
@@ -43,7 +44,7 @@ describe("Sandblaster compile lifecycle", () => {
 
 	test("materializes buffers, groups and compute pipelines", async () => {
 		const $ = scope({
-			...sandblaster.import(),
+			...wgsl.import(),
 			Result: { sumFixed: "au32 = 0" },
 		});
 		const engine = Sandblaster.create($);
@@ -91,7 +92,7 @@ describe("Sandblaster compile lifecycle", () => {
 describe("aggregated shader compilation", () => {
 	test("aggregates WGSL failures across programs instead of stopping at the first", async () => {
 		const $ = scope({
-			...sandblaster.import(),
+			...wgsl.import(),
 			Value: { n: "u32" },
 		});
 		const engine = Sandblaster.create($);
@@ -143,7 +144,7 @@ describe("aggregated shader compilation", () => {
 
 	test("reports partial success and rolls back buffers and programs", async () => {
 		const $ = scope({
-			...sandblaster.import(),
+			...wgsl.import(),
 			Value: { n: "u32" },
 		});
 		const engine = Sandblaster.create($);
@@ -179,7 +180,7 @@ describe("aggregated shader compilation", () => {
 
 	test("reports a fully successful compile with per-program entries", async () => {
 		const $ = scope({
-			...sandblaster.import(),
+			...wgsl.import(),
 			Value: { n: "u32" },
 		});
 		const engine = Sandblaster.create($);
@@ -204,7 +205,7 @@ describe("aggregated shader compilation", () => {
 
 	test("can recover: a later compile after an aggregated failure succeeds", async () => {
 		const $ = scope({
-			...sandblaster.import(),
+			...wgsl.import(),
 			Value: { n: "u32" },
 		});
 		const engine = Sandblaster.create($);
@@ -231,7 +232,7 @@ describe("aggregated shader compilation", () => {
 
 	test("aggregates validate and pipeline failures alongside wgsl failures", async () => {
 		const $ = scope({
-			...sandblaster.import(),
+			...wgsl.import(),
 			Value: { n: "u32" },
 		});
 		const engine = Sandblaster.create($);
@@ -276,7 +277,7 @@ describe("aggregated shader compilation", () => {
 
 	test("still throws on fatal errors like buffer materialization", async () => {
 		const $ = scope({
-			...sandblaster.import(),
+			...wgsl.import(),
 			Value: { n: "u32" },
 		});
 		const engine = Sandblaster.create($);
