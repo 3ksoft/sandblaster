@@ -51,7 +51,9 @@ export type SandblasterBufferDescriptor<T extends ArkType> = Omit<
 	 * 'packed' opts into schema-pop bitpacking.
 	 */
 	representation?: BufferRepresentation;
-};	export interface BufferResource<T extends ArkType = ArkType> {
+};
+
+export interface BufferResource<T extends ArkType = ArkType> {
 	readonly kind: "buffer";
 	readonly type: T;
 	readonly descriptor: SandblasterBufferDescriptor<T>;
@@ -77,7 +79,9 @@ export interface BufferReadbackOptions {
 	dropIfBusy?: boolean;
 }
 
-export type AnyBufferResource = BufferResource<ArkType>;	export type ExplicitBufferResourceUse<
+export type AnyBufferResource = BufferResource<ArkType>;
+
+export type ExplicitBufferResourceUse<
 	R extends AnyBufferResource = AnyBufferResource,
 > = Omit<GPUBufferBinding, "buffer"> & {
 	resource: R;
@@ -162,6 +166,8 @@ export type SandblasterRenderPipelineDescriptor<
 	types?: readonly ArkType[];
 	/** Additional schema types requiring generated WGSL pack/unpack helpers. */
 	codecs?: readonly ArkType[];
+	/** Shared WGSL declarations inserted before the generated entry points. */
+	includes?: readonly string[];
 	vertex: SandblasterVertexStage<VP, VO>;
 	fragment?: SandblasterFragmentStage<FP, FO>;
 };

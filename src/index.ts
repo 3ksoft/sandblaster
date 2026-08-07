@@ -1,6 +1,21 @@
 export { Sandblaster } from "./engine";
+export { Samdoneter } from "./samdoneter";
+export type {
+	Nanoseconds,
+	SamdoneterOptions,
+	SamdoneterPass,
+	SamdoneterPassKind,
+	SamdoneterReport,
+} from "./samdoneter";
+export { location, locations } from "./vocabulary";
+export type {
+	LocationAlias,
+	LocationVocabulary,
+	WgslTypeName,
+} from "./vocabulary";
 export { parseComputeShader } from "./wgsl";
-export type { ParsedComputeShader } from "./wgsl";	export type {
+export type { ParsedComputeShader } from "./wgsl";
+export type {
 	AnyBufferResource,
 	AnyComputeHandle,
 	AnyRenderHandle,

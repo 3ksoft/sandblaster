@@ -1,36 +1,50 @@
 {
-  "name": "@sandblaster/core-next",
-  "version": "0.2.0",
+	"name": "@sandblaster/core",
+	"version": "0.2.3",
+	"description": "Typed WebGPU compute and render engine driven by a single ArkType scope",
+	"license": "MIT",
 	"type": "module",
 	"main": "./dist/index.js",
 	"module": "./dist/index.js",
 	"bun:main": "./src/index.ts",
-	"types": "./dist/src/index.d.ts",
+	"types": "./dist/index.d.ts",
+	"keywords": [
+		"webgpu",
+		"wgsl",
+		"gpgpu",
+		"compute-shader",
+		"arktype",
+		"schema"
+	],
 	"files": [
 		"dist",
 		"src"
 	],
 	"exports": {
 		".": {
-			"types": "./dist/src/index.d.ts",
+			"types": "./dist/index.d.ts",
 			"default": "./dist/index.js"
-		}
+		},
+		"./package.json": "./package.json"
 	},
-  "scripts": {
-    "build": "rm -rf dist && bun build ./src/index.ts --outdir ./dist --target node --packages external && tsgo --declaration --emitDeclarationOnly --outDir dist --noEmit false && bun link",
-    "typecheck": "tsgo --noEmit",
-    "test": "bun test",
-    "node:cleanup": "rm -rf $(fd --no-ignore tsconfig.tsbuildinfo) && rm -rf $(fd --no-ignore bun.lock) && rm -rf $(fd --no-ignore node_modules) && bun pm cache rm && bun i"
-  },
-  "dependencies": {
-    "arktype": "2.2.3",
-    "@schema-pop/schema": "link:@schema-pop/schema",
-    "@schema-pop/core": "link:@schema-pop/core",
-    "@schema-pop/exporter": "link:@schema-pop/exporter"
-  },
-  "devDependencies": {
-    "@types/bun": "^1.3.13",
-    "typescript": "^7.0.2",
-    "vite": "^8.2.0"
-  }
+	"scripts": {
+		"build": "rm -rf dist && bun build ./src/index.ts --outdir ./dist --target node --packages external && tsgo -p tsconfig.build.json",
+		"link:local": "bun run build && bun link",
+		"typecheck": "tsgo --noEmit",
+		"test": "bun test",
+		"check": "bun run typecheck && bun test",
+		"example": "vite",
+		"node:cleanup": "rm -rf $(fd --no-ignore tsconfig.tsbuildinfo) && rm -rf $(fd --no-ignore bun.lock) && rm -rf $(fd --no-ignore node_modules) && bun pm cache rm && bun i"
+	},
+	"dependencies": {
+		"arktype": "2.2.3",
+		"@schema-pop/schema": "link:@schema-pop/schema",
+		"@schema-pop/core": "link:@schema-pop/core",
+		"@schema-pop/exporter": "link:@schema-pop/exporter"
+	},
+	"devDependencies": {
+		"@types/bun": "^1.3.13",
+		"typescript": "^7.0.2",
+		"vite": "^8.2.0"
+	}
 }

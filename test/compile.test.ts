@@ -141,6 +141,109 @@ describe("Sandblaster compile lifecycle", () => {
 	});
 });
 
+describe("encoding into a foreign command encoder", () => {
+	async function migrationEngine(device: GPUDevice) {
+		const $ = scope({ ...wgsl.import(), Cell: { value: "u32" } });
+		const engine = Sandblaster.create($);
+		const cells = engine.buffer(engine.type("Cell"), { count: 8 });
+		const step = engine.compute({
+			label: "step",
+			resources: { cells },
+			compute: { workgroupSize: 4, code: "" },
+		});
+		await engine.compile({ device });
+		return { engine, step };
+	}
+
+	test("records passes without owning the encoder", async () => {
+		const { device, log } = createFakeDevice();
+		const { engine, step } = await migrationEngine(device);
+
+		// The legacy side owns this encoder: Sandblaster must not finish or
+		// submit it, and must not create one of its own.
+		const encodersBefore = log.commandEncoders;
+		const foreign = device.createCommandEncoder({ label: "legacy-frame" });
+
+		engine.encodeComputePass(foreign, (pass) => {
+			pass.run(step, { items: 8 });
+		}, { label: "sandblaster-a" });
+		engine.encodeComputePass(foreign, (pass) => {
+			pass.run(step, { workgroups: [2] });
+		}, { label: "sandblaster-b" });
+
+		expect(log.commandEncoders).toBe(encodersBefore + 1);
+		expect(log.computePasses.map((pass) => pass.label))
+			.toEqual(["sandblaster-a", "sandblaster-b"]);
+		expect(log.computePassEnds).toBe(2);
+		expect(log.dispatches).toEqual([[2, 1, 1], [2, 1, 1]]);
+		// Nothing was submitted: the owner still holds an unfinished encoder.
+		expect(log.submits).toBe(0);
+
+		device.queue.submit([foreign.finish()]);
+		expect(log.submits).toBe(1);
+	});
+
+	test("binds the same groups as an engine-owned pass", async () => {
+		const { device, log } = createFakeDevice();
+		const { engine, step } = await migrationEngine(device);
+
+		engine.computePass((pass) => pass.run(step, { workgroups: [1] }));
+		const owned = log.bindGroupSets.splice(0);
+
+		const foreign = device.createCommandEncoder();
+		engine.encodeComputePass(foreign, (pass) => pass.run(step, { workgroups: [1] }));
+
+		expect(log.bindGroupSets).toEqual(owned);
+	});
+
+	test("an attached probe instruments foreign passes under caller-driven timing", async () => {
+		const { device, log } = createFakeDevice({
+			features: ["timestamp-query"],
+			timestamps: [0n, 3_000n],
+		});
+		const { engine, step } = await migrationEngine(device);
+		const probe = engine.attachSamdoneter({ capacity: 4 })!;
+
+		const foreign = device.createCommandEncoder();
+		probe.beginFrame();
+		engine.encodeComputePass(foreign, (pass) => pass.run(step, { workgroups: [1] }), {
+			label: "measured",
+		});
+		probe.resolve(foreign);
+		device.queue.submit([foreign.finish()]);
+
+		expect(log.computePasses.at(-1)!.timestampWrites).toBeDefined();
+		expect(log.querySetResolves).toEqual([{ first: 0, count: 2 }]);
+
+		const report = await probe.read();
+		expect(report.passes).toEqual([
+			{ index: 0, kind: "compute", label: "measured", durationNs: 3_000 },
+		]);
+	});
+
+	test("refuses to encode before compile and after destroy", async () => {
+		const { device } = createFakeDevice();
+		const $ = scope({ ...wgsl.import(), Cell: { value: "u32" } });
+		const engine = Sandblaster.create($);
+		const cells = engine.buffer(engine.type("Cell"));
+		const step = engine.compute({
+			resources: { cells },
+			compute: { workgroupSize: 1, code: "" },
+		});
+
+		const encoder = device.createCommandEncoder();
+		expect(() => engine.encodeComputePass(encoder, () => {}))
+			.toThrow("state is 'defining'");
+
+		await engine.compile({ device });
+		engine.encodeComputePass(encoder, (pass) => pass.run(step, { workgroups: [1] }));
+
+		engine.destroy();
+		expect(() => engine.encodeComputePass(encoder, () => {}))
+			.toThrow("state is 'destroyed'");
+	});
+});
+
 describe("aggregated shader compilation", () => {
 	test("aggregates WGSL failures across programs instead of stopping at the first", async () => {
 		const $ = scope({

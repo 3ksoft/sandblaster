@@ -11,6 +11,14 @@ export interface FakeDeviceLog {
 	bindGroupSets: Array<{ group: number; bindGroup: GPUBindGroup; dynamicOffsets: number[] }>;
 	draws: number[][];
 	submits: number;
+	/** Descriptors as they reached beginComputePass, for instrumentation tests. */
+	computePasses: GPUComputePassDescriptor[];
+	/** Command encoders the engine created itself. */
+	commandEncoders: number;
+	/** end() calls, to prove every pass was closed exactly once. */
+	computePassEnds: number;
+	querySets: GPUQuerySetDescriptor[];
+	querySetResolves: Array<{ first: number; count: number }>;
 }
 
 /** Structural stand-in for GPUCompilationMessage (no __brand required). */
@@ -35,6 +43,13 @@ export interface FakeDeviceOptions {
 	 * GPU pipeline validation errors.
 	 */
 	pipelineFailures?: readonly string[];
+	/** Advertise optional device features, e.g. ["timestamp-query"]. */
+	features?: readonly string[];
+	/**
+	 * Raw timestamp values the readback buffer should contain, as
+	 * [begin, end] pairs in nanoseconds.
+	 */
+	timestamps?: readonly bigint[];
 }
 
 export function createFakeDevice(
@@ -53,15 +68,27 @@ export function createFakeDevice(
 		bindGroupSets: [],
 		draws: [],
 		submits: 0,
+		computePasses: [],
+		commandEncoders: 0,
+		computePassEnds: 0,
+		querySets: [],
+		querySetResolves: [],
 	};
 	const queue = {
 		writeBuffer() {},
 		submit(commandBuffers: Iterable<GPUCommandBuffer>) {
 			log.submits += [...commandBuffers].length;
 		},
+		onSubmittedWorkDone: () => Promise.resolve(),
 	} as unknown as GPUQueue;
+	const features = new Set(options.features ?? []);
 	const device = {
 		queue,
+		features,
+		createQuerySet(descriptor: GPUQuerySetDescriptor) {
+			log.querySets.push(descriptor);
+			return { count: descriptor.count, type: descriptor.type, destroy() {} } as unknown as GPUQuerySet;
+		},
 		limits: {
 			maxComputeWorkgroupsPerDimension: 65535,
 			maxComputeWorkgroupSizeX: 256,
@@ -75,9 +102,18 @@ export function createFakeDevice(
 		createBuffer(descriptor: GPUBufferDescriptor) {
 			log.buffers.push(descriptor);
 			const bytes = new ArrayBuffer(Number(descriptor.size));
+			// Seed a readback buffer with the caller's fake timestamps so the
+			// probe can be exercised without a real GPU.
+			if (options.timestamps && (Number(descriptor.usage) & 0x0001) !== 0) {
+				const view = new BigUint64Array(bytes);
+				for (let i = 0; i < options.timestamps.length && i < view.length; i++) {
+					view[i] = options.timestamps[i]!;
+				}
+			}
 			return {
 				size: descriptor.size,
 				usage: descriptor.usage,
+				mapAsync: () => Promise.resolve(),
 				getMappedRange: () => bytes,
 				unmap() {},
 				destroy() {},
@@ -119,8 +155,10 @@ export function createFakeDevice(
 			return { label: descriptor.label ?? "" } as GPURenderPipeline;
 		},
 		createCommandEncoder() {
+			log.commandEncoders++;
 			return {
-				beginComputePass() {
+				beginComputePass(descriptor: GPUComputePassDescriptor = {}) {
+					log.computePasses.push(descriptor);
 					return {
 						setPipeline() {},
 						setBindGroup(group: number, bindGroup: GPUBindGroup, dynamicOffsets?: Iterable<number>) {
@@ -134,7 +172,7 @@ export function createFakeDevice(
 							log.dispatches.push([x, y, z]);
 						},
 						dispatchWorkgroupsIndirect() {},
-						end() {},
+						end() { log.computePassEnds++; },
 					};
 				},
 				beginRenderPass(descriptor: GPURenderPassDescriptor) {
@@ -156,6 +194,13 @@ export function createFakeDevice(
 					};
 				},
 				copyBufferToBuffer() {},
+				resolveQuerySet(
+					_set: GPUQuerySet,
+					first: number,
+					count: number,
+				) {
+					log.querySetResolves.push({ first, count });
+				},
 				finish() { return {} as GPUCommandBuffer; },
 			};
 		},

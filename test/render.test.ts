@@ -1,18 +1,23 @@
 import { describe, expect, test } from "bun:test";
 import { scope } from "arktype";
-import { Sandblaster } from "../src";
+import { location, locations, Sandblaster } from "../src";
 import { createFakeDevice } from "./fakeDevice";
 import { wgsl } from "@schema-pop/schema";
 
+// Shader-IO location keywords are application vocabulary, not part of any
+// package scope. locations() generates them for spreading into one.
+const shaderIO = locations(["vec2f", "vec4f"]);
+
 function createFullscreenEngine() {
-	const engine = Sandblaster.blank();
+	const $ = scope({ ...wgsl.import(), ...shaderIO });
+	const engine = Sandblaster.create($);
 	const vertexParams = engine.type({ vertexIndex: "vertex_index" });
 	const vertexReturns = engine.type({
 		position: "builtin_position",
-		uv: "vec2f",
+		uv: "location0_vec2f",
 	});
-	const fragmentParams = engine.type({ uv: "vec2f" });
-	const fragmentReturns = engine.type({ color: "vec4f" });
+	const fragmentParams = engine.type({ uv: "location0_vec2f" });
+	const fragmentReturns = engine.type({ color: "location0_vec4f" });
 	const render = engine.render({
 		label: "fullscreen",
 		vertex: {
@@ -81,13 +86,14 @@ describe("Sandblaster render pipeline", () => {
 	test("binds render resources with vertex and fragment visibility", async () => {
 		const $ = scope({
 			...wgsl.import(),
+			...shaderIO,
 			Data: { value: "u32" },
 		});
 		const engine = Sandblaster.create($);
 		const data = engine.buffer(engine.type("Data"));
 		const vertexParams = engine.type({ vertexIndex: "vertex_index" });
 		const vertexReturns = engine.type({ position: "builtin_position" });
-		const fragmentReturns = engine.type({ color: "vec4f" });
+		const fragmentReturns = engine.type({ color: "location0_vec4f" });
 		engine.render({
 			resources: {
 				data: { resource: data, group: 1, buffer: { type: "read-only-storage" } },
@@ -115,4 +121,62 @@ describe("Sandblaster render pipeline", () => {
 		expect(entries[0]!.visibility).toBe(3);
 	});
 
+	test("places shared WGSL includes before the generated entry points", () => {
+		const $ = scope({ ...wgsl.import(), ...shaderIO });
+		const engine = Sandblaster.create($);
+		const render = engine.render({
+			includes: ["fn tint(uv: vec2f) -> vec4f { return vec4f(uv, 0.0, 1.0); }"],
+			vertex: {
+				params: engine.type({ vertexIndex: "vertex_index" }),
+				returns: engine.type({
+					position: "builtin_position",
+					uv: "location0_vec2f",
+				}),
+				code: "out.position = vec4f(0.0, 0.0, 0.0, 1.0);\nout.uv = vec2f(0.0);",
+			},
+			fragment: {
+				params: engine.type({ uv: "location0_vec2f" }),
+				returns: engine.type({ color: "location0_vec4f" }),
+				code: "out.color = tint(uv);",
+				targets: [{ format: "bgra8unorm" }],
+			},
+		});
+
+		engine.link();
+		expect(render.source).toContain("fn tint(uv: vec2f)");
+		expect(render.source.indexOf("fn tint")).toBeLessThan(
+			render.source.indexOf("@vertex"),
+		);
+	});
+});
+
+describe("shader-IO location vocabulary", () => {
+	test("decorates a WGSL value type with its location attribute", () => {
+		const $ = scope({ ...wgsl.import(), uv: location(2, "vec2f") });
+		const engine = Sandblaster.create($);
+		const render = engine.render({
+			vertex: {
+				params: engine.type({ vertexIndex: "vertex_index" }),
+				returns: engine.type({ position: "builtin_position", coords: "uv" }),
+				code: "out.position = vec4f(0.0, 0.0, 0.0, 1.0);\nout.coords = vec2f(0.0);",
+			},
+		});
+
+		engine.link();
+		expect(render.source).toContain("@location(2) coords: vec2f");
+	});
+
+	test("generates the cross product of locations and value types", () => {
+		const vocabulary = locations(["vec2f", "f32"], [0, 1]);
+		expect(Object.keys(vocabulary).sort()).toEqual([
+			"location0_f32",
+			"location0_vec2f",
+			"location1_f32",
+			"location1_vec2f",
+		]);
+	});
+
+	test("rejects a negative location", () => {
+		expect(() => location(-1, "vec4f")).toThrow(/non-negative integer/);
+	});
 });

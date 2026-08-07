@@ -619,6 +619,7 @@ export class ShaderLinker {
 			typesSource.trim(),
 			helpersSource.trim(),
 			declarations,
+			...(descriptor.includes ?? []),
 			vertexOutputStruct ? emitOutputStruct(vertexOutputStruct, vertexReturns) : "",
 			fragmentOutputStruct ? emitOutputStruct(fragmentOutputStruct, fragmentReturns) : "",
 			emitStageFunction({

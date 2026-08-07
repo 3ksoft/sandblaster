@@ -1,0 +1,251 @@
+/**
+ * Samdoneter — GPU pass timing probe.
+ *
+ * Design constraint, and the reason this is a probe rather than a feature:
+ * with no probe attached the engine must emit exactly the command stream it
+ * emitted before. Instrumentation therefore only ever *decorates a pass
+ * descriptor*; it never reorders, splits or inserts work. A submission with no
+ * probe pays one nullish check per compute pass and nothing else.
+ *
+ * What it can and cannot see:
+ *
+ * - WebGPU writes timestamps only at pass boundaries, so granularity is one
+ *   pass (compute or render). Per-dispatch and per-draw numbers are not
+ *   obtainable without splitting passes, which changes the schedule being
+ *   measured — that decision belongs to the caller, not here.
+ * - `timestamp-query` is an optional feature and must be requested at device
+ *   creation. When it is absent, attach() returns null instead of silently
+ *   producing zeros.
+ * - Browsers quantize timestamp values (Chrome to ~100µs) while native backends
+ *   report full resolution. Reports carry the observed resolution so callers
+ *   can tell a real measurement from a quantization floor.
+ */
+
+import { GPU_BUFFER_USAGE, GPU_MAP_MODE } from "./gpu";
+
+/** Nanoseconds, as reported by the backend's timestamp domain. */
+export type Nanoseconds = number;
+
+export interface SamdoneterOptions {
+	/**
+	 * Passes instrumented per submission. Passes beyond this are executed
+	 * untouched and counted in `skipped`.
+	 */
+	capacity?: number;
+	label?: string;
+}
+
+export type SamdoneterPassKind = "compute" | "render";
+
+/**
+ * Any pass descriptor carrying timestamp writes. The compute and render
+ * variants are structurally identical, so one code path decorates both.
+ */
+type TimestampablePassDescriptor =
+	| GPUComputePassDescriptor
+	| GPURenderPassDescriptor;
+
+export interface SamdoneterPass {
+	/** Position within the submission, across both pass kinds. */
+	index: number;
+	kind: SamdoneterPassKind;
+	label: string;
+	durationNs: Nanoseconds;
+}
+
+export interface SamdoneterReport {
+	passes: SamdoneterPass[];
+	/** Sum of pass durations. Excludes gaps between passes. */
+	gpuNs: Nanoseconds;
+	/** Wall time from submit() to queue completion, for comparison. */
+	wallMs: number;
+	/**
+	 * Passes that exceeded capacity or ran while a readback was pending. They
+	 * executed normally but are absent from `passes`.
+	 */
+	skipped: number;
+	/**
+	 * Smallest non-zero duration observed. On a quantizing backend this is the
+	 * quantization step, not a measurement.
+	 */
+	resolutionNs: Nanoseconds;
+}
+
+const TIMESTAMP_BYTES = 8;
+const DEFAULT_CAPACITY = 256;
+
+export class Samdoneter {
+	private readonly querySet: GPUQuerySet;
+	private readonly resolveBuffer: GPUBuffer;
+	private readonly readBuffer: GPUBuffer;
+	private readonly labels: string[] = [];
+	private readonly kinds: SamdoneterPassKind[] = [];
+	private used = 0;
+	private skipped = 0;
+	private busy = false;
+	private startedAt = 0;
+	private destroyed = false;
+
+	private constructor(
+		private readonly device: GPUDevice,
+		readonly capacity: number,
+		label: string,
+	) {
+		this.querySet = device.createQuerySet({
+			label: `${label}.queries`,
+			type: "timestamp",
+			count: capacity * 2,
+		});
+		const bytes = capacity * 2 * TIMESTAMP_BYTES;
+		this.resolveBuffer = device.createBuffer({
+			label: `${label}.resolve`,
+			size: bytes,
+			usage: GPU_BUFFER_USAGE.QUERY_RESOLVE | GPU_BUFFER_USAGE.COPY_SRC,
+		});
+		this.readBuffer = device.createBuffer({
+			label: `${label}.readback`,
+			size: bytes,
+			usage: GPU_BUFFER_USAGE.COPY_DST | GPU_BUFFER_USAGE.MAP_READ,
+		});
+	}
+
+	static supported(device: GPUDevice): boolean {
+		// Defensive: pure unit-test devices may not model the feature set at all.
+		return device.features?.has?.("timestamp-query") ?? false;
+	}
+
+	/**
+	 * Create a probe, or null when the device was not created with
+	 * `timestamp-query`. Returning null rather than throwing keeps profiling an
+	 * optional capability at every call site.
+	 */
+	static create(device: GPUDevice, options: SamdoneterOptions = {}): Samdoneter | null {
+		if (!Samdoneter.supported(device)) return null;
+		const capacity = Math.max(1, Math.floor(options.capacity ?? DEFAULT_CAPACITY));
+		return new Samdoneter(device, capacity, options.label ?? "samdoneter");
+	}
+
+	/**
+	 * Start a new measurement window, discarding the previous one.
+	 *
+	 * `engine.submit()` calls this for you. Call it yourself when you drive a
+	 * command encoder Sandblaster does not own — pair it with `resolve()` on the
+	 * same encoder, or the probe keeps accumulating passes across frames until
+	 * it runs out of capacity.
+	 */
+	beginFrame(): void {
+		this.labels.length = 0;
+		this.kinds.length = 0;
+		this.used = 0;
+		this.skipped = 0;
+		this.startedAt = performance.now();
+	}
+
+	/**
+	 * @internal Attach timestamp writes to one pass descriptor.
+	 *
+	 * A descriptor that already carries timestampWrites is returned untouched:
+	 * the caller's own instrumentation wins, and WebGPU permits only one set.
+	 */
+	_decorate<D extends TimestampablePassDescriptor>(
+		descriptor: D,
+		kind: SamdoneterPassKind,
+	): D {
+		if (this.destroyed || this.busy || descriptor.timestampWrites !== undefined) {
+			if (!this.destroyed && descriptor.timestampWrites === undefined) this.skipped++;
+			return descriptor;
+		}
+		if (this.used >= this.capacity) {
+			this.skipped++;
+			return descriptor;
+		}
+		const index = this.used++;
+		this.labels.push(descriptor.label ?? `${kind} pass ${index}`);
+		this.kinds.push(kind);
+		return {
+			...descriptor,
+			timestampWrites: {
+				querySet: this.querySet,
+				beginningOfPassWriteIndex: index * 2,
+				endOfPassWriteIndex: index * 2 + 1,
+			},
+		};
+	}
+
+	/**
+	 * Encode the query resolve and readback copy.
+	 *
+	 * `engine.submit()` calls this for you. On an encoder you own, call it after
+	 * every instrumented pass has been recorded and before `finish()` — a
+	 * resolve encoded earlier reads back timestamps the GPU has not written yet.
+	 * Encoding no passes is a no-op.
+	 */
+	resolve(encoder: GPUCommandEncoder): void {
+		if (this.destroyed || this.busy || this.used === 0) return;
+		const count = this.used * 2;
+		encoder.resolveQuerySet(this.querySet, 0, count, this.resolveBuffer, 0);
+		encoder.copyBufferToBuffer(
+			this.resolveBuffer,
+			0,
+			this.readBuffer,
+			0,
+			count * TIMESTAMP_BYTES,
+		);
+		this.busy = true;
+	}
+
+	/**
+	 * Read the last submission's timings.
+	 *
+	 * Awaits queue completion, so the wall time reported here is the honest
+	 * cost of the submission including any queueing.
+	 */
+	async read(): Promise<SamdoneterReport> {
+		const skipped = this.skipped;
+		if (this.destroyed || this.used === 0) {
+			return { passes: [], gpuNs: 0, wallMs: 0, skipped, resolutionNs: 0 };
+		}
+		await this.device.queue.onSubmittedWorkDone();
+		const wallMs = performance.now() - this.startedAt;
+
+		await this.readBuffer.mapAsync(GPU_MAP_MODE.READ);
+		const stamps = new BigUint64Array(this.readBuffer.getMappedRange().slice(0));
+		this.readBuffer.unmap();
+		this.busy = false;
+
+		const passes: SamdoneterPass[] = [];
+		let gpuNs = 0;
+		let resolutionNs = Number.POSITIVE_INFINITY;
+		for (let index = 0; index < this.used; index++) {
+			const begin = stamps[index * 2]!;
+			const end = stamps[index * 2 + 1]!;
+			// A backend may report zero for a pass it could not stamp; treating
+			// that as a duration would silently understate the total.
+			if (end <= begin) continue;
+			const durationNs = Number(end - begin);
+			passes.push({
+				index,
+				kind: this.kinds[index] ?? "compute",
+				label: this.labels[index] ?? `pass ${index}`,
+				durationNs,
+			});
+			gpuNs += durationNs;
+			if (durationNs < resolutionNs) resolutionNs = durationNs;
+		}
+		return {
+			passes,
+			gpuNs,
+			wallMs,
+			skipped,
+			resolutionNs: Number.isFinite(resolutionNs) ? resolutionNs : 0,
+		};
+	}
+
+	destroy(): void {
+		if (this.destroyed) return;
+		this.destroyed = true;
+		this.querySet.destroy();
+		this.resolveBuffer.destroy();
+		this.readBuffer.destroy();
+	}
+}

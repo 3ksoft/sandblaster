@@ -11,6 +11,7 @@ import { GPU_BUFFER_USAGE, alignTo } from "./gpu";
 import { prunePlan, ShaderLinker } from "./linker";
 import { RenderHandleImpl } from "./render";
 import { BufferResourceImpl } from "./resource";
+import { Samdoneter, type SamdoneterOptions } from "./samdoneter";
 import type {
 	AnyRenderHandle,
 	ArkType,
@@ -82,6 +83,17 @@ class CompilePhaseError extends Error {
 const now = (): number =>
 	typeof performance !== "undefined" ? performance.now() : Date.now();
 
+/** Manifest-derived binding layout for one program. See Sandblaster.bindPlan. */
+interface BindPlan {
+	bindingByName: Map<string, LinkedBindingManifest>;
+	/** Sorted by binding index. */
+	bindingsByGroup: Map<number, LinkedBindingManifest[]>;
+	/** Only groups that actually take dynamic offsets appear here. */
+	dynamicNamesByGroup: Map<number, string[]>;
+}
+
+const EMPTY_BINDINGS: readonly LinkedBindingManifest[] = [];
+
 export class Sandblaster<$ extends object = object> {
 	readonly type: Scope<$>["type"];
 	readonly define: Scope<$>["define"];
@@ -98,6 +110,10 @@ export class Sandblaster<$ extends object = object> {
 	private loadedArtifact: SandblasterArtifact | undefined;
 	private readonly runtimeBufferIds = new WeakMap<GPUBuffer, number>();
 	private nextRuntimeBufferId = 0;
+	private readonly bindPlans = new WeakMap<object, BindPlan>();
+	private readonly resourcesById = new Map<number, BufferResourceImpl<any>>();
+	/** Optional pass-timing probe. Undefined is the uninstrumented fast path. */
+	private samdoneter: Samdoneter | undefined;
 
 	private constructor(
 		readonly scope: Scope<$>,
@@ -368,10 +384,47 @@ export class Sandblaster<$ extends object = object> {
 		const encoder = device.createCommandEncoder({
 			label: descriptor.label ? `${descriptor.label}-encoder` : "sandblaster-compute",
 		});
-		const pass = encoder.beginComputePass(descriptor);
+		// Uninstrumented: this path owns its whole submission, but the probe's
+		// window is opened and resolved by submit(), not here.
+		this.encodePass(encoder, callback, descriptor, false);
+		device.queue.submit([encoder.finish()]);
+	}
+
+	/**
+	 * Encode one compute pass into a command encoder the caller owns.
+	 *
+	 * For mixed pipelines, where Sandblaster programs share a command buffer
+	 * with hand-written or legacy WebGPU code. The engine never calls `finish()`
+	 * or `queue.submit()` on that encoder — recording, ordering and submission
+	 * stay with its owner.
+	 *
+	 * An attached probe still decorates the pass descriptor, but its measurement
+	 * window is not managed here: call `probe.beginFrame()` before recording and
+	 * `probe.resolve(encoder)` after the last pass and before `finish()`.
+	 */
+	encodeComputePass(
+		encoder: GPUCommandEncoder,
+		callback: (pass: ComputePassRunner) => void,
+		descriptor: GPUComputePassDescriptor = {},
+	): void {
+		this.assertReady("encode a compute pass");
+		this.encodePass(encoder, callback, descriptor, true);
+	}
+
+	/** Shared recording core: one begin/end pair around the standard runner. */
+	private encodePass(
+		encoder: GPUCommandEncoder,
+		callback: (pass: ComputePassRunner) => void,
+		descriptor: GPUComputePassDescriptor,
+		instrument: boolean,
+	): void {
+		const pass = encoder.beginComputePass(
+			instrument
+				? this.samdoneter?._decorate(descriptor, "compute") ?? descriptor
+				: descriptor,
+		);
 		callback(this.createComputePassRunner(pass));
 		pass.end();
-		device.queue.submit([encoder.finish()]);
 	}
 
 	/**
@@ -385,15 +438,18 @@ export class Sandblaster<$ extends object = object> {
 		this.assertReady("submit commands");
 		const device = this.device;
 		const gpu = device.createCommandEncoder(descriptor);
+		// With no probe attached this is a nullish check and the descriptor is
+		// forwarded unchanged, so the emitted command stream is identical.
+		this.samdoneter?.beginFrame();
 		const encoder: SandblasterCommandEncoder = {
 			gpu,
 			compute: (passDescriptor, passCallback) => {
-				const pass = gpu.beginComputePass(passDescriptor);
-				passCallback(this.createComputePassRunner(pass));
-				pass.end();
+				this.encodePass(gpu, passCallback, passDescriptor, true);
 			},
 			render: (passDescriptor, passCallback) => {
-				const pass = gpu.beginRenderPass(passDescriptor);
+				const pass = gpu.beginRenderPass(
+					this.samdoneter?._decorate(passDescriptor, "render") ?? passDescriptor,
+				);
 				const runner: RenderPassRunner = {
 					gpu: pass,
 					setPipeline: (rawProgram: AnyRenderHandle) => {
@@ -420,11 +476,35 @@ export class Sandblaster<$ extends object = object> {
 			},
 		};
 		callback(encoder);
+		// Resolving must be encoded after every pass has been recorded, and
+		// before the command buffer is finished.
+		this.samdoneter?.resolve(gpu);
 		device.queue.submit([gpu.finish()]);
+	}
+
+	/**
+	 * Attach a GPU pass-timing probe, or return null when the device was not
+	 * created with the `timestamp-query` feature.
+	 *
+	 * Profiling is opt-in and detachable by design: an attached probe only adds
+	 * a timestampWrites entry to each compute pass descriptor, and detaching
+	 * restores the original command stream exactly.
+	 */
+	attachSamdoneter(options: SamdoneterOptions = {}): Samdoneter | null {
+		this.assertReady("attach a probe");
+		this.samdoneter?.destroy();
+		this.samdoneter = Samdoneter.create(this.device, options) ?? undefined;
+		return this.samdoneter ?? null;
+	}
+
+	detachSamdoneter(): void {
+		this.samdoneter?.destroy();
+		this.samdoneter = undefined;
 	}
 
 	destroy(): void {
 		if (this.currentState === "destroyed") return;
+		this.detachSamdoneter();
 		for (const program of this.computePrograms) program._destroy();
 		for (const program of this.renderPrograms) program._destroy();
 		for (const resource of this.resources) resource._destroy();
@@ -463,9 +543,12 @@ export class Sandblaster<$ extends object = object> {
 		const dynamicOffsets = options?.dynamicOffsets as
 			| Record<string, GPUBufferDynamicOffset | undefined>
 			| undefined;
-		const bindingByName = new Map(
-			program.manifest.bindings.map((binding) => [binding.name, binding] as const),
-		);
+		// Everything derivable from the manifest is computed once per program.
+		// This runs per dispatch, and a decode step issues a few hundred of
+		// them, so rebuilding the name/group maps and re-sorting each time was
+		// pure overhead on the hot path.
+		const plan = this.bindPlan(program);
+		const bindingByName = plan.bindingByName;
 
 		for (const name of Object.keys(resourceOverrides ?? {})) {
 			if (!bindingByName.has(name)) {
@@ -488,19 +571,10 @@ export class Sandblaster<$ extends object = object> {
 			}
 		}
 
-		const bindingsByGroup = new Map<number, LinkedBindingManifest[]>();
-		for (const binding of program.manifest.bindings) {
-			const list = bindingsByGroup.get(binding.group) ?? [];
-			list.push(binding);
-			bindingsByGroup.set(binding.group, list);
-		}
-
 		for (const [group, defaultBindGroup] of program._getBindGroups()) {
-			const groupBindings = (bindingsByGroup.get(group) ?? [])
-				.slice()
-				.sort((a, b) => a.binding - b.binding);
-			const hasOverrides = groupBindings.some(
-				(binding) => resourceOverrides?.[binding.name] !== undefined,
+			const groupBindings = plan.bindingsByGroup.get(group) ?? EMPTY_BINDINGS;
+			const hasOverrides = resourceOverrides !== undefined && groupBindings.some(
+				(binding) => resourceOverrides[binding.name] !== undefined,
 			);
 
 			let bindGroup = defaultBindGroup;
@@ -527,18 +601,60 @@ export class Sandblaster<$ extends object = object> {
 				program._setOverrideBindGroup(key, bindGroup);
 			}
 
-			const offsets = groupBindings
-				.filter((binding) => binding.buffer.hasDynamicOffset)
-				.map((binding) => dynamicOffsets?.[binding.name] ?? 0);
-			if (offsets.length > 0) pass.setBindGroup(group, bindGroup, offsets);
-			else pass.setBindGroup(group, bindGroup);
+			// Which bindings take a dynamic offset is fixed by the manifest;
+			// only the values change, so the common no-offset group binds
+			// without allocating anything.
+			const dynamicNames = plan.dynamicNamesByGroup.get(group);
+			if (dynamicNames === undefined) {
+				pass.setBindGroup(group, bindGroup);
+			} else {
+				const offsets = dynamicNames.map((name) => dynamicOffsets?.[name] ?? 0);
+				pass.setBindGroup(group, bindGroup, offsets);
+			}
 		}
 	}
 
+	/**
+	 * Manifest-derived binding layout, memoized per program.
+	 *
+	 * Pure function of program.manifest, but it used to be recomputed on every
+	 * dispatch. Groups are pre-sorted by binding index, and a group with no
+	 * dynamic offsets is simply absent from dynamicNamesByGroup.
+	 */
+	private bindPlan(program: ComputeHandleImpl<any, any>): BindPlan {
+		const cached = this.bindPlans.get(program);
+		if (cached) return cached;
+
+		const bindingByName = new Map<string, LinkedBindingManifest>();
+		const bindingsByGroup = new Map<number, LinkedBindingManifest[]>();
+		for (const binding of program.manifest.bindings) {
+			bindingByName.set(binding.name, binding);
+			const list = bindingsByGroup.get(binding.group);
+			if (list) list.push(binding);
+			else bindingsByGroup.set(binding.group, [binding]);
+		}
+		const dynamicNamesByGroup = new Map<number, string[]>();
+		for (const [group, list] of bindingsByGroup) {
+			list.sort((a, b) => a.binding - b.binding);
+			const dynamic = list
+				.filter((binding) => binding.buffer.hasDynamicOffset)
+				.map((binding) => binding.name);
+			if (dynamic.length > 0) dynamicNamesByGroup.set(group, dynamic);
+		}
+
+		const plan: BindPlan = { bindingByName, bindingsByGroup, dynamicNamesByGroup };
+		this.bindPlans.set(program, plan);
+		return plan;
+	}
+
 	private defaultGpuBufferBinding(binding: LinkedBindingManifest): GPUBufferBinding {
-		const resource = this.resources.find(
-			(candidate) => candidate.id === binding.resourceId,
-		);
+		let resource = this.resourcesById.get(binding.resourceId);
+		if (!resource) {
+			// Lazily indexed: resources are fixed once compiled, and this path
+			// is hit per binding whenever a dispatch overrides anything.
+			for (const candidate of this.resources) this.resourcesById.set(candidate.id, candidate);
+			resource = this.resourcesById.get(binding.resourceId);
+		}
 		if (!resource) throw new Error(`Missing resource ${binding.resourceId}.`);
 		return {
 			buffer: resource.gpu,
