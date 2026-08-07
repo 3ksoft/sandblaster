@@ -3,40 +3,37 @@
 	<head>
 		<meta charset="UTF-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-		<title>Sandblaster WebGPU Canvas</title>
-		<style>
-			html,
-			body {
-				margin: 0;
-				width: 100%;
-				height: 100%;
-				overflow: hidden;
-				background: #111;
-			}
-
-			#webgpu-canvas {
-				display: block;
-				width: 100vw;
-				height: 100vh;
-			}
-
-			#status {
-				position: fixed;
-				left: 12px;
-				top: 10px;
-				margin: 0;
-				padding: 6px 8px;
-				font: 12px/1.4 monospace;
-				color: #ddd;
-				background: rgb(0 0 0 / 55%);
-				border-radius: 4px;
-				pointer-events: none;
-			}
-		</style>
+		<title>Sandblaster examples</title>
+		<link rel="stylesheet" href="./example/style.css" />
 	</head>
 	<body>
-		<canvas id="webgpu-canvas"></canvas>
-		<pre id="status">initializing WebGPU…</pre>
-		<script type="module" src="/example/canvas.ts"></script>
+		<main class="index">
+			<h1>Sandblaster</h1>
+			<p>
+				Two end-to-end WebGPU examples. Both need a browser with WebGPU
+				enabled.
+			</p>
+			<ul>
+				<li>
+					<a href="/example/gradient.html">
+						<strong>Gradient</strong>
+						<span>
+							The smallest complete path: one scope, one render program, no
+							buffers. Shows the WGSL the engine generated.
+						</span>
+					</a>
+				</li>
+				<li>
+					<a href="/example/particles.html">
+						<strong>Particles</strong>
+						<span>
+							20k particles in a storage buffer, integrated by a compute pass
+							and drawn by a render pass in the same submission, with GPU pass
+							timings.
+						</span>
+					</a>
+				</li>
+			</ul>
+		</main>
 	</body>
 </html>

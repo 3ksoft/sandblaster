@@ -1,126 +1,247 @@
-# Sandblaster v2 — first vertical slice
+# Sandblaster
 
-This is a clean rewrite prototype centered on the new lifecycle:
+A typed WebGPU engine in which a single ArkType scope is the source of truth for
+both the CPU-side data and the generated WGSL. You declare types once; buffer
+layouts, struct declarations, pack/unpack helpers, bind group layouts and shader
+entry points are derived from them.
 
 ```text
 Scope<$>
-  → Type
-  → Resource / Compute definition
-  → link()                 (pure, unit-testable)
-  → serialize() / deserialize()  (optional AOT JSON boundary)
-  → compile({ device? })   (WebGPU materialization)
-  → computePass()
+  → engine.type / engine.define      (ArkType vocabulary)
+  → engine.buffer(...)               (resource definition)
+  → engine.compute / engine.render   (program definition)
+  → link()                           (pure, device-free, unit-testable)
+  → serialize() / deserialize()      (optional AOT JSON boundary)
+  → compile({ device? })             (WebGPU materialization)
+  → computePass() / submit()         (execution)
 ```
 
-## Implemented
+## Requirements
 
-- A real `Scope<$>` is the only ArkType vocabulary source.
-- `engine.type` and `engine.define` are the bound parsers from that scope.
-- Buffers and shader params accept already parsed `Type` objects.
-- Buffer descriptors retain native WebGPU fields and infer `size`/`usage`.
-- Resource-use semantics live in the compute descriptor, not on the type.
-- `group` is public and defaults to `0`.
-- `binding` numbers are generated deterministically per group.
-- `link()` exports only resource type roots, relying on ArkType to include dependencies.
-- schema-pop generates layouts, WGSL types and pack/unpack helpers.
-- Compute entry points are generated from typed builtin params and a short body.
-- `compile()` creates buffers, bind group layouts, bind groups, shader modules and compute pipelines.
-- `computePass()` supports linear, direct and indirect dispatch.
-- Buffer upload and optional readback use schema-pop runtime codecs.
-- Lifecycle states prevent adding definitions after compilation.
+- A WebGPU runtime (`navigator.gpu`, or any object satisfying `GPUDevice`).
+- `arktype` 2.2.3.
+- `@schema-pop/schema`, `@schema-pop/core`, `@schema-pop/exporter` — these carry
+  the WGSL vocabulary, the schema analyzer and the WGSL exporter.
+- Bun for the test and build scripts.
 
-## Intentionally deferred
-
-- Uniform buffers / mixed std140 + std430 modules.
-- Textures and samplers.
-- Includes.
-- Vertex and fragment stages.
-- `Sandblaster.create(definitions)` scope inference shorthand.
-
-Uniforms currently fail explicitly instead of silently using a wrong physical representation.
-
-## Resource use
-
-Shorthand writable storage in group 0:
+## Quick start — compute
 
 ```ts
-resources: {
-  particles,
-}
+import { scope } from "arktype";
+import { wgsl } from "@schema-pop/schema";
+import { Sandblaster } from "@sandblaster/core";
+
+const $ = scope({
+  ...wgsl.import(),          // vec3f, u32, au32 (atomic), builtins, ...
+  Result: { sumFixed: "au32 = 0" },
+});
+
+const engine = Sandblaster.create($);
+
+const result = engine.buffer(engine.type("Result"), {
+  label: "result",
+  value: { sumFixed: 0 },
+  readback: true,
+});
+
+const program = engine.compute({
+  label: "accumulate",
+  resources: { result },
+  compute: {
+    params: engine.type({ id: "global_invocation_id" }),
+    workgroupSize: 64,
+    code: /* wgsl */ `
+      if (id.x >= 1024u) { return; }
+      atomicAdd(&result.sumFixed, 1u);
+    `,
+  },
+});
+
+await engine.compile();                       // or compile({ device })
+engine.computePass((pass) => {
+  pass.run(program, { items: 1024 });
+});
+
+console.log(await result.readback());
 ```
 
-Read-only storage in a manually selected group, using native WebGPU fields:
+`Sandblaster.blank()` is a shorthand for `Sandblaster.create(wgsl)` — the bare
+schema-pop WGSL scope with no application types.
+
+## Buffers
+
+`engine.buffer(type, descriptor)` takes an already parsed ArkType `Type` and a
+descriptor that keeps the native WebGPU fields:
+
+```ts
+const particles = engine.buffer(engine.type("Particle"), {
+  label: "particles",
+  count: 4096,          // number of physical records; default 1
+  value: [...],         // initial value (array when count > 1)
+  readback: true,       // adds COPY_SRC and enables readback()
+  usage: extraFlags,    // merged with the inferred usages
+  size: minimumBytes,   // optional floor; the physical size is inferred
+  buffer: existingGPUBuffer,        // adopt an external buffer
+  representation: "native",         // or "packed"
+});
+```
+
+- `size` and `usage` are inferred. Every buffer gets `COPY_DST`; `readback: true`
+  adds `COPY_SRC`; each shader use adds `STORAGE` or `UNIFORM`.
+- `representation` selects the physical memory format: `native` (a real WGSL
+  struct, the default) or `packed` (schema-pop bitpacking, declared in WGSL as
+  `u32` / `array<u32, N>` words with generated pack/unpack helpers). The legacy
+  `autoPack: true` engine option flips the default for every buffer.
+- Types may be named scope types or anonymous inline ones
+  (`engine.type("u32[] == 1024")`, `engine.type({ x: "f32" })`). Anonymous types
+  get an internal plan key and never need scope registration.
+
+Runtime methods, all available after `compile()`:
+
+| Method | Notes |
+| --- | --- |
+| `write(value, { index })` | Encodes and uploads one record. |
+| `encodeInto(value, view, offset)` | Encodes into caller-owned memory without submitting. |
+| `readback({ index, count, dropIfBusy })` | Requires `readback: true`. Resolves to one record or an array. Returns `null` when a readback is already in flight, unless `dropIfBusy: false`. |
+| `gpu` | The underlying `GPUBuffer`. |
+| `compiledInfo` | Resolved `TypePlan`, stride, byte size and usage flags. |
+
+## Resource uses
+
+Resource-use semantics live in the program descriptor, not on the type or the
+buffer. Shorthand means writable storage in group 0:
+
+```ts
+resources: { particles }
+```
+
+The explicit form carries the native WebGPU fields:
 
 ```ts
 resources: {
   particles: {
     resource: particles,
     group: 2,
-    buffer: {
-      type: "read-only-storage",
-      hasDynamicOffset: false,
-    },
+    buffer: { type: "read-only-storage", hasDynamicOffset: false },
     offset: 0,
+    size: 1024,
   },
 }
 ```
 
-There is no public numeric `binding` field. `link()` assigns it from declaration order within each group and exposes the result in the manifest.
+There is no public numeric `binding` field. `link()` assigns bindings from
+declaration order within each group and reports them in the program manifest.
 
-## AOT linked artifacts
+`buffer.type` accepts `"storage"` (default), `"read-only-storage"` and
+`"uniform"`. Uniform bindings are generated as `var<uniform>`, but the schema is
+still analyzed with a std430 layout — a struct that does not also satisfy std140
+alignment is rejected by the driver at pipeline creation rather than being
+blocked at link time.
 
-`link()` can be moved entirely to build time. `serialize()` emits a versioned JSON artifact containing generated WGSL, manifests, pipeline state and the physical `LayoutPlan` for every buffer. `deserialize()` binds that artifact to an otherwise identical runtime definition, after which `compile()` skips linking and schema analysis.
-
-```ts
-// build
-const linked = engine.link();
-const json = engine.serialize(linked);
-
-// runtime (string or imported JSON object)
-engine.deserialize(json);
-await engine.compile({ device });
-```
-
-The artifact starts with `{ format: "sandblaster", version: 1 }`. Buffer ids, schema root names, representations and counts are checked against the runtime definition before compilation, so stale artifacts fail explicitly. Runtime-only fields such as external `GPUBuffer` objects and initial values remain on the runtime resource descriptor and are not serialized.
-
-## Tests
-
-```bash
-bun test
-bun run typecheck
-```
-
-`test/link.test.ts` requires no GPU. `test/compile.test.ts` uses a fake `GPUDevice` and tests lifecycle, group gaps, pipeline creation and dispatch math. `test/artifact.test.ts` covers the AOT JSON roundtrip and stale-artifact rejection.
-
-## Render pipeline slice
-
-Fullscreen rendering works without textures, samplers or vertex buffers:
+## Compute programs
 
 ```ts
-const vertexParams = engine.type({ vertexIndex: "vertex_index" });
-const vertexReturns = engine.type({
-  position: "builtin_position",
-  uv: "location0_vec2f",
+const program = engine.compute({
+  label: "step",
+  resources: { input, output },
+  types: [SomeType],          // extra schema types referenced by raw WGSL
+  codecs: [SomeType],         // extra types needing pack/unpack helpers
+  includes: [sharedWgslText], // declarations placed before the entry point
+  compute: {
+    params: engine.type({ id: "global_invocation_id" }),
+    workgroupSize: [64, 1, 1],
+    code: `...`,              // body only; the entry point is generated
+  },
 });
-const fragmentParams = engine.type({ uv: "location0_vec2f" });
-const fragmentReturns = engine.type({ color: "location0_vec4f" });
+```
 
+`params` fields must carry WGSL builtin metadata; the legal set per stage is
+enforced during linking. `parseComputeShader(source, entryPoint?)` is a
+transitional adapter that splits a conventional `.wgsl` file into
+`{ entryPoint, workgroupSize, include, code }` for this API.
+
+Handles expose `ready`, `source` (generated WGSL), `manifest` and `pipeline`.
+
+## Dispatch
+
+```ts
+engine.computePass((pass) => {
+  pass.run(program, { items: 100_000 });                  // linear, split by workgroupSize
+  pass.run(program, { workgroups: [64, 4] });             // direct
+  pass.run(program, { indirectBuffer, indirectOffset: 0 });// indirect
+});
+```
+
+`run()` also accepts per-dispatch options:
+
+```ts
+pass.run(program, { items: n }, {
+  resources: { input: otherBuffer },   // GPUBuffer | BufferResource | GPUBufferBinding
+  dynamicOffsets: { input: 4096 },     // only for bindings with hasDynamicOffset
+});
+```
+
+Bind groups for overrides are cached by the concrete buffer identities and
+binding ranges, so repeatedly cycling through a set of pages does not allocate a
+new `GPUBindGroup` per dispatch.
+
+`engine.submit(callback)` encodes one command buffer containing several passes:
+
+```ts
+engine.submit((encoder) => {
+  encoder.compute({ label: "physics" }, (pass) => pass.run(program, { items: n }));
+  encoder.render(renderPassDescriptor, (pass) => { ... });
+  encoder.gpu.copyBufferToBuffer(...);   // the raw encoder stays available
+});
+```
+
+### Encoding into a foreign encoder
+
+For mixed pipelines — Sandblaster programs sharing one command buffer with
+hand-written or legacy WebGPU code — `encodeComputePass()` records a pass into an
+encoder the caller owns. The engine never calls `finish()` or `queue.submit()` on
+it, and creates no encoder of its own; recording order and submission stay with
+the owner. Bind groups, overrides and dispatch math are the same code path as
+`computePass()`.
+
+```ts
+const encoder = device.createCommandEncoder();   // owned by the legacy side
+
+legacy.recordPrepass(encoder);
+engine.encodeComputePass(encoder, (pass) => {
+  pass.run(program, { items: n });
+}, { label: "sandblaster-step" });
+legacy.recordPostpass(encoder);
+
+device.queue.submit([encoder.finish()]);
+```
+
+An attached probe still decorates these passes, but its measurement window is not
+managed for you — see `beginFrame()` / `resolve()` below.
+
+## Render programs
+
+Fullscreen rendering works today without textures, samplers or vertex buffers:
+
+```ts
 const fullscreen = engine.render({
+  label: "fullscreen",
   vertex: {
-    params: vertexParams,
-    returns: vertexReturns,
+    params: engine.type({ vertexIndex: "vertex_index" }),
+    returns: engine.type({ position: "builtin_position", uv: "location0_vec2f" }),
     code: `
-let x = f32((vertexIndex << 1u) & 2u);
-let y = f32(vertexIndex & 2u);
-out.uv = vec2f(x, y);
-out.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);`,
+      let x = f32((vertexIndex << 1u) & 2u);
+      let y = f32(vertexIndex & 2u);
+      out.uv = vec2f(x, y);
+      out.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);`,
   },
   fragment: {
-    params: fragmentParams,
-    returns: fragmentReturns,
+    params: engine.type({ uv: "location0_vec2f" }),
+    returns: engine.type({ color: "location0_vec4f" }),
     code: `out.color = vec4f(uv, 0.25, 1.0);`,
     targets: [{ format: canvasFormat }],
   },
+  primitive: { topology: "triangle-list" },
 });
 
 await engine.compile({ device });
@@ -140,41 +261,205 @@ engine.submit((encoder) => {
 });
 ```
 
-Shader-IO keywords such as `location0_vec2f` are application vocabulary, not
-part of the Sandblaster package (the former `src/scope.ts` was dropped). The
-tests and examples define them locally as a WGSL value type decorated with
-`@location(0)`:
+When a stage declares `returns`, Sandblaster generates its output struct,
+predeclares `out` and appends `return out`. The body only assigns fields. The
+vertex/fragment interface is validated during linking: vertex output must contain
+`@builtin(position)`, and every fragment input location must match a vertex
+output of the same WGSL type.
+
+Render programs use the same buffer resource-use descriptors as compute, and the
+same `includes`. Their generated bind-group visibility is currently
+`VERTEX | FRAGMENT`.
+
+### Shader-IO vocabulary
+
+Builtin keywords (`global_invocation_id`, `vertex_index`, `builtin_position`, …)
+come from schema-pop's `wgsl` scope. A WGSL `@location(n)` input or output is not
+a type but a *decoration* of one, so it cannot live in that scope — and
+Sandblaster ships no scope of its own, because an engine binds exactly one
+application scope.
+
+`locations()` generates those aliases for spreading into your scope, where they
+stay fully inferred:
 
 ```ts
-const location0_vec2f = wgsl.type("vec2f").configure({
-	description: "@location(0)",
-	category: "shader-type:vec2f",
+import { location, locations } from "@sandblaster/core";
+
+const $ = scope({
+  ...wgsl.import(),
+  ...locations(["vec2f", "vec4f"], [0, 1]),   // location0_vec2f, location1_vec4f, ...
+  uv: location(0, "vec2f"),                    // or name one yourself
 });
+
+const params = engine.type({ uv: "location0_vec2f" });
 ```
 
-When a stage has `returns`, Sandblaster generates its output structure,
-predeclares `out`, and appends `return out`. The stage body only assigns fields
-such as `out.position` and `out.color`.
+## Surgical scopes
 
-Render resources use the same buffer resource-use descriptors as compute.
-Their generated bind-group visibility is currently `VERTEX | FRAGMENT`.
+Linking never analyzes the whole application scope. For each program and buffer,
+Sandblaster exports a minimal module containing only the transitive closure of
+the types actually used, resolved by identity through the owning scope. Rich app
+types (maps, dates, DTOs, anything the WGSL exporter cannot lower) can live in
+the same scope without breaking plan generation. Linked programs expose the
+module they were built from as `program.module`, and their pruned `LayoutPlan` as
+`program.plan`.
 
-## API direction notes
+## Compile results and diagnostics
 
-The Salina compatibility spike established three intended API directions:
+`compile()` returns an aggregated report instead of stopping at the first broken
+shader:
 
-1. A `Sandblaster` instance should augment its owning ArkType scope with the
-   Sandblaster shader vocabulary. Calls such as
-   `engine.type({ id: "global_invocation_id" })` must work without constructing
-   a separate builtins scope. The temporary `$builtins` scope in the Salina
-   example is migration scaffolding, not the target API.
-2. Packed versus native WGSL representation belongs to the resource definition,
-   not an individual resource use. A use should describe pipeline-local access
-   semantics such as group and read-only versus writable storage. The current
-   `resourceUse.representation` field is an exploratory implementation and is
-   expected to move to `engine.buffer(...)`.
-3. Explicit `types` and `codecs` are useful escape hatches for dependencies that
-   cannot yet be inferred. In the target model, include objects will carry their
-   own schema-type and codec-helper dependencies, allowing the linker to collect
-   them transitively. The explicit fields should remain available for custom raw
-   WGSL and migration adapters.
+```ts
+const result = await engine.compile({ device });
+// { status: "ok" | "partial" | "failed", total, ok, failed, elapsedMs, programs }
+
+for (const program of result.programs) {
+  if (program.status === "failed") {
+    console.error(program.phase, program.errors, program.source);
+  }
+}
+```
+
+Per-program failures are classified as `wgsl`, `validate` or `pipeline` and carry
+the offending source plus every error diagnostic. Successful programs carry all
+diagnostics reported by `getCompilationInfo()`, including warnings.
+
+If any program fails, the whole compile rolls back: GPU objects are destroyed,
+state returns to `defining`, and the engine can be fixed and compiled again. The
+returned report is then purely informational. Fatal errors (device acquisition,
+linking, buffer materialization) still throw.
+
+Other options: `compile({ device, codec, schema })`, where `codec` is `"jit"`
+(default, faster) or `"interpreted"` (works under a strict CSP).
+
+## AOT linked artifacts
+
+`link()` can be moved entirely to build time. `serialize()` emits a versioned
+JSON artifact containing generated WGSL, manifests, pipeline state and the
+physical `LayoutPlan` for every buffer. `deserialize()` binds that artifact to an
+otherwise identical runtime definition, after which `compile()` skips linking and
+schema analysis.
+
+```ts
+// build
+const linked = engine.link();
+const json = engine.serialize(linked);
+
+// runtime (string or imported JSON object)
+engine.deserialize(json);
+await engine.compile({ device });
+```
+
+The artifact starts with `{ format: "sandblaster", version: 1 }`. Buffer ids,
+schema root names, representations and counts are checked against the runtime
+definition before compilation, so stale artifacts fail explicitly. Runtime-only
+fields such as external `GPUBuffer` objects and initial values stay on the
+runtime resource descriptor and are not serialized.
+
+## Profiling — Samdoneter
+
+An optional GPU pass-timing probe. With no probe attached the engine emits
+exactly the command stream it emitted before; an attached probe only decorates
+pass descriptors with `timestampWrites` and never reorders, splits or inserts
+work.
+
+```ts
+const probe = engine.attachSamdoneter({ capacity: 64 });
+if (probe) {
+  engine.submit((encoder) => { ... });
+  const report = await probe.read();
+  // { passes: [{ index, kind, label, durationNs }], gpuNs, wallMs, skipped, resolutionNs }
+}
+engine.detachSamdoneter();
+```
+
+- `timestamp-query` is an optional WebGPU feature and must be requested at device
+  creation. When it is missing, `attachSamdoneter()` returns `null` instead of
+  reporting zeros.
+- Compute and render passes are both instrumented and numbered in submission
+  order; each reported pass carries its `kind`.
+- Granularity is one pass, because WebGPU writes timestamps only at pass
+  boundaries. Per-dispatch and per-draw numbers would require splitting passes,
+  which changes the schedule being measured.
+- Browsers quantize timestamps (Chrome to ~100 µs). `resolutionNs` reports the
+  smallest non-zero duration observed so a quantization floor is distinguishable
+  from a measurement.
+- Passes beyond `capacity`, or recorded while a readback is still pending, run
+  untouched and are counted in `skipped`.
+
+`submit()` opens and closes the measurement window for you. On an encoder you own
+— `encodeComputePass()`, or raw WebGPU work — drive it yourself:
+
+```ts
+probe.beginFrame();                 // discard the previous window
+engine.encodeComputePass(encoder, ...);
+probe.resolve(encoder);             // after the last pass, before finish()
+device.queue.submit([encoder.finish()]);
+```
+
+Skipping `beginFrame()` makes the probe accumulate passes across frames until it
+runs out of capacity; resolving too early reads back timestamps the GPU has not
+written yet.
+
+## Lifecycle
+
+`engine.state` is `defining` → `compiling` → `ready` → `destroyed`. Definitions
+cannot be added after compilation; `engine.device` and every GPU-backed accessor
+throw before `compile()`. `engine.destroy()` releases pipelines, bind groups,
+owned buffers and any attached probe. External buffers passed in through
+`descriptor.buffer` are never destroyed by the engine.
+
+## Not implemented
+
+- Textures and samplers.
+- Vertex and index buffer layouts driven by schema types (the raw
+  `setVertexBuffer` / `setIndexBuffer` calls exist, but attributes are not
+  generated from types).
+- `encodeRenderPass()` — only compute passes can be encoded into a foreign
+  encoder so far.
+- `Sandblaster.create(definitions)` scope-inference shorthand — a scope must be
+  constructed explicitly.
+- Multi-scope engines: one engine binds one `Scope<$>`.
+
+## Tests
+
+```bash
+bun test
+bun run typecheck
+```
+
+| File | Covers |
+| --- | --- |
+| `test/link.test.ts` | Pure linking: scope resolution, binding assignment, includes, uniform uses, legacy shader adaptation. No GPU. |
+| `test/surgical.test.ts` | Surgical scope isolation, packed vs native declarations, anonymous types, mixed engines. |
+| `test/render.test.ts` | Vertex/fragment interface generation, render pipeline creation, bind visibility, render includes, location vocabulary. |
+| `test/compile.test.ts` | Lifecycle, group gaps, dispatch math, dynamic offsets, aggregated compile failures and rollback, foreign-encoder encoding. |
+| `test/artifact.test.ts` | AOT JSON roundtrip and stale-artifact rejection. |
+| `test/samdoneter.test.ts` | Probe instrumentation across compute and render passes, capacity, detach, timestamp math. |
+
+`test/fakeDevice.ts` provides a structural `GPUDevice` stand-in with programmable
+shader/pipeline failures, optional device features and seeded timestamps, so
+everything above runs without a GPU.
+
+## Examples
+
+```bash
+bun run example        # vite dev server, then open the printed URL
+```
+
+- **Gradient** (`example/gradient.ts`) — the smallest complete path: one scope,
+  one render program, no buffers. Displays the WGSL the engine generated.
+- **Particles** (`example/particles.ts`) — 20k particles in a storage buffer,
+  integrated by a compute pass and drawn by a render pass in the same
+  submission, with a uniform buffer written per frame, `includes` shared into the
+  compute shader, and Samdoneter reporting both pass timings live.
+
+## Open API direction
+
+1. Include objects should carry their own schema-type and codec-helper
+   dependencies so the linker can collect them transitively. The explicit `types`
+   and `codecs` fields remain the escape hatch for raw WGSL and migration
+   adapters.
+2. Uniform buffers are analyzed with a std430 layout, so a std140 violation is
+   only caught by the driver. The analyzer should be able to lay out a uniform
+   binding as std140 directly.

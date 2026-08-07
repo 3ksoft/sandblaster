@@ -1,53 +1,37 @@
-# ---------------------------------------------------------------------------
-# Chomato monorepo — root .gitignore
-# ---------------------------------------------------------------------------
-
 # Dependencies
 node_modules/
 
-# Model artifacts (GGUF, WQ4, safetensors downloads are large)
-models/
-
-# Build / dist output
+# Build output
 dist/
+dist-example/
 build/
 *.tsbuildinfo
 .vite/
 
-# --- Python (packages/finetune, uv-managed) -------------------------------
-.venv/
-venv/
-env/
-__pycache__/
-*.py[cod]
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-unsloth_compiled_cache/
-# training output (adapters, checkpoints, runs)
-packages/finetune/out/
+# Packed tarballs
+*.tgz
 
-# --- Nix / direnv ----------------------------------------------------------
-.direnv/
-result
-result-*
-
-# --- Environment / secrets --------------------------------------------------
+# Environment / secrets
 .env
 .env.*
 !.env.example
 
-# --- IDE / editors ----------------------------------------------------------
+# Nix / direnv
+.direnv/
+result
+result-*
+
+# IDE / editors
 .idea/
 .vscode/
 *.swp
 *.swo
 *~
 
-# --- OS --------------------------------------------------------------------
+# OS
 .DS_Store
 Thumbs.db
 
-# --- Logs / caches ----------------------------------------------------------
+# Logs / caches
 *.log
 .cache/
