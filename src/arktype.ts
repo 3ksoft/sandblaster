@@ -142,7 +142,14 @@ function namedReferencesOf(
 			let stripped = expression.replace(/^(.+\[\])\s*==\s*\d+$/, "$1");
 			while (stripped.endsWith("[]")) {
 				stripped = stripped.slice(0, -2);
-				const itemNames = aliases.byExpression.get(stripped);
+				// A union element is parenthesised inside an array — "(A | B)[]" —
+				// because "A | B[]" would parse as "A | (B[])". The alias index keys
+				// the union by its bare expression, so the wrapper must come off
+				// before the lookup or every array-of-union silently misses and the
+				// owning struct degrades to `any` fields.
+				const unwrapped = stripped.replace(/^\(([\s\S]*)\)$/, "$1");
+				const itemNames = aliases.byExpression.get(stripped)
+					?? aliases.byExpression.get(unwrapped);
 				if (itemNames) {
 					for (const itemName of itemNames) out.push(itemName);
 					return;

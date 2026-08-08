@@ -27,7 +27,8 @@ export class BufferResourceImpl<T extends ArkType>
 
 	constructor(
 		readonly id: number,
-		readonly type: T,
+		/** Undefined for resources rebuilt from a linked artifact. */
+		readonly type: T | undefined,
 		readonly descriptor: SandblasterBufferDescriptor<T>,
 		/**
 		 * Resolved schema root name. Named scope types keep their exported

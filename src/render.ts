@@ -21,7 +21,8 @@ export class RenderHandleImpl<
 
 	constructor(
 		readonly id: number,
-		readonly descriptor: SandblasterRenderPipelineDescriptor<VP, VO, FP, FO, R>,
+		/** Undefined for programs rebuilt from a linked artifact. */
+		readonly descriptor: SandblasterRenderPipelineDescriptor<VP, VO, FP, FO, R> | undefined,
 	) {}
 
 	get ready(): boolean {

@@ -217,9 +217,12 @@ describe("Sandblaster surgical scopes", () => {
 		engine.link();
 		expect(bits.representation).toBe("packed");
 		// The fourth u8 lands at bitOffset 24 inside the 32-bit word; the
-		// generated helpers and runtime codec must both handle it.
-		expect(compute.source).toContain("extractBits(raw[0u], 24u, 8u)");
-		expect(compute.source).toContain("insertBits(out[0u], u32(unpacked.d), 24u, 8u)");
+		// generated helpers and runtime codec must both handle it. A struct
+		// that fits one word is carried as a scalar u32, matching the `bits: u32`
+		// resource declaration, so the helpers index no array.
+		expect(compute.source).toContain("var<storage, read_write> bits: u32;");
+		expect(compute.source).toContain("extractBits(raw, 24u, 8u)");
+		expect(compute.source).toContain("insertBits(out, u32(unpacked.d), 24u, 8u)");
 
 		const { device } = createFakeDevice();
 		await engine.compile({ device });

@@ -7,6 +7,8 @@ export type {
 	SamdoneterPassKind,
 	SamdoneterReport,
 } from "./samdoneter";
+export { artifactReport } from "./report";
+export type { ArtifactReportOptions } from "./report";
 export { location, locations } from "./vocabulary";
 export type {
 	LocationAlias,
@@ -20,6 +22,7 @@ export type {
 	AnyComputeHandle,
 	AnyRenderHandle,
 	ArkType,
+	ArtifactBufferOptions,
 	BufferReadbackOptions,
 	BufferResource,
 	BufferResourceUse,
@@ -59,6 +62,7 @@ export type {
 	SandblasterComputePipelineDescriptor,
 	SandblasterComputeStage,
 	SandblasterFragmentStage,
+	SandblasterFromArtifactOptions,
 	SandblasterLinkResult,
 	SandblasterOptions,
 	SandblasterRenderPipelineDescriptor,

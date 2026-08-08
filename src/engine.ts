@@ -13,8 +13,11 @@ import { RenderHandleImpl } from "./render";
 import { BufferResourceImpl } from "./resource";
 import { Samdoneter, type SamdoneterOptions } from "./samdoneter";
 import type {
+	AnyBufferResource,
+	AnyComputeHandle,
 	AnyRenderHandle,
 	ArkType,
+	ArtifactBufferOptions,
 	BufferResource,
 	CompileFailurePhase,
 	CompiledBufferInfo,
@@ -37,10 +40,13 @@ import type {
 	SandblasterCompileResult,
 	SandblasterComputePipelineDescriptor,
 	SandblasterArtifact,
+	SandblasterFromArtifactOptions,
 	SandblasterLinkResult,
 	SandblasterOptions,
 	SandblasterRenderPipelineDescriptor,
 	SandblasterState,
+	TypeCodecs,
+	TypedBufferResource,
 	ShaderDiagnostic,
 	ShaderResources,
 } from "./types";
@@ -95,6 +101,10 @@ interface BindPlan {
 const EMPTY_BINDINGS: readonly LinkedBindingManifest[] = [];
 
 export class Sandblaster<$ extends object = object> {
+	/**
+	 * The owning scope's bound parser. Artifact-backed engines have no scope —
+	 * see fromArtifact() — and throw on access.
+	 */
 	readonly type: Scope<$>["type"];
 	readonly define: Scope<$>["define"];
 	private currentState: SandblasterState = "defining";
@@ -116,12 +126,20 @@ export class Sandblaster<$ extends object = object> {
 	private samdoneter: Samdoneter | undefined;
 
 	private constructor(
-		readonly scope: Scope<$>,
+		/** Undefined on an artifact-backed engine. */
+		readonly scope: Scope<$> | undefined,
 		readonly options: SandblasterOptions = {},
 	) {
-		this.type = scope.type;
-		this.define = scope.define;
-		this.aliases = buildTypeAliasIndex(scope);
+		// Every scope-dependent entry point is refused rather than half-working,
+		// so an artifact-backed engine never reaches into arktype by accident.
+		const unavailable = (member: string) => () => {
+			throw new Error(
+				`engine.${member}() is unavailable: this engine was created from a linked artifact and owns no ArkType scope.`,
+			);
+		};
+		this.type = (scope?.type ?? unavailable("type")) as Scope<$>["type"];
+		this.define = (scope?.define ?? unavailable("define")) as Scope<$>["define"];
+		this.aliases = scope ? buildTypeAliasIndex(scope) : undefined;
 	}
 
 	static blank(){
@@ -135,6 +153,106 @@ export class Sandblaster<$ extends object = object> {
 		return new Sandblaster(scope, options);
 	}
 
+	/**
+	 * Rebuild a compilable engine directly from a linked artifact.
+	 *
+	 * `deserialize()` binds an artifact onto resources and programs that were
+	 * declared again at runtime, which means parsing the whole schema through
+	 * arktype at startup only to throw the result away — the artifact already
+	 * holds every layout plan, binding manifest and WGSL string. This creates
+	 * the resources and program handles *from* the artifact instead, so a
+	 * statically built application never constructs a scope at all.
+	 *
+	 * Type parameters cannot survive serialization, so handles come back
+	 * untyped; look them up with `resource()`, `computeProgram()` and
+	 * `renderProgram()`.
+	 *
+	 * The artifact carries no runtime-only buffer fields (labels, initial
+	 * values, readback, external buffers). Supply them through
+	 * `options.buffers`, keyed by artifact label or resource id.
+	 */
+	static fromArtifact(
+		serialized: SandblasterArtifact | string | object,
+		options: SandblasterFromArtifactOptions = {},
+	): Sandblaster<{}> {
+		const { buffers: bufferOptions, ...engineOptions } = options;
+		const engine = new Sandblaster<{}>(undefined, engineOptions);
+		const value: unknown = typeof serialized === "string"
+			? JSON.parse(serialized)
+			: serialized;
+		const artifact = engine.validateArtifact(value);
+		engine.adoptArtifact(artifact, bufferOptions ?? {});
+		return engine;
+	}
+
+	/**
+	 * Create resources and program handles from a validated artifact. Ids are
+	 * taken from the artifact so the manifests keep resolving against them.
+	 */
+	private adoptArtifact(
+		artifact: SandblasterArtifact,
+		bufferOptions: Readonly<Record<string, ArtifactBufferOptions>>,
+	): void {
+		const claimed = new Set<string>();
+		for (const linked of artifact.buffers) {
+			const byLabel = linked.label !== undefined
+				? bufferOptions[linked.label]
+				: undefined;
+			const byId = bufferOptions[String(linked.resourceId)];
+			if (byLabel && byId) {
+				throw new Error(
+					`Buffer options for '${linked.label}' were given twice, by label and by resource id ${linked.resourceId}.`,
+				);
+			}
+			if (linked.label !== undefined && byLabel) claimed.add(linked.label);
+			if (byId) claimed.add(String(linked.resourceId));
+
+			const overrides = byLabel ?? byId ?? {};
+			const resource = new BufferResourceImpl(
+				linked.resourceId,
+				// No ArkType: the physical layout is already decided by the plan.
+				undefined,
+				{
+					...(linked.label !== undefined ? { label: linked.label } : {}),
+					...overrides,
+					// Physical facts belong to the artifact, and bindArtifact()
+					// checks them, so they are restated rather than accepted.
+					count: linked.count,
+					representation: linked.representation,
+				},
+				linked.typeName,
+			);
+			this.resources.push(resource);
+			this.resourcesById.set(resource.id, resource);
+			this.nextResourceId = Math.max(this.nextResourceId, linked.resourceId + 1);
+		}
+
+		// A key that matched nothing is a typo, and silently dropping a readback
+		// or an initial value would surface much later as wrong pixels.
+		for (const key of Object.keys(bufferOptions)) {
+			if (!claimed.has(key)) {
+				throw new Error(
+					`Buffer options key '${key}' matches no artifact buffer label or resource id.`,
+				);
+			}
+		}
+
+		for (const program of artifact.programs) {
+			if (program.kind === "compute") {
+				const handle = new ComputeHandleImpl(program.manifest.id, undefined);
+				handle._link(program.source, program.manifest);
+				this.computePrograms.push(handle);
+			} else {
+				const handle = new RenderHandleImpl(program.manifest.id, undefined);
+				handle._link(program.source, program.manifest);
+				this.renderPrograms.push(handle);
+			}
+			this.nextProgramId = Math.max(this.nextProgramId, program.manifest.id + 1);
+		}
+
+		this.loadedArtifact = artifact;
+	}
+
 	get state(): SandblasterState {
 		return this.currentState;
 	}
@@ -146,10 +264,76 @@ export class Sandblaster<$ extends object = object> {
 		return this.gpuDevice;
 	}
 
+	/**
+	 * The owning scope, for the paths that genuinely need one. An artifact-backed
+	 * engine has none: its definitions were resolved at build time and re-adding
+	 * any would desynchronize the ids the manifests bind against.
+	 */
+	private requireScope(action: string): Scope<$> {
+		if (!this.scope) {
+			throw new Error(
+				`Cannot ${action}: this engine was created from a linked artifact and owns no ArkType scope.`,
+			);
+		}
+		return this.scope;
+	}
+
+	/**
+	 * Look up a buffer resource by artifact label or numeric resource id.
+	 *
+	 * The record type is the caller's to supply, since an artifact carries no
+	 * type parameters. Generating it alongside the codec — `exportPlan(plan,
+	 * "ts")` for the interfaces, `exportPlan(plan, "ts:codec")` for the
+	 * functions — restores full checking on write() and readback().
+	 */
+	resource<V = any>(key: string | number): TypedBufferResource<V> {
+		if (typeof key === "number") {
+			const byId = this.resourcesById.get(key)
+				?? this.resources.find((candidate) => candidate.id === key);
+			if (!byId) throw new Error(`No buffer resource with id ${key}.`);
+			return byId;
+		}
+		const matches = this.resources.filter(
+			(candidate) => candidate.descriptor.label === key,
+		);
+		if (matches.length === 0) throw new Error(`No buffer resource labelled '${key}'.`);
+		if (matches.length > 1) {
+			throw new Error(
+				`${matches.length} buffer resources are labelled '${key}'; look them up by resource id instead.`,
+			);
+		}
+		return matches[0]!;
+	}
+
+	/** Look up a compute program by its linked label. */
+	computeProgram(label: string): AnyComputeHandle {
+		const matches = this.computePrograms.filter(
+			(handle) => handle.manifest.label === label,
+		);
+		if (matches.length === 0) throw new Error(`No compute program labelled '${label}'.`);
+		if (matches.length > 1) {
+			throw new Error(`${matches.length} compute programs are labelled '${label}'.`);
+		}
+		return matches[0]!;
+	}
+
+	/** Look up a render program by its linked label. */
+	renderProgram(label: string): AnyRenderHandle {
+		const matches = this.renderPrograms.filter(
+			(handle) => handle.manifest.label === label,
+		);
+		if (matches.length === 0) throw new Error(`No render program labelled '${label}'.`);
+		if (matches.length > 1) {
+			throw new Error(`${matches.length} render programs are labelled '${label}'.`);
+		}
+		return matches[0]!;
+	}
+
 	buffer<const T extends ArkType<$>>(
 		type: T,
 		descriptor: SandblasterBufferDescriptor<T> = {},
 	): BufferResource<T> {
+		this.requireScope("define a buffer");
 		this.assertDefining("define a buffer");
 		this.invalidateLinkState();
 		const id = this.nextResourceId++;
@@ -175,6 +359,7 @@ export class Sandblaster<$ extends object = object> {
 	 * is only used as the plan/WGSL identifier and is never user-visible.
 	 */
 	private nameForBuffer(id: number, type: ArkType<$>): string {
+		if (!this.aliases) return `_buffer_${id}`;
 		try {
 			return resolveNamedType(type, this.aliases);
 		} catch {
@@ -188,6 +373,7 @@ export class Sandblaster<$ extends object = object> {
 	>(
 		descriptor: SandblasterComputePipelineDescriptor<P, R>,
 	): ComputeHandle<P, R> {
+		this.requireScope("define a compute program");
 		this.assertDefining("define a compute program");
 		this.invalidateLinkState();
 		const handle = new ComputeHandleImpl(
@@ -207,6 +393,7 @@ export class Sandblaster<$ extends object = object> {
 	>(
 		descriptor: SandblasterRenderPipelineDescriptor<VP, VO, FP, FO, R>,
 	): RenderHandle<VP, VO, FP, FO, R> {
+		this.requireScope("define a render program");
 		this.assertDefining("define a render program");
 		this.invalidateLinkState();
 		const handle = new RenderHandleImpl(
@@ -225,11 +412,13 @@ export class Sandblaster<$ extends object = object> {
 		if (this.currentState === "destroyed") {
 			throw new Error("Cannot link a destroyed Sandblaster instance.");
 		}
+		const scope = this.requireScope("link");
+		const aliases = this.aliases!;
 		const schema = {
 			...this.options.schema,
 			...options.schema,
 		};
-		const linker = new ShaderLinker(this.scope, this.aliases, { schema });
+		const linker = new ShaderLinker(scope, aliases, { schema });
 		const linkedPrograms = linker.link(this.computePrograms, this.renderPrograms);
 		const buffers = this.resources.map((resource) =>
 			this.linkBuffer(resource, schema)
@@ -259,6 +448,11 @@ export class Sandblaster<$ extends object = object> {
 	 * already defined on this engine. compile() will skip linking entirely.
 	 */
 	deserialize(serialized: string | object): SandblasterArtifact {
+		if (!this.scope) {
+			throw new Error(
+				"This engine already carries a linked artifact from fromArtifact(); create another one to load a different artifact.",
+			);
+		}
 		this.assertDefining("deserialize a linked artifact");
 		const value: unknown = typeof serialized === "string"
 			? JSON.parse(serialized)
@@ -290,6 +484,7 @@ export class Sandblaster<$ extends object = object> {
 			device: suppliedDevice,
 			schema,
 			codec,
+			codecs,
 			// Superseded by per-buffer `representation`; kept for API compatibility.
 			autoPack,
 			...deviceDescriptor
@@ -319,6 +514,7 @@ export class Sandblaster<$ extends object = object> {
 			});
 
 			const effectiveCodec = codec ?? this.options.codec ?? "jit";
+			const generatedCodecs = codecs ?? this.options.codecs;
 			const usageByResource = this.collectBufferUsages(artifact);
 			for (const resource of this.resources) {
 				const linkedBuffer = buffersById.get(resource.id);
@@ -327,6 +523,7 @@ export class Sandblaster<$ extends object = object> {
 				}
 				createdResources.push(resource);
 				this.materializeBuffer(
+					generatedCodecs,
 					device,
 					resource,
 					linkedBuffer,
@@ -744,14 +941,19 @@ export class Sandblaster<$ extends object = object> {
 		}
 		const module = exportSurgicalScope(
 			[{ name: typeName, instance: resource.type }],
-			this.scope,
-			this.aliases,
+			this.requireScope("link a buffer"),
+			this.aliases!,
 		);
 		const result = new SchemaAnalyzer().analyze(module as any, {
 			...schema,
 			layout: "std430",
 			mode: "binary",
-			autoPack: resource.representation === "packed",
+			// The declaration form (struct vs words) does not have to match the
+			// byte layout — an adopted buffer may be declared natively while its
+			// bytes were packed by whoever wrote them. Per-buffer opt-in wins.
+			autoPack: resource.descriptor.autoPack
+				?? schema.autoPack
+				?? resource.representation === "packed",
 		});
 		if (result.errors?.length) {
 			throw new Error(
@@ -761,6 +963,10 @@ export class Sandblaster<$ extends object = object> {
 		return {
 			kind: "buffer",
 			resourceId: resource.id,
+			// Recorded so fromArtifact() can address this buffer by name.
+			...(resource.descriptor.label !== undefined
+				? { label: resource.descriptor.label }
+				: {}),
 			typeName,
 			representation: resource.representation,
 			count,
@@ -906,6 +1112,7 @@ export class Sandblaster<$ extends object = object> {
 	}
 
 	private materializeBuffer(
+		generatedCodecs: TypeCodecs | undefined,
 		device: GPUDevice,
 		resource: BufferResourceImpl<any>,
 		linked: LinkedBufferArtifact,
@@ -942,10 +1149,19 @@ export class Sandblaster<$ extends object = object> {
 			byteSize,
 			usage,
 		};
-		const codecs = codecMode === "interpreted"
+		// A generated codec short-circuits plan-derived codec construction
+		// entirely, which is what keeps a static build free of both the JIT
+		// codec and the interpreter.
+		const generated = generatedCodecs?.[typeName];
+		const codec = generated ?? (codecMode === "interpreted"
 			? createInterpretedCodec(linked.plan)
-			: createRuntimeCodec(linked.plan);
-		const codec = codecs.get(typeName);
+			: createRuntimeCodec(linked.plan)
+		).get(typeName);
+		if (!codec) {
+			throw new Error(
+				`No codec for schema type '${typeName}'. Supply one through options.codecs or let the engine derive it from the layout plan.`,
+			);
+		}
 		const existing = resource.descriptor.buffer;
 		let buffer: GPUBuffer;
 		if (existing) {

@@ -165,10 +165,28 @@ function normalizeResources(
 			// Resolved once at buffer creation: scope names for schema-defined
 			// types, internal `_buffer_<id>` keys for anonymous ones. The
 			// fallback covers resources created outside engine.buffer().
-			typeName: use.resource.typeName ?? resolveNamedType(use.resource.type, aliases),
+			typeName: use.resource.typeName
+				?? resolveNamedType(
+					requireDefinition(use.resource.type, `Resource '${name}'`),
+					aliases,
+				),
 		});
 	}
 	return normalized;
+}
+
+/**
+ * Linking reads the original definition. Resources and programs rebuilt from a
+ * linked artifact deliberately carry none, since their physical layout is
+ * already decided — relinking them is a caller mistake, not a fallback.
+ */
+function requireDefinition<D>(definition: D | undefined, context: string): D {
+	if (definition === undefined) {
+		throw new Error(
+			`${context} was created from a linked artifact and carries no definition, so it cannot be linked again.`,
+		);
+	}
+	return definition;
 }
 
 function planTypesMap(plan: LayoutPlan | null): Map<string, TypePlan> {
@@ -405,7 +423,7 @@ export class ShaderLinker {
 		}));
 		const useRoots = uses.map((use) => ({
 			name: use.typeName,
-			instance: use.resource.type,
+			instance: requireDefinition(use.resource.type, `Buffer '${use.typeName}'`),
 		}));
 		const byName = new Map<string, SurgicalRoot>(
 			[...useRoots, ...declaredRoots, ...codecRoots].map((root) => [root.name, root]),
@@ -470,7 +488,7 @@ export class ShaderLinker {
 	private linkComputeProgram(
 		handle: ComputeHandleImpl<any, any>,
 	): LinkedComputeProgram {
-		const descriptor = handle.descriptor;
+		const descriptor = requireDefinition(handle.descriptor, `Compute program ${handle.id}`);
 		const uses = normalizeResources(descriptor.resources ?? {}, this.aliases);
 
 		// Collect native vs packed roots separately: native types are emitted
@@ -484,10 +502,14 @@ export class ShaderLinker {
 		);
 		const label = descriptor.label ?? `compute-${handle.id}`;
 
+		// autoPack opisuje layout PAMIĘCI, w której bufory już leżą, więc nie może
+		// być tu zahardkodowany — inaczej typy zagnieżdżone (np. union emitowany
+		// jako `array<u32,N>`) dostają inny rozmiar niż ten, którym zapisał je CPU,
+		// i binding nie zgadza się z buforem.
 		const { plan: typesPlan, module: typesModule } = this.buildSurgicalPlan(
 			[...nativeRoots, ...packedRoots],
 			label,
-			false,
+			this.options.schema?.autoPack ?? false,
 		);
 		const { plan: helpersPlan } = this.buildSurgicalPlan(packedRoots, `${label}-packed`, true);
 
@@ -548,7 +570,7 @@ export class ShaderLinker {
 	private linkRenderProgram(
 		handle: RenderHandleImpl<any, any, any, any, any>,
 	): LinkedRenderProgram {
-		const descriptor = handle.descriptor;
+		const descriptor = requireDefinition(handle.descriptor, `Render program ${handle.id}`);
 		const uses = normalizeResources(descriptor.resources ?? {}, this.aliases);
 
 		const { nativeRoots, packedRoots, allTypeRoots } = this.collectRoots(
@@ -558,10 +580,14 @@ export class ShaderLinker {
 		);
 		const label = descriptor.label ?? `render-${handle.id}`;
 
+		// autoPack opisuje layout PAMIĘCI, w której bufory już leżą, więc nie może
+		// być tu zahardkodowany — inaczej typy zagnieżdżone (np. union emitowany
+		// jako `array<u32,N>`) dostają inny rozmiar niż ten, którym zapisał je CPU,
+		// i binding nie zgadza się z buforem.
 		const { plan: typesPlan, module: typesModule } = this.buildSurgicalPlan(
 			[...nativeRoots, ...packedRoots],
 			label,
-			false,
+			this.options.schema?.autoPack ?? false,
 		);
 		const { plan: helpersPlan } = this.buildSurgicalPlan(packedRoots, `${label}-packed`, true);
 

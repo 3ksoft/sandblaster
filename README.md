@@ -356,6 +356,111 @@ definition before compilation, so stale artifacts fail explicitly. Runtime-only
 fields such as external `GPUBuffer` objects and initial values stay on the
 runtime resource descriptor and are not serialized.
 
+## Static builds
+
+`deserialize()` still requires the resources and programs to be declared again at
+runtime, which means parsing the whole schema through ArkType at startup only to
+overwrite the result with the artifact. `fromArtifact()` creates them *from* the
+artifact instead, so no scope is constructed at all:
+
+```ts
+import artifact from "./pipeline.artifact.generated.json";
+import { deserializeParticle, serializeParticle } from "./codec.generated";
+import type { Particle } from "./schema.generated";
+
+const engine = Sandblaster.fromArtifact(artifact, {
+  codecs: {
+    Particle: { serialize: serializeParticle, deserialize: deserializeParticle },
+  },
+  buffers: {
+    particles: { readback: true },      // keyed by artifact label or resource id
+  },
+});
+
+await engine.compile({ device });
+
+const particles = engine.resource<Particle>("particles");
+const step = engine.computeProgram("step");
+```
+
+Everything physical — layout plans, binding manifests, generated WGSL, pipeline
+state — comes from the artifact. What an artifact cannot carry is supplied
+through options:
+
+| Missing at runtime | Supplied by |
+| --- | --- |
+| Labels, initial values, `readback`, external `GPUBuffer`, size floor, extra usage | `options.buffers`, keyed by the buffer's artifact `label` or its `resourceId`. An unmatched key is an error, not a silent no-op. |
+| Binary codecs | `options.codecs`, keyed by schema type name. Without them the engine derives a codec from the layout plan — the JIT one uses `new Function`. |
+| TypeScript record types | `engine.resource<T>(...)`, with `T` generated alongside the codec. |
+
+Generate the two halves at build time from the same plan:
+
+```ts
+exportPlan(plan, "ts")        // interfaces — the T in resource<T>()
+exportPlan(plan, "ts:codec")  // serializeX / deserializeX, exactly TypeCodec's shape
+```
+
+An artifact-backed engine owns no scope, so `type()`, `define()`, `buffer()`,
+`compute()`, `render()`, `link()` and `deserialize()` all refuse rather than
+half-work. `serialize()` still returns the artifact it was built from.
+
+### What this does and does not close
+
+Measured on this repo, bundling an entry that only calls `fromArtifact()`:
+
+| Entry | Bundle | Module init | `new Function` at init |
+| --- | --- | --- | --- |
+| Runtime modules only (resource, programs, probe, gpu) | 12 KB | 3 ms | 0 |
+| The package root, `@sandblaster/core` | 555 KB | ~450 ms | 321 |
+
+`fromArtifact()` plus generated codecs removes every dynamic site from the
+*execution* path. It does not remove them from the *import* path: `engine.ts`
+statically imports `SchemaAnalyzer` and the codec factories from
+`@schema-pop/core`, the linker (and through it `@schema-pop/exporter`), and the
+`wgsl` scope for `Sandblaster.blank()`. Importing `@schema-pop/schema` alone
+costs ~500 ms and 304 `new Function` calls, because its `wgsl` scope is built at
+module load.
+
+Closing the remaining gap needs a runtime-only entry point that never imports the
+linker or the analyzer — the 12 KB row above is what that entry would cost. The
+codec modules in `@schema-pop/core` already import `@schema-pop/schema` type-only,
+so nothing in the runtime path depends on it at runtime today; only the module
+graph does.
+
+## Inspecting an artifact
+
+An artifact is the whole truth about a compiled engine, and also a wall of JSON.
+`artifactReport()` renders it as a standalone HTML page — no external assets, no
+dependencies:
+
+```bash
+bun run report pipeline.artifact.json          # → pipeline.artifact.report.html
+```
+
+```ts
+import { artifactReport } from "@sandblaster/core/report";
+
+await Bun.write("report.html", artifactReport(engine.serialize(engine.link())));
+```
+
+The page carries everything the artifact holds, arranged for debugging:
+
+- A **bindings matrix** — every buffer against every program, showing
+  `group.binding` and the access mode, so a missing or duplicated binding is
+  visible at a glance.
+- Per program: entry points, workgroup size, bind groups, type roots, pipeline
+  constants, render targets, and the **generated WGSL** with line numbers.
+- Per buffer: the record stride and total allocation the engine will actually
+  make, which programs bind it and how, and the full layout plan — every type,
+  every field's offset and size, a **byte map** that shows padding holes, and
+  bit offsets for bit-packed fields.
+- Warnings for the mistakes that are otherwise found late: a buffer no program
+  binds, non-contiguous bind groups, and a uniform whose record is not a
+  multiple of 16 bytes (the std430/std140 hazard above).
+
+It lives at the `@sandblaster/core/report` subpath rather than the package root,
+so a runtime bundle never pulls it in — the entry is 25 KB and imports nothing.
+
 ## Profiling — Samdoneter
 
 An optional GPU pass-timing probe. With no probe attached the engine emits
@@ -417,6 +522,9 @@ owned buffers and any attached probe. External buffers passed in through
   generated from types).
 - `encodeRenderPass()` — only compute passes can be encoded into a foreign
   encoder so far.
+- A runtime-only entry point. `fromArtifact()` needs no linker or analyzer, but
+  the package root still imports both, so they stay in the bundle. See
+  [Static builds](#what-this-does-and-does-not-close).
 - `Sandblaster.create(definitions)` scope-inference shorthand — a scope must be
   constructed explicitly.
 - Multi-scope engines: one engine binds one `Scope<$>`.
@@ -434,8 +542,9 @@ bun run typecheck
 | `test/surgical.test.ts` | Surgical scope isolation, packed vs native declarations, anonymous types, mixed engines. |
 | `test/render.test.ts` | Vertex/fragment interface generation, render pipeline creation, bind visibility, render includes, location vocabulary. |
 | `test/compile.test.ts` | Lifecycle, group gaps, dispatch math, dynamic offsets, aggregated compile failures and rollback, foreign-encoder encoding. |
-| `test/artifact.test.ts` | AOT JSON roundtrip and stale-artifact rejection. |
+| `test/artifact.test.ts` | AOT JSON roundtrip, stale-artifact rejection, and `fromArtifact()`: scope-free compile and dispatch, buffer option resolution, injected codecs. |
 | `test/samdoneter.test.ts` | Probe instrumentation across compute and render passes, capacity, detach, timestamp math. |
+| `test/report.test.ts` | HTML inspector: structure, cross-references, stride math, warnings, and escaping of WGSL and hostile labels. |
 
 `test/fakeDevice.ts` provides a structural `GPUDevice` stand-in with programmable
 shader/pipeline failures, optional device features and seeded timestamps, so
@@ -444,7 +553,8 @@ everything above runs without a GPU.
 ## Examples
 
 ```bash
-bun run example        # vite dev server, then open the printed URL
+bun run example          # builds the artifact reports, then starts vite
+bun run report:examples  # just the reports, into public/reports/
 ```
 
 - **Gradient** (`example/gradient.ts`) — the smallest complete path: one scope,
@@ -453,6 +563,12 @@ bun run example        # vite dev server, then open the printed URL
   integrated by a compute pass and drawn by a render pass in the same
   submission, with a uniform buffer written per frame, `includes` shared into the
   compute shader, and Samdoneter reporting both pass timings live.
+
+Each example splits into `<name>.engine.ts`, holding only the scope, buffers and
+programs, and `<name>.ts`, which owns the canvas, the device and the frame loop.
+Because linking needs neither, `example/reports.ts` links the very same
+definitions headlessly and writes an [artifact report](#inspecting-an-artifact)
+per example, linked from the landing page.
 
 ## Open API direction
 

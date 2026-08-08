@@ -20,7 +20,8 @@ export class ComputeHandleImpl<
 
 	constructor(
 		readonly id: number,
-		readonly descriptor: SandblasterComputePipelineDescriptor<P, R>,
+		/** Undefined for programs rebuilt from a linked artifact. */
+		readonly descriptor: SandblasterComputePipelineDescriptor<P, R> | undefined,
 	) {}
 
 	get ready(): boolean {

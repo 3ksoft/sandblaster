@@ -15,6 +15,11 @@ export interface FakeDeviceLog {
 	computePasses: GPUComputePassDescriptor[];
 	/** Command encoders the engine created itself. */
 	commandEncoders: number;
+	/**
+	 * queue.writeBuffer() uploads. The fake device has no memory behind its
+	 * buffers, so this is where encoded bytes can be observed.
+	 */
+	writes: Array<{ buffer: GPUBuffer; offset: number; bytes: Uint8Array }>;
 	/** end() calls, to prove every pass was closed exactly once. */
 	computePassEnds: number;
 	querySets: GPUQuerySetDescriptor[];
@@ -70,12 +75,18 @@ export function createFakeDevice(
 		submits: 0,
 		computePasses: [],
 		commandEncoders: 0,
+		writes: [],
 		computePassEnds: 0,
 		querySets: [],
 		querySetResolves: [],
 	};
 	const queue = {
-		writeBuffer() {},
+		writeBuffer(buffer: GPUBuffer, offset: number, data: ArrayBufferView | ArrayBuffer) {
+			const view = ArrayBuffer.isView(data)
+				? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+				: new Uint8Array(data);
+			log.writes.push({ buffer, offset, bytes: new Uint8Array(view) });
+		},
 		submit(commandBuffers: Iterable<GPUCommandBuffer>) {
 			log.submits += [...commandBuffers].length;
 		},

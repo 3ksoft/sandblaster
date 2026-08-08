@@ -120,3 +120,30 @@ body {
 .index a span {
 	color: var(--muted);
 }
+
+.index a.secondary {
+	display: inline-block;
+	margin: 8px 0 0 18px;
+	padding: 4px 10px;
+	font: 12px/1.4 ui-monospace, monospace;
+	color: var(--accent);
+	background: none;
+	border-radius: 6px;
+}
+
+.index a.secondary:hover {
+	background: rgb(255 255 255 / 6%);
+}
+
+.footnote {
+	margin-top: 28px;
+	font-size: 12px;
+	color: var(--muted);
+}
+
+.footnote code {
+	font-family: ui-monospace, monospace;
+	background: rgb(255 255 255 / 6%);
+	padding: 1px 5px;
+	border-radius: 4px;
+}

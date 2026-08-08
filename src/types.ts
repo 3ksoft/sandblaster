@@ -5,6 +5,29 @@ export type ArkType<$ = any> = Type<any, $>;
 
 export type SandblasterCodecMode = "jit" | "interpreted";
 
+/**
+ * Binary codec for one schema type.
+ *
+ * Deliberately the exact shape schema-pop's `exportPlan(plan, "ts:codec")`
+ * emits, so a build-time generated module can be handed straight to the engine:
+ *
+ * ```ts
+ * import { serializeValue, deserializeValue } from "./codec.generated";
+ * codecs: { Value: { serialize: serializeValue, deserialize: deserializeValue } }
+ * ```
+ *
+ * Supplying codecs is what makes a fully static build possible: the engine then
+ * never derives one from a LayoutPlan, so neither the JIT codec (`new Function`)
+ * nor the interpreted one is reached at runtime.
+ */
+export interface TypeCodec<T = any> {
+	serialize(value: T, view: DataView, offset: number): void;
+	deserialize(view: DataView, offset: number, outObj?: any): T;
+}
+
+/** Generated codecs keyed by schema type name, as it appears in the artifact. */
+export type TypeCodecs = Readonly<Record<string, TypeCodec>>;
+
 /** Physical WGSL memory format of a buffer. 'packed' triggers schema-pop bitpacking. */
 export type BufferRepresentation = "packed" | "native";
 
@@ -26,6 +49,11 @@ export interface SandblasterOptions extends GPUObjectDescriptorBase {
 	schema?: PopSchemaSettingsPartial;
 	/** Runtime buffer codec. JIT is faster; interpreted works with strict CSP. */
 	codec?: SandblasterCodecMode;
+	/**
+	 * Build-time generated codecs, keyed by schema type name. A type covered
+	 * here is never derived from its LayoutPlan at runtime.
+	 */
+	codecs?: TypeCodecs;
 	/** Legacy opt-in: treat every buffer as packed unless overridden per-buffer. */
 	autoPack?: boolean;
 }
@@ -51,11 +79,30 @@ export type SandblasterBufferDescriptor<T extends ArkType> = Omit<
 	 * 'packed' opts into schema-pop bitpacking.
 	 */
 	representation?: BufferRepresentation;
+	/**
+	 * Byte layout of the records, independent of how the buffer is DECLARED in
+	 * WGSL. Defaults to `representation === "packed"`, which is right whenever
+	 * the engine owns the memory. Set it explicitly for a buffer whose bytes are
+	 * written by someone else: a native struct binding can still address memory
+	 * that was laid out with bitpacking, and the two must agree or the inferred
+	 * size diverges from the real one.
+	 */
+	autoPack?: boolean;
 };
 
 export interface BufferResource<T extends ArkType = ArkType> {
 	readonly kind: "buffer";
-	readonly type: T;
+	/**
+	 * The ArkType this buffer was defined with. Undefined on resources created
+	 * by `Sandblaster.fromArtifact()`, where the physical layout comes from the
+	 * artifact and no schema is parsed at runtime.
+	 */
+	readonly type: T | undefined;
+	/**
+	 * Runtime descriptor. Artifact-created resources carry only the runtime-only
+	 * fields (label, value, readback, external buffer, ...); everything physical
+	 * comes from the artifact.
+	 */
 	readonly descriptor: SandblasterBufferDescriptor<T>;
 	/** Physical memory format this buffer was defined with. Defaults to 'native'. */
 	readonly representation: BufferRepresentation;
@@ -80,6 +127,27 @@ export interface BufferReadbackOptions {
 }
 
 export type AnyBufferResource = BufferResource<ArkType>;
+
+/**
+ * A buffer resource whose record type is supplied by the caller rather than
+ * inferred from an ArkType.
+ *
+ * Artifacts cannot carry type parameters, so `fromArtifact()` produces untyped
+ * resources. Generating the matching interfaces at build time with
+ * schema-pop's `exportPlan(plan, "ts")` restores them:
+ *
+ * ```ts
+ * import type { Particle } from "./schema.generated";
+ * const particles = engine.resource<Particle>("particles");
+ * particles.write({ position: [0, 0], velocity: [1, 0] });   // checked
+ * ```
+ */
+export interface TypedBufferResource<V = any>
+	extends Omit<BufferResource<ArkType>, "encodeInto" | "write" | "readback"> {
+	encodeInto(value: V, view: DataView, offset?: number): void;
+	write(value: V, options?: BufferWriteOptions): void;
+	readback(options?: BufferReadbackOptions): Promise<V | V[] | null>;
+}
 
 export type ExplicitBufferResourceUse<
 	R extends AnyBufferResource = AnyBufferResource,
@@ -125,7 +193,12 @@ export interface ComputeHandle<
 	R extends ShaderResources = ShaderResources,
 > {
 	readonly kind: "compute";
-	readonly descriptor: SandblasterComputePipelineDescriptor<P, R>;
+	/**
+	 * The descriptor this program was defined with. Undefined on programs
+	 * created by `Sandblaster.fromArtifact()`, which are driven entirely by the
+	 * linked manifest.
+	 */
+	readonly descriptor: SandblasterComputePipelineDescriptor<P, R> | undefined;
 	readonly ready: boolean;
 	readonly source: string;
 	readonly pipeline: GPUComputePipeline;
@@ -180,7 +253,8 @@ export interface RenderHandle<
 	R extends ShaderResources = ShaderResources,
 > {
 	readonly kind: "render";
-	readonly descriptor: SandblasterRenderPipelineDescriptor<VP, VO, FP, FO, R>;
+	/** Undefined on programs created by `Sandblaster.fromArtifact()`. */
+	readonly descriptor: SandblasterRenderPipelineDescriptor<VP, VO, FP, FO, R> | undefined;
 	readonly ready: boolean;
 	readonly source: string;
 	readonly pipeline: GPURenderPipeline;
@@ -196,6 +270,8 @@ export interface SandblasterCompileDescriptor extends GPUDeviceDescriptor {
 	autoPack?: boolean;
 	schema?: PopSchemaSettingsPartial;
 	codec?: SandblasterCodecMode;
+	/** Overrides the engine-level generated codecs for this compile. */
+	codecs?: TypeCodecs;
 }
 
 /** Normalized copy of a GPUCompilationMessage; also used for non-WGSL failures. */
@@ -270,6 +346,12 @@ export interface LinkedBindingManifest {
 export interface LinkedBufferArtifact {
 	kind: "buffer";
 	resourceId: number;
+	/**
+	 * Descriptor label at link time, when one was given. Purely an addressing
+	 * aid: `fromArtifact()` resolves resources by it. Absent in artifacts
+	 * produced before labels were recorded.
+	 */
+	label?: string;
 	typeName: string;
 	representation: BufferRepresentation;
 	count: number;
@@ -378,6 +460,28 @@ export type LinkedProgram = LinkedComputeProgram | LinkedRenderProgram;
 export interface SandblasterLinkResult {
 	buffers: readonly LinkedBufferArtifact[];
 	programs: readonly LinkedProgram[];
+}
+
+/**
+ * Per-buffer fields an artifact cannot carry, supplied when rebuilding an
+ * engine from one.
+ *
+ * Everything physical — type name, representation, record count, layout plan —
+ * comes from the artifact and cannot be overridden here; these are the runtime
+ * decisions that were deliberately left out of serialization.
+ */
+export type ArtifactBufferOptions = Pick<
+	SandblasterBufferDescriptor<ArkType>,
+	"label" | "size" | "usage" | "buffer" | "mappedAtCreation" | "readback" | "value"
+>;
+
+export interface SandblasterFromArtifactOptions extends SandblasterOptions {
+	/**
+	 * Runtime-only buffer fields, keyed by the artifact buffer's `label` or by
+	 * its numeric `resourceId` as a string. An unknown key is an error rather
+	 * than a silent no-op.
+	 */
+	buffers?: Readonly<Record<string, ArtifactBufferOptions>>;
 }
 
 /** Stable JSON boundary between build-time linking and runtime compilation. */

@@ -25,15 +25,21 @@
 			"types": "./dist/index.d.ts",
 			"default": "./dist/index.js"
 		},
+		"./report": {
+			"types": "./dist/report.d.ts",
+			"default": "./dist/report.js"
+		},
 		"./package.json": "./package.json"
 	},
 	"scripts": {
-		"build": "rm -rf dist && bun build ./src/index.ts --outdir ./dist --target node --packages external && tsgo -p tsconfig.build.json",
+		"build": "rm -rf dist && bun build ./src/index.ts ./src/report.ts --outdir ./dist --target node --packages external && tsgo -p tsconfig.build.json",
+		"report": "bun run src/reportCli.ts",
+		"report:examples": "bun run example/reports.ts",
 		"link:local": "bun run build && bun link",
 		"typecheck": "tsgo --noEmit",
 		"test": "bun test",
 		"check": "bun run typecheck && bun test",
-		"example": "vite",
+		"example": "bun run report:examples && vite",
 		"node:cleanup": "rm -rf $(fd --no-ignore tsconfig.tsbuildinfo) && rm -rf $(fd --no-ignore bun.lock) && rm -rf $(fd --no-ignore node_modules) && bun pm cache rm && bun i"
 	},
 	"dependencies": {
