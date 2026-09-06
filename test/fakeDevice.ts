@@ -1,5 +1,7 @@
 export interface FakeDeviceLog {
 	buffers: GPUBufferDescriptor[];
+	textures: GPUTextureDescriptor[];
+	samplers: GPUSamplerDescriptor[];
 	bindGroupLayouts: GPUBindGroupLayoutDescriptor[];
 	pipelineLayouts: GPUPipelineLayoutDescriptor[];
 	bindGroups: GPUBindGroupDescriptor[];
@@ -62,6 +64,8 @@ export function createFakeDevice(
 ): { device: GPUDevice; log: FakeDeviceLog } {
 	const log: FakeDeviceLog = {
 		buffers: [],
+		textures: [],
+		samplers: [],
 		bindGroupLayouts: [],
 		pipelineLayouts: [],
 		bindGroups: [],
@@ -129,6 +133,33 @@ export function createFakeDevice(
 				unmap() {},
 				destroy() {},
 			} as unknown as GPUBuffer;
+		},
+		createTexture(descriptor: GPUTextureDescriptor) {
+			log.textures.push(descriptor);
+			const size = Array.isArray(descriptor.size)
+				? descriptor.size
+				: descriptor.size as GPUExtent3DDict;
+			const width = Array.isArray(size) ? Number(size[0]) : Number(size.width);
+			const height = Array.isArray(size) ? Number(size[1] ?? 1) : Number(size.height ?? 1);
+			const depthOrArrayLayers = Array.isArray(size) ? Number(size[2] ?? 1) : Number(size.depthOrArrayLayers ?? 1);
+			return {
+				width,
+				height,
+				depthOrArrayLayers,
+				mipLevelCount: descriptor.mipLevelCount ?? 1,
+				sampleCount: descriptor.sampleCount ?? 1,
+				dimension: descriptor.dimension ?? "2d",
+				format: descriptor.format,
+				usage: descriptor.usage,
+				createView(viewDescriptor?: GPUTextureViewDescriptor) {
+					return { texture: this, descriptor: viewDescriptor } as unknown as GPUTextureView;
+				},
+				destroy() {},
+			} as unknown as GPUTexture;
+		},
+		createSampler(descriptor: GPUSamplerDescriptor = {}) {
+			log.samplers.push(descriptor);
+			return { descriptor } as unknown as GPUSampler;
 		},
 		createBindGroupLayout(descriptor: GPUBindGroupLayoutDescriptor) {
 			log.bindGroupLayouts.push(descriptor);

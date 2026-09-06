@@ -49,7 +49,7 @@
 		"@schema-pop/exporter": "link:@schema-pop/exporter"
 	},
 	"devDependencies": {
-		"@types/bun": "^1.3.13",
+		"@types/bun": "^1.4.0",
 		"typescript": "^7.0.2",
 		"vite": "^8.2.0"
 	}

@@ -20,6 +20,15 @@ export const GPU_SHADER_STAGE =
 		COMPUTE: 0x4,
 	};
 
+export const GPU_TEXTURE_USAGE =
+	(globalThis as any).GPUTextureUsage ?? {
+		COPY_SRC: 0x01,
+		COPY_DST: 0x02,
+		TEXTURE_BINDING: 0x04,
+		STORAGE_BINDING: 0x08,
+		RENDER_ATTACHMENT: 0x10,
+	};
+
 export const GPU_MAP_MODE =
 	(globalThis as any).GPUMapMode ?? {
 		READ: 0x1,

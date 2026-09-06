@@ -81,6 +81,11 @@ export class ComputeHandleImpl<
 		this.overrideBindGroups.set(key, bindGroup);
 	}
 
+	_rebind(bindGroups: Map<number, GPUBindGroup>): void {
+		this.bindGroups = bindGroups;
+		this.overrideBindGroups.clear();
+	}
+
 	_destroy(): void {
 		this.compiledPipeline = undefined;
 		this.bindGroups.clear();

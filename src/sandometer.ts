@@ -1,5 +1,5 @@
 /**
- * Samdoneter — GPU pass timing probe.
+ * sandometer — GPU pass timing probe.
  *
  * Design constraint, and the reason this is a probe rather than a feature:
  * with no probe attached the engine must emit exactly the command stream it
@@ -26,7 +26,7 @@ import { GPU_BUFFER_USAGE, GPU_MAP_MODE } from "./gpu";
 /** Nanoseconds, as reported by the backend's timestamp domain. */
 export type Nanoseconds = number;
 
-export interface SamdoneterOptions {
+export interface SandometerOptions {
 	/**
 	 * Passes instrumented per submission. Passes beyond this are executed
 	 * untouched and counted in `skipped`.
@@ -35,7 +35,7 @@ export interface SamdoneterOptions {
 	label?: string;
 }
 
-export type SamdoneterPassKind = "compute" | "render";
+export type SandometerPassKind = "compute" | "render";
 
 /**
  * Any pass descriptor carrying timestamp writes. The compute and render
@@ -45,16 +45,16 @@ type TimestampablePassDescriptor =
 	| GPUComputePassDescriptor
 	| GPURenderPassDescriptor;
 
-export interface SamdoneterPass {
+export interface SandometerPass {
 	/** Position within the submission, across both pass kinds. */
 	index: number;
-	kind: SamdoneterPassKind;
+	kind: SandometerPassKind;
 	label: string;
 	durationNs: Nanoseconds;
 }
 
-export interface SamdoneterReport {
-	passes: SamdoneterPass[];
+export interface SandometerReport {
+	passes: SandometerPass[];
 	/** Sum of pass durations. Excludes gaps between passes. */
 	gpuNs: Nanoseconds;
 	/** Wall time from submit() to queue completion, for comparison. */
@@ -74,12 +74,12 @@ export interface SamdoneterReport {
 const TIMESTAMP_BYTES = 8;
 const DEFAULT_CAPACITY = 256;
 
-export class Samdoneter {
+export class Sandometer {
 	private readonly querySet: GPUQuerySet;
 	private readonly resolveBuffer: GPUBuffer;
 	private readonly readBuffer: GPUBuffer;
 	private readonly labels: string[] = [];
-	private readonly kinds: SamdoneterPassKind[] = [];
+	private readonly kinds: SandometerPassKind[] = [];
 	private used = 0;
 	private skipped = 0;
 	private busy = false;
@@ -119,10 +119,10 @@ export class Samdoneter {
 	 * `timestamp-query`. Returning null rather than throwing keeps profiling an
 	 * optional capability at every call site.
 	 */
-	static create(device: GPUDevice, options: SamdoneterOptions = {}): Samdoneter | null {
-		if (!Samdoneter.supported(device)) return null;
+	static create(device: GPUDevice, options: SandometerOptions = {}): Sandometer | null {
+		if (!Sandometer.supported(device)) return null;
 		const capacity = Math.max(1, Math.floor(options.capacity ?? DEFAULT_CAPACITY));
-		return new Samdoneter(device, capacity, options.label ?? "samdoneter");
+		return new Sandometer(device, capacity, options.label ?? "sandometer");
 	}
 
 	/**
@@ -149,7 +149,7 @@ export class Samdoneter {
 	 */
 	_decorate<D extends TimestampablePassDescriptor>(
 		descriptor: D,
-		kind: SamdoneterPassKind,
+		kind: SandometerPassKind,
 	): D {
 		if (this.destroyed || this.busy || descriptor.timestampWrites !== undefined) {
 			if (!this.destroyed && descriptor.timestampWrites === undefined) this.skipped++;
@@ -200,23 +200,31 @@ export class Samdoneter {
 	 * Awaits queue completion, so the wall time reported here is the honest
 	 * cost of the submission including any queueing.
 	 */
-	async read(): Promise<SamdoneterReport> {
+	async read(): Promise<SandometerReport> {
 		const skipped = this.skipped;
 		if (this.destroyed || this.used === 0) {
 			return { passes: [], gpuNs: 0, wallMs: 0, skipped, resolutionNs: 0 };
 		}
+		// Snapshot before the first await: on a live RAF loop the next
+		// engine.submit() calls beginFrame(), which clears labels/kinds/used
+		// while this read is still waiting for the queue. Without the snapshot
+		// the report came back empty or with another frame's labels.
+		const used = this.used;
+		const labels = this.labels.slice(0, used);
+		const kinds = this.kinds.slice(0, used);
+		const startedAt = this.startedAt;
 		await this.device.queue.onSubmittedWorkDone();
-		const wallMs = performance.now() - this.startedAt;
+		const wallMs = performance.now() - startedAt;
 
 		await this.readBuffer.mapAsync(GPU_MAP_MODE.READ);
 		const stamps = new BigUint64Array(this.readBuffer.getMappedRange().slice(0));
 		this.readBuffer.unmap();
 		this.busy = false;
 
-		const passes: SamdoneterPass[] = [];
+		const passes: SandometerPass[] = [];
 		let gpuNs = 0;
 		let resolutionNs = Number.POSITIVE_INFINITY;
-		for (let index = 0; index < this.used; index++) {
+		for (let index = 0; index < used; index++) {
 			const begin = stamps[index * 2]!;
 			const end = stamps[index * 2 + 1]!;
 			// A backend may report zero for a pass it could not stamp; treating
@@ -225,8 +233,8 @@ export class Samdoneter {
 			const durationNs = Number(end - begin);
 			passes.push({
 				index,
-				kind: this.kinds[index] ?? "compute",
-				label: this.labels[index] ?? `pass ${index}`,
+				kind: kinds[index] ?? "compute",
+				label: labels[index] ?? `pass ${index}`,
 				durationNs,
 			});
 			gpuNs += durationNs;

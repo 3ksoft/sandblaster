@@ -5,7 +5,8 @@ import type {
 	PopSchemaSettingsPartial,
 	TypePlan,
 } from "@schema-pop/schema";
-import type { Scope } from "arktype";	import {
+import type { Scope } from "arktype";
+import {
 	exportSurgicalScope,
 	readComputeParams,
 	readShaderInterface,
@@ -17,12 +18,18 @@ import type { Scope } from "arktype";	import {
 import { ComputeHandleImpl } from "./compute";
 import { GPU_SHADER_STAGE } from "./gpu";
 import { RenderHandleImpl } from "./render";
-import { BufferResourceImpl } from "./resource";	import type {
+import { BufferResourceImpl } from "./resource";
+import { SamplerResourceImpl, TextureResourceImpl } from "./texture";
+import type {
 	AnyBufferResource,
 	AnyComputeHandle,
 	AnyRenderHandle,
+	AnySamplerResource,
+	AnyTextureResource,
 	ArkType,
 	ExplicitBufferResourceUse,
+	ExplicitSamplerResourceUse,
+	ExplicitTextureResourceUse,
 	LinkedBindingManifest,
 	LinkedComputeProgram,
 	LinkedComputeProgramManifest,
@@ -37,16 +44,40 @@ export interface LinkerOptions {
 	schema?: PopSchemaSettingsPartial | undefined;
 }
 
-interface NormalizedUse {
+interface NormalizedUseBase {
 	name: string;
-	resource: BufferResourceImpl<any>;
 	group: number;
 	binding: number;
+}
+
+interface NormalizedBufferUse extends NormalizedUseBase {
+	kind: "buffer";
+	resource: BufferResourceImpl<any>;
 	buffer: GPUBufferBindingLayout;
 	resourceBinding?: Omit<GPUBufferBinding, "buffer">;
 	typeName: string;
 	representation: "packed" | "native";
 }
+
+interface NormalizedTextureUse extends NormalizedUseBase {
+	kind: "texture";
+	resource: TextureResourceImpl;
+	texture?: GPUTextureBindingLayout;
+	storageTexture?: GPUStorageTextureBindingLayout;
+	textureView?: GPUTextureViewDescriptor;
+}
+
+interface NormalizedSamplerUse extends NormalizedUseBase {
+	kind: "sampler";
+	resource: SamplerResourceImpl;
+	sampler: GPUSamplerBindingLayout;
+}
+
+type NormalizedUse = NormalizedBufferUse | NormalizedTextureUse | NormalizedSamplerUse;
+type NormalizedUseWithoutBinding =
+	| Omit<NormalizedBufferUse, "binding" | "typeName">
+	| Omit<NormalizedTextureUse, "binding">
+	| Omit<NormalizedSamplerUse, "binding">;
 
 const WGSL_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -114,38 +145,62 @@ function getStorageItemType(
 
 function normalizeResourceUse(
 	name: string,
-	value: AnyBufferResource | ExplicitBufferResourceUse,
-): Omit<NormalizedUse, "binding" | "typeName"> {
+	value: AnyBufferResource | AnyTextureResource | AnySamplerResource
+		| ExplicitBufferResourceUse | ExplicitTextureResourceUse | ExplicitSamplerResourceUse,
+): NormalizedUseWithoutBinding {
 	assertIdentifier(name, "Resource name");
-	const explicit = "kind" in value && value.kind === "buffer"
-		? null
-		: value as ExplicitBufferResourceUse;
-	const resource = (explicit?.resource ?? value) as BufferResourceImpl<any>;
-	const buffer: GPUBufferBindingLayout = {
-		type: "storage",
-		...(explicit?.buffer ?? {}),
-	};
-	// Uniform buffers are supported, but note the schema is analyzed with a
-	// std430 layout. If the struct does not satisfy std140 uniform alignment,
-	// pipeline creation will reject it — that mismatch surfaces as a GPU
-	// validation error rather than being blocked here.
+	const direct = "kind" in value;
+	const explicit = direct ? undefined : value;
+	const resource = (direct ? value : explicit!.resource) as
+		| BufferResourceImpl<any>
+		| TextureResourceImpl
+		| SamplerResourceImpl;
 	const group = explicit?.group ?? 0;
 	if (!Number.isInteger(group) || group < 0) {
 		throw new Error(`Bind group must be a non-negative integer, got ${group}.`);
 	}
+	if (resource.kind === "buffer") {
+		const use = explicit as ExplicitBufferResourceUse | undefined;
+		return {
+			kind: "buffer",
+			name,
+			resource,
+			group,
+			buffer: { type: "storage", ...(use?.buffer ?? {}) },
+			representation: resource.representation,
+			...((use?.offset !== undefined || use?.size !== undefined)
+				? {
+					resourceBinding: {
+						...(use.offset !== undefined ? { offset: use.offset } : {}),
+						...(use.size !== undefined ? { size: use.size } : {}),
+					},
+				} : {}),
+		};
+	}
+	if (resource.kind === "texture") {
+		const use = explicit as ExplicitTextureResourceUse | undefined;
+		const requested = use?.texture;
+		const storageTexture = requested && "storageTexture" in requested
+			? requested.storageTexture
+			: undefined;
+		return {
+			kind: "texture",
+			name,
+			resource,
+			group,
+			...(storageTexture
+				? { storageTexture }
+				: { texture: { sampleType: "float", ...(requested ?? {}) } as GPUTextureBindingLayout }),
+			...(use?.view !== undefined ? { textureView: use.view } : {}),
+		};
+	}
+	const use = explicit as ExplicitSamplerResourceUse | undefined;
 	return {
+		kind: "sampler",
 		name,
 		resource,
 		group,
-		buffer,
-		representation: resource.representation,
-		...((explicit?.offset !== undefined || explicit?.size !== undefined)
-			? {
-				resourceBinding: {
-					...(explicit.offset !== undefined ? { offset: explicit.offset } : {}),
-					...(explicit.size !== undefined ? { size: explicit.size } : {}),
-				},
-			} : {}),
+		sampler: { type: "filtering", ...(use?.sampler ?? {}) },
 	};
 }
 
@@ -159,18 +214,19 @@ function normalizeResources(
 		const use = normalizeResourceUse(name, rawUse as any);
 		const binding = nextBindingByGroup.get(use.group) ?? 0;
 		nextBindingByGroup.set(use.group, binding + 1);
-		normalized.push({
-			...use,
-			binding,
-			// Resolved once at buffer creation: scope names for schema-defined
-			// types, internal `_buffer_<id>` keys for anonymous ones. The
-			// fallback covers resources created outside engine.buffer().
-			typeName: use.resource.typeName
-				?? resolveNamedType(
-					requireDefinition(use.resource.type, `Resource '${name}'`),
-					aliases,
-				),
-		});
+		if (use.kind === "buffer") {
+			normalized.push({
+				...use,
+				binding,
+				typeName: use.resource.typeName
+					?? resolveNamedType(
+						requireDefinition(use.resource.type, `Resource '${name}'`),
+						aliases,
+					),
+			});
+		} else {
+			normalized.push({ ...use, binding } as NormalizedUse);
+		}
 	}
 	return normalized;
 }
@@ -200,7 +256,7 @@ function planTypesMap(plan: LayoutPlan | null): Map<string, TypePlan> {
  * type declared in only one plan still resolves.
  */
 function planForUse(
-	use: NormalizedUse,
+	use: NormalizedBufferUse,
 	typesPlan: LayoutPlan | null,
 	helpersPlan: LayoutPlan | null,
 ): LayoutPlan | null {
@@ -214,6 +270,12 @@ function emitResourceDeclarations(
 	helpersPlan: LayoutPlan | null,
 ): string {
 	return uses.map((use) => {
+		if (use.kind === "sampler") {
+			return `@group(${use.group}) @binding(${use.binding}) var ${use.name}: ${use.sampler.type === "comparison" ? "sampler_comparison" : "sampler"};`;
+		}
+		if (use.kind === "texture") {
+			return `@group(${use.group}) @binding(${use.binding}) var ${use.name}: ${textureWgslType(use)};`;
+		}
 		const plan = planForUse(use, typesPlan, helpersPlan);
 		const types = planTypesMap(plan);
 		const typePlan = types.get(use.typeName);
@@ -233,6 +295,27 @@ function emitResourceDeclarations(
 	}).join("\n");
 }
 
+function textureWgslType(use: NormalizedTextureUse): string {
+	if (use.storageTexture) {
+		const dimension = use.storageTexture.viewDimension ?? "2d";
+		const access = use.storageTexture.access === "read-only"
+			? "read"
+			: use.storageTexture.access === "read-write" ? "read_write" : "write";
+		return `texture_storage_${dimension.replace("-", "_")}<${use.storageTexture.format}, ${access}>`;
+	}
+	const layout = use.texture!;
+	const dimension = layout.viewDimension ?? "2d";
+	if (layout.sampleType === "depth") {
+		return layout.multisampled
+			? "texture_depth_multisampled_2d"
+			: `texture_depth_${dimension.replace("-", "_")}`;
+	}
+	const scalar = layout.sampleType === "sint" ? "i32" : layout.sampleType === "uint" ? "u32" : "f32";
+	return layout.multisampled
+		? `texture_multisampled_2d<${scalar}>`
+		: `texture_${dimension.replace("-", "_")}<${scalar}>`;
+}
+
 function buildBindingManifest(
 	uses: NormalizedUse[],
 	typesPlan: LayoutPlan | null,
@@ -240,6 +323,30 @@ function buildBindingManifest(
 	visibility: GPUShaderStageFlags,
 ): LinkedBindingManifest[] {
 	return uses.map((use) => {
+		if (use.kind === "sampler") {
+			return {
+				kind: "sampler",
+				name: use.name,
+				resourceId: use.resource.id,
+				group: use.group,
+				binding: use.binding,
+				sampler: use.sampler,
+				visibility,
+			};
+		}
+		if (use.kind === "texture") {
+			return {
+				kind: "texture",
+				name: use.name,
+				resourceId: use.resource.id,
+				group: use.group,
+				binding: use.binding,
+				...(use.texture ? { texture: use.texture } : {}),
+				...(use.storageTexture ? { storageTexture: use.storageTexture } : {}),
+				...(use.textureView ? { textureView: use.textureView } : {}),
+				visibility,
+			};
+		}
 		const plan = planForUse(use, typesPlan, helpersPlan);
 		const types = planTypesMap(plan);
 		const typePlan = types.get(use.typeName);
@@ -249,6 +356,7 @@ function buildBindingManifest(
 			: getStorageItemType(typePlan, types);
 		const count = use.resource.descriptor.count ?? 1;
 		return {
+			kind: "buffer",
 			name: use.name,
 			resourceId: use.resource.id,
 			resourceType: use.typeName,
@@ -366,6 +474,15 @@ export function prunePlan(plan: LayoutPlan, typeRoots: readonly string[]): Layou
 		visitValue(type);
 	};
 	for (const root of typeRoots) visitType(root);
+	// Enum tagu unii (`ConstraintTag` dla unii `Constraint`) jest w planie typem
+	// syntetycznym i NIC go nie referuje przez `kind: "reference"` — union trzyma tylko
+	// `tagType: "u8"`. Bez tego wyjątku przycinanie wyrzuca go z planu, a wyeksportowany
+	// WGSL odwołuje się do `ConstraintTag_DistanceConstraint`, którego nikt nie zadeklarował.
+	for (const type of plan.types) {
+		if (type.kind !== "union" || !selected.has(type.name)) continue;
+		const tag = byName.get(`${type.name}Tag`);
+		if (tag && (tag as { synthetic?: boolean }).synthetic) selected.add(tag.name);
+	}
 	return {
 		...plan,
 		types: plan.types.filter((type) => selected.has(type.name)),
@@ -421,7 +538,8 @@ export class ShaderLinker {
 			name: this.nameFor(type),
 			instance: type,
 		}));
-		const useRoots = uses.map((use) => ({
+		const bufferUses = uses.filter((use): use is NormalizedBufferUse => use.kind === "buffer");
+		const useRoots = bufferUses.map((use) => ({
 			name: use.typeName,
 			instance: requireDefinition(use.resource.type, `Buffer '${use.typeName}'`),
 		}));
@@ -429,11 +547,11 @@ export class ShaderLinker {
 			[...useRoots, ...declaredRoots, ...codecRoots].map((root) => [root.name, root]),
 		);
 		const nativeRoots = [...new Set([
-			...uses.filter((use) => use.representation === "native").map((use) => use.typeName),
+			...bufferUses.filter((use) => use.representation === "native").map((use) => use.typeName),
 			...declaredRoots.map((root) => root.name),
 		])].map((name) => byName.get(name)!);
 		const packedRoots = [...new Set([
-			...uses.filter((use) => use.representation === "packed").map((use) => use.typeName),
+			...bufferUses.filter((use) => use.representation === "packed").map((use) => use.typeName),
 			...codecRoots.map((root) => root.name),
 		])].map((name) => byName.get(name)!);
 		return {
@@ -465,6 +583,39 @@ export class ShaderLinker {
 	 * resolved instances, so anonymous buffer types need no scope
 	 * registration.
 	 */
+	/**
+	 * Plany typów i helperów JEDNEGO shadera, policzone z jednej analizy.
+	 *
+	 * Wcześniej były to dwie niezależne analizy dwóch różnych modułów, a nazwy typów
+	 * syntetycznych (enum dyskryminanta `kind`) zależą od zawartości modułu: ten sam enum
+	 * wychodził raz jako `DistanceConstraintKind`, raz jako `Kind3`. Wygenerowany codec
+	 * wołał więc nazwę, której sekcja typów w tym samym module nie deklarowała.
+	 *
+	 * Skoro oba plany używają już tego samego `autoPack`, analiza jest identyczna —
+	 * różnią się wyłącznie tym, do czego są przycięte.
+	 */
+	private buildProgramPlans(
+		nativeRoots: SurgicalRoot[],
+		packedRoots: SurgicalRoot[],
+		label: string,
+	): {
+		typesPlan: LayoutPlan | null;
+		helpersPlan: LayoutPlan | null;
+		module: Record<string, unknown>;
+	} {
+		const all = [...nativeRoots, ...packedRoots];
+		const autoPack = this.options.schema?.autoPack ?? false;
+		const { plan, module } = this.buildSurgicalPlan(all, label, autoPack);
+		if (!plan) return { typesPlan: null, helpersPlan: null, module };
+		return {
+			typesPlan: plan,
+			helpersPlan: packedRoots.length > 0
+				? prunePlan(plan, packedRoots.map((root) => root.name))
+				: null,
+			module,
+		};
+	}
+
 	private buildSurgicalPlan(
 		roots: SurgicalRoot[],
 		label: string,
@@ -506,12 +657,11 @@ export class ShaderLinker {
 		// być tu zahardkodowany — inaczej typy zagnieżdżone (np. union emitowany
 		// jako `array<u32,N>`) dostają inny rozmiar niż ten, którym zapisał je CPU,
 		// i binding nie zgadza się z buforem.
-		const { plan: typesPlan, module: typesModule } = this.buildSurgicalPlan(
-			[...nativeRoots, ...packedRoots],
+		const { typesPlan, helpersPlan, module: typesModule } = this.buildProgramPlans(
+			nativeRoots,
+			packedRoots,
 			label,
-			this.options.schema?.autoPack ?? false,
 		);
-		const { plan: helpersPlan } = this.buildSurgicalPlan(packedRoots, `${label}-packed`, true);
 
 		const typesSource = typesPlan
 			? exportPlan(typesPlan, "wgsl", { outputStyle: "types" })
@@ -584,12 +734,11 @@ export class ShaderLinker {
 		// być tu zahardkodowany — inaczej typy zagnieżdżone (np. union emitowany
 		// jako `array<u32,N>`) dostają inny rozmiar niż ten, którym zapisał je CPU,
 		// i binding nie zgadza się z buforem.
-		const { plan: typesPlan, module: typesModule } = this.buildSurgicalPlan(
-			[...nativeRoots, ...packedRoots],
+		const { typesPlan, helpersPlan, module: typesModule } = this.buildProgramPlans(
+			nativeRoots,
+			packedRoots,
 			label,
-			this.options.schema?.autoPack ?? false,
 		);
-		const { plan: helpersPlan } = this.buildSurgicalPlan(packedRoots, `${label}-packed`, true);
 
 		const typesSource = typesPlan
 			? exportPlan(typesPlan, "wgsl", { outputStyle: "types" })

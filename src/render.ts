@@ -18,6 +18,7 @@ export class RenderHandleImpl<
 	private linkedSource: string | undefined;
 	private linkedManifest: LinkedRenderProgramManifest | undefined;
 	private bindGroups = new Map<number, GPUBindGroup>();
+	private bindGroupLayouts = new Map<number, GPUBindGroupLayout>();
 
 	constructor(
 		readonly id: number,
@@ -58,17 +59,28 @@ export class RenderHandleImpl<
 	_compile(
 		pipeline: GPURenderPipeline,
 		bindGroups: Map<number, GPUBindGroup>,
+		bindGroupLayouts: Map<number, GPUBindGroupLayout>,
 	): void {
 		this.compiledPipeline = pipeline;
 		this.bindGroups = bindGroups;
+		this.bindGroupLayouts = bindGroupLayouts;
 	}
 
 	_getBindGroups(): ReadonlyMap<number, GPUBindGroup> {
 		return this.bindGroups;
 	}
 
+	_getBindGroupLayout(group: number): GPUBindGroupLayout | undefined {
+		return this.bindGroupLayouts.get(group);
+	}
+
+	_rebind(bindGroups: Map<number, GPUBindGroup>): void {
+		this.bindGroups = bindGroups;
+	}
+
 	_destroy(): void {
 		this.compiledPipeline = undefined;
 		this.bindGroups.clear();
+		this.bindGroupLayouts.clear();
 	}
 }

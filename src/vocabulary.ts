@@ -44,9 +44,37 @@ export type LocationVocabulary<
  * const $ = scope({ ...wgsl.import(), uv: location(0, "vec2f") });
  * ```
  */
+export type InterpolationType = "perspective" | "linear" | "flat";
+export type InterpolationSampling =
+	| "center"
+	| "centroid"
+	| "sample"
+	| "first"
+	| "either";
+
+export interface LocationOptions {
+	/**
+	 * WGSL interpolation qualifier emitted next to `@location(n)`.
+	 *
+	 * Integer varyings MUST be `flat` — WGSL rejects an interpolated `u32` or
+	 * `i32` outright — so any pipeline passing an index, an enum tag or a flag
+	 * between stages needs this.
+	 */
+	interpolate?: InterpolationType;
+	/** Sampling qualifier; only meaningful together with `interpolate`. */
+	sampling?: InterpolationSampling;
+}
+
+function interpolationAttribute(options: LocationOptions | undefined): string {
+	if (!options?.interpolate) return "";
+	if (options.sampling) return ` @interpolate(${options.interpolate}, ${options.sampling})`;
+	return ` @interpolate(${options.interpolate})`;
+}
+
 export function location<const T extends WgslTypeName>(
 	index: number,
 	type: T,
+	options?: LocationOptions,
 ): Type<WgslDefinitions[T]> {
 	if (!Number.isInteger(index) || index < 0) {
 		throw new Error(`Shader location must be a non-negative integer, got ${index}.`);
@@ -60,7 +88,7 @@ export function location<const T extends WgslTypeName>(
 		configure(meta: { description: string; category: string }): Type<WgslDefinitions[T]>;
 	};
 	return parse(type).configure({
-		description: `@location(${index})`,
+		description: `@location(${index})${interpolationAttribute(options)}`,
 		// The exporter reads the value type back out of the category, since the
 		// description slot is taken by the attribute.
 		category: `shader-type:${type}`,
@@ -85,11 +113,12 @@ export function locations<
 >(
 	types: T,
 	indices: I = [0] as unknown as I,
+	options?: LocationOptions,
 ): LocationVocabulary<I[number], T[number]> {
 	const vocabulary: Record<string, unknown> = {};
 	for (const type of types) {
 		for (const index of indices) {
-			vocabulary[`location${index}_${type}`] = location(index, type);
+			vocabulary[`location${index}_${type}`] = location(index, type, options);
 		}
 	}
 	return vocabulary as LocationVocabulary<I[number], T[number]>;

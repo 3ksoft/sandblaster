@@ -118,7 +118,7 @@ describe("Sandblaster linker", () => {
 		});
 
 		const linked = engine.link().programs[0]!;
-		expect(linked.manifest.bindings[0]!.buffer.type).toBe("uniform");
+		expect(linked.manifest.bindings[0]!.buffer!.type).toBe("uniform");
 		expect(compute.source).toContain("var<uniform> params: Params;");
 
 		// Uniform usage propagates to the buffer and bind group layout.

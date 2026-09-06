@@ -279,20 +279,23 @@ function bindingsTableHtml(
 	buffersById: ReadonlyMap<number, LinkedBufferArtifact>,
 ): string {
 	if (bindings.length === 0) {
-		return `<p class="muted note">No buffer resources.</p>`;
+		return `<p class="muted note">No shader resources.</p>`;
 	}
 	const rows = [...bindings]
 		.sort((a, b) => a.group - b.group || a.binding - b.binding)
 		.map((binding) => {
+			const kind = binding.kind ?? "buffer";
 			const buffer = buffersById.get(binding.resourceId);
-			const target = buffer
+			const target = kind !== "buffer"
+				? `<span class="tag">${kind} #${binding.resourceId}</span>`
+				: buffer
 				? `<a href="#${anchor("buffer", String(binding.resourceId))}">${escapeHtml(buffer.label ?? binding.resourceType)}</a>`
 				: `<span class="tag warn">missing #${binding.resourceId}</span>`;
 			const flags = [
 				binding.representation === "packed"
 					? `<span class="tag warn">packed</span>`
 					: "",
-				binding.buffer.hasDynamicOffset
+				binding.buffer?.hasDynamicOffset
 					? `<span class="tag">dynamic offset</span>`
 					: "",
 				binding.resourceBinding
@@ -302,7 +305,7 @@ function bindingsTableHtml(
 							: ""
 					}</span>`
 					: "",
-				binding.buffer.minBindingSize
+				binding.buffer?.minBindingSize
 					? `<span class="tag">min ${binding.buffer.minBindingSize} B</span>`
 					: "",
 			].join(" ");
@@ -311,8 +314,8 @@ function bindingsTableHtml(
 				<td class="num">${binding.binding}</td>
 				<td><code class="ident">${escapeHtml(binding.name)}</code></td>
 				<td>${target}</td>
-				<td><code>${escapeHtml(binding.buffer.type ?? "storage")}</code></td>
-				<td><code>${escapeHtml(binding.wgslType)}</code></td>
+				<td><code>${escapeHtml(binding.buffer?.type ?? (binding.storageTexture ? "storage-texture" : kind))}</code></td>
+				<td><code>${escapeHtml(binding.wgslType ?? kind)}</code></td>
 				<td>${escapeHtml(visibilityText(binding.visibility))}</td>
 				<td>${flags}</td>
 			</tr>`;
@@ -321,7 +324,7 @@ function bindingsTableHtml(
 	return `<table class="grid">
 		<thead><tr>
 			<th class="num">Group</th><th class="num">Binding</th><th>Name</th>
-			<th>Buffer</th><th>Access</th><th>WGSL type</th><th>Visibility</th><th></th>
+			<th>Resource</th><th>Access</th><th>WGSL type</th><th>Visibility</th><th></th>
 		</tr></thead>
 		<tbody>${rows}</tbody>
 	</table>`;
@@ -436,7 +439,7 @@ function bufferHtml(
 	const stride = strideOf(root);
 	const total = stride * buffer.count;
 
-	const uniformUses = usedBy.filter((use) => use.binding.buffer.type === "uniform");
+	const uniformUses = usedBy.filter((use) => use.binding.buffer?.type === "uniform");
 	const std140Risk = uniformUses.length > 0 && root !== undefined
 		&& ((root as any).paddedSize ?? 0) % 16 !== 0;
 

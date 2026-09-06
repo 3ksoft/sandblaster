@@ -114,6 +114,22 @@ function namedReferencesOf(
 ): string[] {
 	const out: string[] = [];
 	const visited = new Set<unknown>();
+
+	// Warianty unii. Ta funkcja chodzi po propsach struktury, a union nie ma `structure`
+	// tylko `branches` — więc bez tego gałęzie nigdy nie trafiały do modułu pod własnymi
+	// nazwami. Analizator nadawał im wtedy zastępcze `XVariant1/3/5`, a że tagi unii są
+	// sortowane po nazwie, WARTOŚCI TAGÓW się przesuwały: CPU zapisywał
+	// `QueryTag_RadiusQuery = 2`, a shader porównywał z 4. Cichy rozjazd, nie błąd
+	// kompilacji. Gałęzie są identyczne (po `expression`) z rozwiązanymi typami scope'a.
+	const collectUnionBranches = (node: unknown): void => {
+		const branches = (node as { branches?: unknown })?.branches;
+		if (!Array.isArray(branches)) return;
+		for (const branch of branches) {
+			const expression = (branch as { expression?: unknown })?.expression;
+			if (typeof expression !== "string") continue;
+			for (const name of aliases.byExpression.get(expression) ?? []) out.push(name);
+		}
+	};
 	const visitValue = (value: unknown): void => {
 		// ArkType Types are callable functions, so accept functions too.
 		if (!value
@@ -159,6 +175,7 @@ function namedReferencesOf(
 
 		// Anonymous inline object: recurse into its parsed fields.
 		const internal = (value as any).internal;
+		collectUnionBranches(internal ?? value);
 		const structure = internal?.structure ?? internal?.inner?.structure;
 		const props = structure?.propsByKey;
 		if (props && typeof props === "object") {
@@ -169,6 +186,7 @@ function namedReferencesOf(
 	};
 
 	const internal = (type as any)?.internal;
+	collectUnionBranches(internal);
 	const structure = internal?.structure ?? internal?.inner?.structure;
 	const props = structure?.propsByKey;
 	if (props && typeof props === "object") {
@@ -315,10 +333,23 @@ function readBuiltin(meta: Record<string, unknown>): string | null {
 function readLocation(meta: Record<string, unknown>): number | null {
 	if (typeof meta.shaderLocation === "number") return meta.shaderLocation;
 	if (typeof meta.description === "string") {
-		const match = /^@location\((\d+)\)$/.exec(meta.description.trim());
+		const match = /^@location\((\d+)\)/.exec(meta.description.trim());
 		if (match) return Number(match[1]);
 	}
 	return null;
+}
+
+/**
+ * Kwalifikator interpolacji dopisany do `@location(n)` w metadanych typu.
+ *
+ * WGSL odrzuca interpolowany `u32`/`i32`, więc każdy varying niosący indeks, tag unii
+ * albo flagę MUSI być `flat` — bez tego nie da się przekazać materiału ani objectId
+ * między stopniami.
+ */
+function readInterpolation(meta: Record<string, unknown>): string {
+	if (typeof meta.description !== "string") return "";
+	const match = /@interpolate\([^)]*\)/.exec(meta.description);
+	return match ? ` ${match[0]}` : "";
 }
 
 function readShaderType(meta: Record<string, unknown>): string | null {
@@ -406,7 +437,7 @@ export function readShaderInterface(
 			result.push({
 				name,
 				location,
-				attribute: `@location(${location})`,
+				attribute: `@location(${location})${readInterpolation(meta)}`,
 				wgslType,
 			});
 			continue;

@@ -7,11 +7,12 @@ import { type PopSchemaSettingsPartial, wgsl } from "@schema-pop/schema";
 import type { Scope } from "arktype";
 import { buildTypeAliasIndex, exportSurgicalScope, resolveNamedType } from "./arktype";
 import { ComputeHandleImpl } from "./compute";
-import { GPU_BUFFER_USAGE, alignTo } from "./gpu";
+import { GPU_BUFFER_USAGE, GPU_TEXTURE_USAGE, alignTo } from "./gpu";
 import { prunePlan, ShaderLinker } from "./linker";
 import { RenderHandleImpl } from "./render";
 import { BufferResourceImpl } from "./resource";
-import { Samdoneter, type SamdoneterOptions } from "./samdoneter";
+import { SamplerResourceImpl, TextureResourceImpl } from "./texture";
+import { Sandometer, type SandometerOptions } from "./sandometer";
 import type {
 	AnyBufferResource,
 	AnyComputeHandle,
@@ -27,6 +28,8 @@ import type {
 	ComputeRunOptions,
 	LinkedBindingManifest,
 	LinkedBufferArtifact,
+	LinkedSamplerArtifact,
+	LinkedTextureArtifact,
 	LinkedComputeProgramArtifact,
 	LinkedProgramArtifact,
 	LinkedRenderProgramArtifact,
@@ -35,6 +38,8 @@ import type {
 	RenderPassRunner,
 	RuntimeBufferBinding,
 	SandblasterBufferDescriptor,
+	SandblasterSamplerDescriptor,
+	SandblasterTextureDescriptor,
 	SandblasterCommandEncoder,
 	SandblasterCompileDescriptor,
 	SandblasterCompileResult,
@@ -49,6 +54,8 @@ import type {
 	TypedBufferResource,
 	ShaderDiagnostic,
 	ShaderResources,
+	SamplerResource,
+	TextureResource,
 } from "./types";
 
 type CompilableComputeProgram = LinkedComputeProgramArtifact & {
@@ -109,6 +116,8 @@ export class Sandblaster<$ extends object = object> {
 	readonly define: Scope<$>["define"];
 	private currentState: SandblasterState = "defining";
 	private readonly resources: BufferResourceImpl<any>[] = [];
+	private readonly textures: TextureResourceImpl[] = [];
+	private readonly samplers: SamplerResourceImpl[] = [];
 	private readonly computePrograms: ComputeHandleImpl<any, any>[] = [];
 	private readonly renderPrograms: RenderHandleImpl<any, any, any, any, any>[] = [];
 	private readonly aliases;
@@ -122,8 +131,12 @@ export class Sandblaster<$ extends object = object> {
 	private nextRuntimeBufferId = 0;
 	private readonly bindPlans = new WeakMap<object, BindPlan>();
 	private readonly resourcesById = new Map<number, BufferResourceImpl<any>>();
+	private readonly shaderResourcesById = new Map<
+		number,
+		BufferResourceImpl<any> | TextureResourceImpl | SamplerResourceImpl
+	>();
 	/** Optional pass-timing probe. Undefined is the uninstrumented fast path. */
-	private samdoneter: Samdoneter | undefined;
+	private samdoneter: Sandometer | undefined;
 
 	private constructor(
 		/** Undefined on an artifact-backed engine. */
@@ -224,6 +237,7 @@ export class Sandblaster<$ extends object = object> {
 			);
 			this.resources.push(resource);
 			this.resourcesById.set(resource.id, resource);
+			this.shaderResourcesById.set(resource.id, resource);
 			this.nextResourceId = Math.max(this.nextResourceId, linked.resourceId + 1);
 		}
 
@@ -235,6 +249,19 @@ export class Sandblaster<$ extends object = object> {
 					`Buffer options key '${key}' matches no artifact buffer label or resource id.`,
 				);
 			}
+		}
+
+		for (const linked of artifact.textures ?? []) {
+			const resource = new TextureResourceImpl(linked.resourceId, { ...linked.descriptor });
+			this.textures.push(resource);
+			this.shaderResourcesById.set(resource.id, resource);
+			this.nextResourceId = Math.max(this.nextResourceId, linked.resourceId + 1);
+		}
+		for (const linked of artifact.samplers ?? []) {
+			const resource = new SamplerResourceImpl(linked.resourceId, { ...linked.descriptor });
+			this.samplers.push(resource);
+			this.shaderResourcesById.set(resource.id, resource);
+			this.nextResourceId = Math.max(this.nextResourceId, linked.resourceId + 1);
 		}
 
 		for (const program of artifact.programs) {
@@ -306,6 +333,32 @@ export class Sandblaster<$ extends object = object> {
 	}
 
 	/** Look up a compute program by its linked label. */
+/**
+	 * Look up a texture by its descriptor label.
+	 *
+	 * `fromArtifact()` rebuilds textures without returning the handles, so a runtime
+	 * that resizes render targets — a half-resolution field, a shadow map — needs a way
+	 * back to them. Same addressing as `resource()` and `computeProgram()`.
+	 */
+	textureResource(label: string): TextureResource {
+		const matches = this.textures.filter((texture) => texture.descriptor.label === label);
+		if (matches.length === 0) throw new Error(`No texture labelled '${label}'.`);
+		if (matches.length > 1) {
+			throw new Error(`${matches.length} textures are labelled '${label}'.`);
+		}
+		return matches[0]!;
+	}
+
+	/** Look up a sampler by its descriptor label. */
+	samplerResource(label: string): SamplerResource {
+		const matches = this.samplers.filter((sampler) => sampler.descriptor.label === label);
+		if (matches.length === 0) throw new Error(`No sampler labelled '${label}'.`);
+		if (matches.length > 1) {
+			throw new Error(`${matches.length} samplers are labelled '${label}'.`);
+		}
+		return matches[0]!;
+	}
+
 	computeProgram(label: string): AnyComputeHandle {
 		const matches = this.computePrograms.filter(
 			(handle) => handle.manifest.label === label,
@@ -350,6 +403,25 @@ export class Sandblaster<$ extends object = object> {
 			this.nameForBuffer(id, type),
 		);
 		this.resources.push(resource);
+		this.shaderResourcesById.set(id, resource);
+		return resource;
+	}
+
+	texture(descriptor: SandblasterTextureDescriptor): TextureResource {
+		this.assertDefining("define a texture");
+		this.invalidateLinkState();
+		const resource = new TextureResourceImpl(this.nextResourceId++, descriptor);
+		this.textures.push(resource);
+		this.shaderResourcesById.set(resource.id, resource);
+		return resource;
+	}
+
+	sampler(descriptor: SandblasterSamplerDescriptor = {}): SamplerResource {
+		this.assertDefining("define a sampler");
+		this.invalidateLinkState();
+		const resource = new SamplerResourceImpl(this.nextResourceId++, descriptor);
+		this.samplers.push(resource);
+		this.shaderResourcesById.set(resource.id, resource);
 		return resource;
 	}
 
@@ -424,7 +496,12 @@ export class Sandblaster<$ extends object = object> {
 			this.linkBuffer(resource, schema)
 		);
 		this.loadedArtifact = undefined;
-		this.lastLink = { buffers, programs: linkedPrograms.programs };
+		this.lastLink = {
+			buffers,
+			textures: this.textures.map((resource) => this.linkTexture(resource)),
+			samplers: this.samplers.map((resource) => this.linkSampler(resource)),
+			programs: linkedPrograms.programs,
+		};
 		return this.lastLink;
 	}
 
@@ -491,7 +568,7 @@ export class Sandblaster<$ extends object = object> {
 		} = descriptor;
 		void autoPack;
 
-		const createdResources: BufferResourceImpl<any>[] = [];
+		const createdResources: Array<BufferResourceImpl<any> | TextureResourceImpl | SamplerResourceImpl> = [];
 		try {
 			const artifact = this.loadedArtifact ?? this.artifactFromLink(this.link({
 				...(schema !== undefined ? { schema } : {}),
@@ -530,6 +607,20 @@ export class Sandblaster<$ extends object = object> {
 					usageByResource.get(resource.id) ?? 0,
 					effectiveCodec,
 				);
+			}
+			const textureUsages = this.collectTextureUsages(artifact);
+			for (const resource of this.textures) {
+				createdResources.push(resource);
+				this.materializeTexture(
+					device,
+					resource,
+					textureUsages.get(resource.id) ?? resource.descriptor.usage ?? 0,
+				);
+			}
+			for (const resource of this.samplers) {
+				createdResources.push(resource);
+				const { sampler: external, ...samplerDescriptor } = resource.descriptor;
+				resource._materialize(external ?? device.createSampler(samplerDescriptor));
 			}
 
 			// Compile every program; failures are aggregated, not thrown.
@@ -679,6 +770,42 @@ export class Sandblaster<$ extends object = object> {
 		device.queue.submit([gpu.finish()]);
 	}
 
+	/** Recreate bind groups after an owned texture was resized or an adopted resource changed. */
+	rebindResources(): void {
+		this.assertReady("rebind resources");
+		const rebind = (
+			program: ComputeHandleImpl<any, any> | RenderHandleImpl<any, any, any, any, any>,
+			layoutFor: (group: number) => GPUBindGroupLayout | undefined,
+		): Map<number, GPUBindGroup> => {
+			const byGroup = new Map<number, LinkedBindingManifest[]>();
+			for (const binding of program.manifest.bindings) {
+				const group = byGroup.get(binding.group) ?? [];
+				group.push(binding);
+				byGroup.set(binding.group, group);
+			}
+			const bindGroups = new Map<number, GPUBindGroup>();
+			for (const [group, bindings] of byGroup) {
+				const layout = layoutFor(group);
+				if (!layout) throw new Error(`Missing compiled bind group layout ${group}.`);
+				bindGroups.set(group, this.device.createBindGroup({
+					label: `${program.manifest.label}-group-${group}-rebound`,
+					layout,
+					entries: bindings.map((binding) => ({
+						binding: binding.binding,
+						resource: this.defaultBindingResource(binding),
+					})),
+				}));
+			}
+			return bindGroups;
+		};
+		for (const program of this.computePrograms) {
+			program._rebind(rebind(program, (group) => program._getBindGroupLayout(group)));
+		}
+		for (const program of this.renderPrograms) {
+			program._rebind(rebind(program, (group) => program._getBindGroupLayout(group)));
+		}
+	}
+
 	/**
 	 * Attach a GPU pass-timing probe, or return null when the device was not
 	 * created with the `timestamp-query` feature.
@@ -687,24 +814,26 @@ export class Sandblaster<$ extends object = object> {
 	 * a timestampWrites entry to each compute pass descriptor, and detaching
 	 * restores the original command stream exactly.
 	 */
-	attachSamdoneter(options: SamdoneterOptions = {}): Samdoneter | null {
+	attachSandometer(options: SandometerOptions = {}): Sandometer | null {
 		this.assertReady("attach a probe");
 		this.samdoneter?.destroy();
-		this.samdoneter = Samdoneter.create(this.device, options) ?? undefined;
+		this.samdoneter = Sandometer.create(this.device, options) ?? undefined;
 		return this.samdoneter ?? null;
 	}
 
-	detachSamdoneter(): void {
+	detachSandometer(): void {
 		this.samdoneter?.destroy();
 		this.samdoneter = undefined;
 	}
 
 	destroy(): void {
 		if (this.currentState === "destroyed") return;
-		this.detachSamdoneter();
+		this.detachSandometer();
 		for (const program of this.computePrograms) program._destroy();
 		for (const program of this.renderPrograms) program._destroy();
 		for (const resource of this.resources) resource._destroy();
+		for (const resource of this.textures) resource._destroy();
+		for (const resource of this.samplers) resource._destroy();
 		this.gpuDevice = undefined;
 		this.emptyBindGroupLayout = undefined;
 		this.lastLink = undefined;
@@ -748,10 +877,14 @@ export class Sandblaster<$ extends object = object> {
 		const bindingByName = plan.bindingByName;
 
 		for (const name of Object.keys(resourceOverrides ?? {})) {
-			if (!bindingByName.has(name)) {
+			const binding = bindingByName.get(name);
+			if (!binding) {
 				throw new Error(
 					`Program '${program.manifest.label}' has no buffer resource named '${name}'.`,
 				);
+			}
+			if ((binding.kind ?? "buffer") !== "buffer") {
+				throw new Error(`Resource '${name}' on '${program.manifest.label}' is not a buffer.`);
 			}
 		}
 		for (const name of Object.keys(dynamicOffsets ?? {})) {
@@ -761,7 +894,7 @@ export class Sandblaster<$ extends object = object> {
 					`Program '${program.manifest.label}' has no buffer resource named '${name}'.`,
 				);
 			}
-			if (!binding.buffer.hasDynamicOffset) {
+			if ((binding.kind ?? "buffer") !== "buffer" || !binding.buffer?.hasDynamicOffset) {
 				throw new Error(
 					`Resource '${name}' on '${program.manifest.label}' does not declare hasDynamicOffset.`,
 				);
@@ -785,7 +918,7 @@ export class Sandblaster<$ extends object = object> {
 				const entries: GPUBindGroupEntry[] = groupBindings.map((binding) => {
 					const override = resourceOverrides?.[binding.name];
 					const gpuBinding = override === undefined
-						? this.defaultGpuBufferBinding(binding)
+						? this.defaultBindingResource(binding)
 						: this.runtimeGpuBufferBinding(override, binding.resourceBinding);
 					return { binding: binding.binding, resource: gpuBinding };
 				});
@@ -834,7 +967,7 @@ export class Sandblaster<$ extends object = object> {
 		for (const [group, list] of bindingsByGroup) {
 			list.sort((a, b) => a.binding - b.binding);
 			const dynamic = list
-				.filter((binding) => binding.buffer.hasDynamicOffset)
+				.filter((binding) => (binding.kind ?? "buffer") === "buffer" && binding.buffer?.hasDynamicOffset)
 				.map((binding) => binding.name);
 			if (dynamic.length > 0) dynamicNamesByGroup.set(group, dynamic);
 		}
@@ -844,19 +977,20 @@ export class Sandblaster<$ extends object = object> {
 		return plan;
 	}
 
-	private defaultGpuBufferBinding(binding: LinkedBindingManifest): GPUBufferBinding {
-		let resource = this.resourcesById.get(binding.resourceId);
-		if (!resource) {
-			// Lazily indexed: resources are fixed once compiled, and this path
-			// is hit per binding whenever a dispatch overrides anything.
-			for (const candidate of this.resources) this.resourcesById.set(candidate.id, candidate);
-			resource = this.resourcesById.get(binding.resourceId);
-		}
+	private defaultBindingResource(binding: LinkedBindingManifest): GPUBindingResource {
+		const resource = this.shaderResourcesById.get(binding.resourceId);
 		if (!resource) throw new Error(`Missing resource ${binding.resourceId}.`);
-		return {
-			buffer: resource.gpu,
-			...(binding.resourceBinding ?? {}),
-		};
+		const kind = binding.kind ?? "buffer";
+		if (kind === "buffer") {
+			if (resource.kind !== "buffer") throw new Error(`Resource ${binding.resourceId} is not a buffer.`);
+			return { buffer: resource.gpu, ...(binding.resourceBinding ?? {}) };
+		}
+		if (kind === "texture") {
+			if (resource.kind !== "texture") throw new Error(`Resource ${binding.resourceId} is not a texture.`);
+			return resource.createView(binding.textureView);
+		}
+		if (resource.kind !== "sampler") throw new Error(`Resource ${binding.resourceId} is not a sampler.`);
+		return resource.gpu;
 	}
 
 	private runtimeGpuBufferBinding(
@@ -878,6 +1012,7 @@ export class Sandblaster<$ extends object = object> {
 	): string {
 		return `${group}|${entries.map((entry) => {
 			const resource = entry.resource as GPUBufferBinding;
+			if (!("buffer" in resource)) return `${entry.binding}:static`;
 			const id = this.runtimeBufferIdentity(resource.buffer);
 			return `${entry.binding}:${id}:${String(resource.offset ?? 0)}:${String(resource.size ?? "")}`;
 		}).join("|")}`;
@@ -974,11 +1109,37 @@ export class Sandblaster<$ extends object = object> {
 		};
 	}
 
+	/**
+	 * Deskryptor tekstury bez `texture` — żywy GPUTexture nie przechodzi przez JSON.
+	 * Reszta (rozmiar, format, usage) to build-time'owa prawda o zasobie.
+	 */
+	private linkTexture(resource: TextureResourceImpl): LinkedTextureArtifact {
+		const { texture: _adopted, ...descriptor } = resource.descriptor;
+		return {
+			kind: "texture",
+			resourceId: resource.id,
+			...(descriptor.label !== undefined ? { label: descriptor.label } : {}),
+			descriptor,
+		};
+	}
+
+	private linkSampler(resource: SamplerResourceImpl): LinkedSamplerArtifact {
+		const { sampler: _adopted, ...descriptor } = resource.descriptor;
+		return {
+			kind: "sampler",
+			resourceId: resource.id,
+			...(descriptor.label !== undefined ? { label: descriptor.label } : {}),
+			descriptor,
+		};
+	}
+
 	private artifactFromLink(link: SandblasterLinkResult): SandblasterArtifact {
 		return {
 			format: "sandblaster",
 			version: 1,
 			buffers: link.buffers,
+			...(link.textures.length > 0 ? { textures: link.textures } : {}),
+			...(link.samplers.length > 0 ? { samplers: link.samplers } : {}),
 			programs: link.programs.map((program): LinkedProgramArtifact =>
 				program.kind === "compute"
 					? {
@@ -1020,6 +1181,18 @@ export class Sandblaster<$ extends object = object> {
 				throw new Error("Invalid Sandblaster artifact buffer entry.");
 			}
 		}
+		for (const texture of artifact.textures ?? []) {
+			if (!texture || texture.kind !== "texture" || !Number.isInteger(texture.resourceId)
+				|| !texture.descriptor) {
+				throw new Error("Invalid Sandblaster artifact texture entry.");
+			}
+		}
+		for (const sampler of artifact.samplers ?? []) {
+			if (!sampler || sampler.kind !== "sampler" || !Number.isInteger(sampler.resourceId)
+				|| !sampler.descriptor) {
+				throw new Error("Invalid Sandblaster artifact sampler entry.");
+			}
+		}
 		for (const program of artifact.programs) {
 			if (!program || (program.kind !== "compute" && program.kind !== "render")
 				|| typeof program.source !== "string" || !program.manifest
@@ -1037,6 +1210,14 @@ export class Sandblaster<$ extends object = object> {
 				`Sandblaster artifact defines ${artifact.buffers.length} buffers, but runtime defines ${this.resources.length}.`,
 			);
 		}
+		if ((artifact.textures ?? []).length !== this.textures.length
+			|| (artifact.samplers ?? []).length !== this.samplers.length) {
+			throw new Error(
+				`Sandblaster artifact defines ${(artifact.textures ?? []).length} textures and ` +
+					`${(artifact.samplers ?? []).length} samplers, but runtime defines ` +
+					`${this.textures.length} and ${this.samplers.length}.`,
+			);
+		}
 		const buffersById = new Map(artifact.buffers.map((buffer) => [buffer.resourceId, buffer]));
 		for (const resource of this.resources) {
 			const linked = buffersById.get(resource.id);
@@ -1048,6 +1229,22 @@ export class Sandblaster<$ extends object = object> {
 				throw new Error(
 					`Sandblaster artifact buffer ${resource.id} does not match the runtime definition.`,
 				);
+			}
+		}
+		for (const program of artifact.programs) {
+			for (const binding of program.manifest.bindings) {
+				const resource = this.shaderResourcesById.get(binding.resourceId);
+				if (!resource) {
+					throw new Error(
+						`Sandblaster artifact binding '${binding.name}' references missing resource ${binding.resourceId}.`,
+					);
+				}
+				const expectedKind = binding.kind ?? "buffer";
+				if (resource.kind !== expectedKind) {
+					throw new Error(
+						`Sandblaster artifact binding '${binding.name}' expects ${expectedKind} resource ${binding.resourceId}, but runtime defines ${resource.kind}.`,
+					);
+				}
 			}
 		}
 
@@ -1101,6 +1298,7 @@ export class Sandblaster<$ extends object = object> {
 		}
 		for (const program of artifact.programs) {
 			for (const binding of program.manifest.bindings) {
+				if ((binding.kind ?? "buffer") !== "buffer" || !binding.buffer) continue;
 				const previous = usages.get(binding.resourceId) ?? 0;
 				const required = binding.buffer.type === "uniform"
 					? GPU_BUFFER_USAGE.UNIFORM
@@ -1109,6 +1307,45 @@ export class Sandblaster<$ extends object = object> {
 			}
 		}
 		return usages;
+	}
+
+	private collectTextureUsages(
+		artifact: SandblasterArtifact,
+	): Map<number, GPUTextureUsageFlags> {
+		const usages = new Map<number, GPUTextureUsageFlags>();
+		for (const resource of this.textures) {
+			usages.set(resource.id, resource.descriptor.usage ?? 0);
+		}
+		for (const program of artifact.programs) {
+			for (const binding of program.manifest.bindings) {
+				if (binding.kind !== "texture") continue;
+				const required = binding.storageTexture
+					? GPU_TEXTURE_USAGE.STORAGE_BINDING
+					: GPU_TEXTURE_USAGE.TEXTURE_BINDING;
+				usages.set(binding.resourceId, (usages.get(binding.resourceId) ?? 0) | required);
+			}
+		}
+		return usages;
+	}
+
+	private materializeTexture(
+		device: GPUDevice,
+		resource: TextureResourceImpl,
+		usage: GPUTextureUsageFlags,
+	): void {
+		const { texture: existing, usage: _explicitUsage, ...descriptor } = resource.descriptor;
+		if (usage === 0 && !existing) {
+			throw new Error(
+				`Texture '${resource.descriptor.label ?? resource.id}' has no inferred or explicit GPU usage.`,
+			);
+		}
+		if (existing && (existing.usage & usage) !== usage) {
+			throw new Error(
+				`External texture '${resource.descriptor.label ?? resource.id}' is missing required usage flags ${usage}.`,
+			);
+		}
+		const texture = existing ?? device.createTexture({ ...descriptor, usage });
+		resource._materialize(device, texture, usage);
 	}
 
 	private materializeBuffer(
@@ -1253,27 +1490,14 @@ export class Sandblaster<$ extends object = object> {
 				}
 				const layout = device.createBindGroupLayout({
 					label: `${linked.manifest.label}-group-${groupIndex}`,
-					entries: groupBindings.map((binding) => ({
-						binding: binding.binding,
-						visibility: binding.visibility,
-						buffer: binding.buffer,
-					})),
+					entries: groupBindings.map((binding) => this.bindingLayoutEntry(binding)),
 				});
 				layouts.push(layout);
 				bindGroupLayouts.set(groupIndex, layout);
-				const entries: GPUBindGroupEntry[] = groupBindings.map((binding) => {
-					const resource = this.resources.find(
-						(candidate) => candidate.id === binding.resourceId,
-					);
-					if (!resource) throw new Error(`Missing resource ${binding.resourceId}.`);
-					return {
-						binding: binding.binding,
-						resource: {
-							buffer: resource.gpu,
-							...(binding.resourceBinding ?? {}),
-						},
-					};
-				});
+				const entries: GPUBindGroupEntry[] = groupBindings.map((binding) => ({
+					binding: binding.binding,
+					resource: this.defaultBindingResource(binding),
+				}));
 				bindGroups.set(groupIndex, device.createBindGroup({
 					label: `${linked.manifest.label}-group-${groupIndex}`,
 					layout,
@@ -1320,6 +1544,22 @@ export class Sandblaster<$ extends object = object> {
 		return { pipelineLayout, bindGroups, bindGroupLayouts, module, diagnostics };
 	}
 
+	private bindingLayoutEntry(binding: LinkedBindingManifest): GPUBindGroupLayoutEntry {
+		const base = { binding: binding.binding, visibility: binding.visibility };
+		const kind = binding.kind ?? "buffer";
+		if (kind === "buffer") {
+			if (!binding.buffer) throw new Error(`Buffer binding '${binding.name}' has no buffer layout.`);
+			return { ...base, buffer: binding.buffer };
+		}
+		if (kind === "texture") {
+			if (binding.storageTexture) return { ...base, storageTexture: binding.storageTexture };
+			if (!binding.texture) throw new Error(`Texture binding '${binding.name}' has no texture layout.`);
+			return { ...base, texture: binding.texture };
+		}
+		if (!binding.sampler) throw new Error(`Sampler binding '${binding.name}' has no sampler layout.`);
+		return { ...base, sampler: binding.sampler };
+	}
+
 	/**
 	 * Normalize any error thrown while compiling one program into the failure
 	 * arm of ProgramCompileResult. Untyped errors (e.g. pipeline creation
@@ -1354,7 +1594,9 @@ export class Sandblaster<$ extends object = object> {
 	 * Roll the engine back to 'defining' after a failed compile: all buffers
 	 * and programs are destroyed and the device reference is dropped.
 	 */
-	private rollbackCompile(createdResources: readonly BufferResourceImpl<any>[]): void {
+	private rollbackCompile(
+		createdResources: readonly (BufferResourceImpl<any> | TextureResourceImpl | SamplerResourceImpl)[],
+	): void {
 		for (const resource of createdResources) resource._destroy();
 		for (const program of this.computePrograms) program._destroy();
 		for (const program of this.renderPrograms) program._destroy();
@@ -1456,7 +1698,7 @@ export class Sandblaster<$ extends object = object> {
 					? { multisample: descriptor.multisample }
 					: {}),
 			});
-			handle._compile(pipeline, compiled.bindGroups);
+			handle._compile(pipeline, compiled.bindGroups, compiled.bindGroupLayouts);
 			return { ...base, status: "compiled", diagnostics: compiled.diagnostics };
 		} catch (error) {
 			return this.programFailure(base, linked, error);

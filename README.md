@@ -106,6 +106,43 @@ Runtime methods, all available after `compile()`:
 | `gpu` | The underlying `GPUBuffer`. |
 | `compiledInfo` | Resolved `TypePlan`, stride, byte size and usage flags. |
 
+## Textures and samplers
+
+Textures and samplers are declared alongside buffers and can be used by both
+compute and render programs. Sampled and storage usage flags are inferred from
+the program bindings; attachment and copy usages remain explicit because they
+are operations outside shader declarations.
+
+```ts
+const color = engine.texture({
+  label: "base-color",
+  size: [1024, 1024],
+  format: "rgba8unorm-srgb",
+});
+const linear = engine.sampler({ magFilter: "linear", minFilter: "linear" });
+
+const resources = {
+  color: { resource: color, texture: { sampleType: "float", viewDimension: "2d" } },
+  linear: { resource: linear, sampler: { type: "filtering" } },
+};
+```
+
+Storage textures use the same resource-use shape:
+
+```ts
+output: {
+  resource: volume,
+  texture: {
+    storageTexture: { access: "write-only", format: "rgba16float", viewDimension: "3d" },
+  },
+}
+```
+
+An existing `GPUTexture` or `GPUSampler` can be adopted through the `texture`
+or `sampler` descriptor field. Engine-owned textures expose `resize(size)`;
+call `engine.rebindResources()` after resizing so compiled bind groups point at
+the replacement view.
+
 ## Resource uses
 
 Resource-use semantics live in the program descriptor, not on the type or the
@@ -516,7 +553,9 @@ owned buffers and any attached probe. External buffers passed in through
 
 ## Not implemented
 
-- Textures and samplers.
+- Scope-free `fromArtifact()` reconstruction of textures and samplers. A normal
+  declared engine can serialize/deserialize programs using them, but a fully
+  scope-free artifact does not yet carry their allocation descriptors.
 - Vertex and index buffer layouts driven by schema types (the raw
   `setVertexBuffer` / `setIndexBuffer` calls exist, but attributes are not
   generated from types).

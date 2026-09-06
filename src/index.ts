@@ -1,12 +1,12 @@
 export { Sandblaster } from "./engine";
-export { Samdoneter } from "./samdoneter";
+export { Sandometer } from "./sandometer";
 export type {
 	Nanoseconds,
-	SamdoneterOptions,
-	SamdoneterPass,
-	SamdoneterPassKind,
-	SamdoneterReport,
-} from "./samdoneter";
+	SandometerOptions,
+	SandometerPass,
+	SandometerPassKind,
+	SandometerReport,
+} from "./sandometer";
 export { artifactReport } from "./report";
 export type { ArtifactReportOptions } from "./report";
 export { location, locations } from "./vocabulary";
@@ -21,6 +21,8 @@ export type {
 	AnyBufferResource,
 	AnyComputeHandle,
 	AnyRenderHandle,
+	AnySamplerResource,
+	AnyTextureResource,
 	ArkType,
 	ArtifactBufferOptions,
 	BufferReadbackOptions,
@@ -35,6 +37,8 @@ export type {
 	ComputeRunOptions,
 	ComputeRunResourceOverrides,
 	ExplicitBufferResourceUse,
+	ExplicitSamplerResourceUse,
+	ExplicitTextureResourceUse,
 	LinkedBindingManifest,
 	LinkedBufferArtifact,
 	LinkedComputePipelineState,
@@ -54,6 +58,8 @@ export type {
 	RuntimeBufferBinding,
 	SandblasterArtifact,
 	SandblasterBufferDescriptor,
+	SandblasterSamplerDescriptor,
+	SandblasterTextureDescriptor,
 	SandblasterCommandEncoder,
 	SandblasterCompileDescriptor,
 	SandblasterCompileResult,
@@ -69,6 +75,12 @@ export type {
 	SandblasterState,
 	SandblasterVertexStage,
 	ShaderDiagnostic,
+	ShaderResourceUse,
 	ShaderResources,
+	SamplerResource,
+	SamplerResourceUse,
+	TextureBindingLayout,
+	TextureResource,
+	TextureResourceUse,
 	WorkgroupSize,
 } from "./types";

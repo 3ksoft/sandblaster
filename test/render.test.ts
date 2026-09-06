@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { scope } from "arktype";
 import { location, locations, Sandblaster } from "../src";
 import { createFakeDevice } from "./fakeDevice";
+import { GPU_TEXTURE_USAGE } from "../src/gpu";
 import { wgsl } from "@schema-pop/schema";
 
 // Shader-IO location keywords are application vocabulary, not part of any
@@ -119,6 +120,101 @@ describe("Sandblaster render pipeline", () => {
 		await engine.compile({ device });
 		const entries = [...(log.bindGroupLayouts.at(-1)!.entries as Iterable<GPUBindGroupLayoutEntry>)];
 		expect(entries[0]!.visibility).toBe(3);
+	});
+
+	test("links, materializes and rebinds sampled textures and samplers", async () => {
+		const $ = scope({ ...wgsl.import(), ...shaderIO });
+		const engine = Sandblaster.create($);
+		const colorTexture = engine.texture({
+			label: "base-color",
+			size: [4, 4],
+			format: "rgba8unorm",
+		});
+		const colorSampler = engine.sampler({ magFilter: "linear", minFilter: "linear" });
+		const render = engine.render({
+			resources: {
+				baseColor: {
+					resource: colorTexture,
+					texture: { sampleType: "float", viewDimension: "2d" },
+				},
+				baseSampler: {
+					resource: colorSampler,
+					sampler: { type: "filtering" },
+				},
+			},
+			vertex: {
+				params: engine.type({ vertexIndex: "vertex_index" }),
+				returns: engine.type({ position: "builtin_position", uv: "location0_vec2f" }),
+				code: "out.position = vec4f(0.0, 0.0, 0.0, 1.0); out.uv = vec2f(0.0);",
+			},
+			fragment: {
+				params: engine.type({ uv: "location0_vec2f" }),
+				returns: engine.type({ color: "location0_vec4f" }),
+				code: "out.color = textureSample(baseColor, baseSampler, uv);",
+				targets: [{ format: "bgra8unorm" }],
+			},
+		});
+
+		engine.link();
+		expect(render.source).toContain("var baseColor: texture_2d<f32>");
+		expect(render.source).toContain("var baseSampler: sampler");
+		const { device, log } = createFakeDevice();
+		const result = await engine.compile({ device });
+		expect(result.status).toBe("ok");
+		expect(log.textures[0]!.usage & GPU_TEXTURE_USAGE.TEXTURE_BINDING).toBeTruthy();
+		expect(log.samplers).toHaveLength(1);
+		const entries = [...(log.bindGroupLayouts[0]!.entries as Iterable<GPUBindGroupLayoutEntry>)];
+		expect(entries[0]!.texture).toEqual({ sampleType: "float", viewDimension: "2d" });
+		expect(entries[1]!.sampler).toEqual({ type: "filtering" });
+
+		const bindGroupsBeforeResize = log.bindGroups.length;
+		colorTexture.resize([8, 6]);
+		engine.rebindResources();
+		expect(log.textures.at(-1)!.size).toEqual([8, 6]);
+		expect(log.bindGroups.length).toBe(bindGroupsBeforeResize + 1);
+	});
+
+	test("links storage textures for compute programs", async () => {
+		const $ = scope({ ...wgsl.import() });
+		const engine = Sandblaster.create($);
+		const volume = engine.texture({
+			label: "volume",
+			size: [4, 4, 4],
+			dimension: "3d",
+			format: "rgba16float",
+		});
+		const compute = engine.compute({
+			resources: {
+				volume: {
+					resource: volume,
+					texture: {
+						storageTexture: {
+							access: "write-only",
+							format: "rgba16float",
+							viewDimension: "3d",
+						},
+					},
+				},
+			},
+			compute: {
+				params: engine.type({ id: "global_invocation_id" }),
+				workgroupSize: 1,
+				code: "textureStore(volume, vec3i(id), vec4f(1.0));",
+			},
+		});
+
+		engine.link();
+		expect(compute.source).toContain("var volume: texture_storage_3d<rgba16float, write>");
+		const { device, log } = createFakeDevice();
+		const result = await engine.compile({ device });
+		expect(result.status).toBe("ok");
+		expect(log.textures[0]!.usage & GPU_TEXTURE_USAGE.STORAGE_BINDING).toBeTruthy();
+		const entry = [...(log.bindGroupLayouts[0]!.entries as Iterable<GPUBindGroupLayoutEntry>)][0]!;
+		expect(entry.storageTexture).toEqual({
+			access: "write-only",
+			format: "rgba16float",
+			viewDimension: "3d",
+		});
 	});
 
 	test("places shared WGSL includes before the generated entry points", () => {

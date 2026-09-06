@@ -128,6 +128,39 @@ export interface BufferReadbackOptions {
 
 export type AnyBufferResource = BufferResource<ArkType>;
 
+export type SandblasterTextureDescriptor = Omit<GPUTextureDescriptor, "usage"> & {
+	/** Adopt an existing texture instead of allocating one during compile(). */
+	texture?: GPUTexture;
+	/** Additional usages. Shader binding usages are inferred from program uses. */
+	usage?: GPUTextureUsageFlags;
+};
+
+export interface TextureResource {
+	readonly kind: "texture";
+	readonly descriptor: SandblasterTextureDescriptor;
+	readonly ready: boolean;
+	readonly gpu: GPUTexture;
+	createView(descriptor?: GPUTextureViewDescriptor): GPUTextureView;
+	/** Recreate an engine-owned texture at a new size. Call engine.rebindResources() afterwards. */
+	resize(size: GPUExtent3D): void;
+}
+
+export type AnyTextureResource = TextureResource;
+
+export type SandblasterSamplerDescriptor = GPUSamplerDescriptor & {
+	/** Adopt an existing sampler instead of allocating one during compile(). */
+	sampler?: GPUSampler;
+};
+
+export interface SamplerResource {
+	readonly kind: "sampler";
+	readonly descriptor: SandblasterSamplerDescriptor;
+	readonly ready: boolean;
+	readonly gpu: GPUSampler;
+}
+
+export type AnySamplerResource = SamplerResource;
+
 /**
  * A buffer resource whose record type is supplied by the caller rather than
  * inferred from an ArkType.
@@ -163,7 +196,42 @@ export type BufferResourceUse<
 	R extends AnyBufferResource = AnyBufferResource,
 > = R | ExplicitBufferResourceUse<R>;
 
-export type ShaderResources = Record<string, BufferResourceUse>;
+export type TextureBindingLayout = GPUTextureBindingLayout | {
+	storageTexture: GPUStorageTextureBindingLayout;
+};
+
+export interface ExplicitTextureResourceUse<
+	R extends AnyTextureResource = AnyTextureResource,
+> {
+	resource: R;
+	/** Bind group index. Defaults to 0. */
+	group?: GPUIndex32;
+	/** Sampled texture layout, or `{ storageTexture: ... }` for a storage texture. */
+	texture?: TextureBindingLayout;
+	/** View created from the texture for this binding. */
+	view?: GPUTextureViewDescriptor;
+}
+
+export type TextureResourceUse<
+	R extends AnyTextureResource = AnyTextureResource,
+> = R | ExplicitTextureResourceUse<R>;
+
+export interface ExplicitSamplerResourceUse<
+	R extends AnySamplerResource = AnySamplerResource,
+> {
+	resource: R;
+	/** Bind group index. Defaults to 0. */
+	group?: GPUIndex32;
+	/** GPUBindGroupLayoutEntry.sampler. Defaults to filtering. */
+	sampler?: GPUSamplerBindingLayout;
+}
+
+export type SamplerResourceUse<
+	R extends AnySamplerResource = AnySamplerResource,
+> = R | ExplicitSamplerResourceUse<R>;
+
+export type ShaderResourceUse = BufferResourceUse | TextureResourceUse | SamplerResourceUse;
+export type ShaderResources = Record<string, ShaderResourceUse>;
 
 export type SandblasterComputeStage<
 	P extends ArkType | undefined,
@@ -330,15 +398,21 @@ export interface SandblasterCompileResult {
 }
 
 export interface LinkedBindingManifest {
+	/** Missing means `buffer` for artifacts produced before non-buffer resources existed. */
+	kind?: "buffer" | "texture" | "sampler";
 	name: string;
 	resourceId: number;
-	resourceType: string;
 	group: GPUIndex32;
 	binding: GPUIndex32;
-	buffer: GPUBufferBindingLayout;
+	resourceType?: string;
+	buffer?: GPUBufferBindingLayout;
 	resourceBinding?: Omit<GPUBufferBinding, "buffer">;
-	wgslType: string;
-	representation: BufferRepresentation;
+	texture?: GPUTextureBindingLayout;
+	storageTexture?: GPUStorageTextureBindingLayout;
+	textureView?: GPUTextureViewDescriptor;
+	sampler?: GPUSamplerBindingLayout;
+	wgslType?: string;
+	representation?: BufferRepresentation;
 	visibility: GPUShaderStageFlags;
 }
 
@@ -457,8 +531,33 @@ export interface LinkedRenderProgram extends LinkedRenderProgramArtifact {
 
 export type LinkedProgram = LinkedComputeProgram | LinkedRenderProgram;
 
+/**
+ * Tekstura odtwarzalna z artefaktu.
+ *
+ * `descriptor` jest tym samym obiektem co przy `engine.texture()`, minus pole
+ * `texture` — żywy GPUTexture nie przechodzi przez JSON i jest z definicji runtime'owy.
+ * Rozmiar bywa placeholderem: cele renderu zależne od canvasu tworzy się w rozmiarze
+ * 1×1 i woła `resize()` po compile.
+ */
+export interface LinkedTextureArtifact {
+	kind: "texture";
+	resourceId: number;
+	label?: string;
+	descriptor: Omit<SandblasterTextureDescriptor, "texture">;
+}
+
+/** Sampler odtwarzalny z artefaktu; `sampler` (żywy GPUSampler) nie jest serializowany. */
+export interface LinkedSamplerArtifact {
+	kind: "sampler";
+	resourceId: number;
+	label?: string;
+	descriptor: Omit<SandblasterSamplerDescriptor, "sampler">;
+}
+
 export interface SandblasterLinkResult {
 	buffers: readonly LinkedBufferArtifact[];
+	textures: readonly LinkedTextureArtifact[];
+	samplers: readonly LinkedSamplerArtifact[];
 	programs: readonly LinkedProgram[];
 }
 
@@ -489,6 +588,9 @@ export interface SandblasterArtifact {
 	format: "sandblaster";
 	version: 1;
 	buffers: readonly LinkedBufferArtifact[];
+	/** Opcjonalne: artefakty sprzed obsługi tekstur nadal się ładują. */
+	textures?: readonly LinkedTextureArtifact[];
+	samplers?: readonly LinkedSamplerArtifact[];
 	programs: readonly LinkedProgramArtifact[];
 }
 
