@@ -9,7 +9,7 @@ import { wgsl } from "@schema-pop/schema";
 // package scope. locations() generates them for spreading into one.
 const shaderIO = locations(["vec2f", "vec4f"]);
 
-function createFullscreenEngine() {
+function createFullscreenEngine(targets: unknown[] = [{ format: "bgra8unorm" }]) {
 	const $ = scope({ ...wgsl.import(), ...shaderIO });
 	const engine = Sandblaster.create($);
 	const vertexParams = engine.type({ vertexIndex: "vertex_index" });
@@ -34,7 +34,7 @@ out.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);`,
 			params: fragmentParams,
 			returns: fragmentReturns,
 			code: "out.color = vec4f(uv, 0.25, 1.0);",
-			targets: [{ format: "bgra8unorm" }],
+			targets: targets as never,
 		},
 		primitive: { topology: "triangle-list" },
 	});
@@ -84,6 +84,26 @@ describe("Sandblaster render pipeline", () => {
 		expect(log.draws).toEqual([[3, 1, 0, 0]]);
 		expect(log.submits).toBe(1);
 	});
+	test("fills in the canvas format for targets declared without one", async () => {
+		const { engine } = createFullscreenEngine([{ writeMask: 0xf }]);
+		const { device, log } = createFakeDevice();
+		expect(() => engine.canvasFormat).toThrow(/compile/);
+		await engine.compile({ device, canvasFormat: "rgba8unorm" });
+		expect(engine.canvasFormat).toBe("rgba8unorm");
+		expect(log.renderPipelines[0]?.fragment?.targets).toEqual([{ writeMask: 0xf, format: "rgba8unorm" }]);
+		// The artifact keeps the target unresolved, so it is machine-independent.
+		const artifact = engine.serialize(engine.link());
+		expect(artifact).not.toContain("rgba8unorm");
+	});
+
+	test("defaults the canvas format to bgra8unorm without a navigator", async () => {
+		const { engine } = createFullscreenEngine([{}]);
+		const { device, log } = createFakeDevice();
+		await engine.compile({ device });
+		expect(engine.canvasFormat).toBe("bgra8unorm");
+		expect(log.renderPipelines[0]?.fragment?.targets).toEqual([{ format: "bgra8unorm" }]);
+	});
+
 	test("binds render resources with vertex and fragment visibility", async () => {
 		const $ = scope({
 			...wgsl.import(),

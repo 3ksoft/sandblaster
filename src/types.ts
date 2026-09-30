@@ -285,10 +285,20 @@ export type SandblasterVertexStage<
 	code: string;
 };
 
+/**
+ * Color target whose `format` may be left out. A target without a format is
+ * the canvas: `compile()` fills in `canvasFormat` (by default the preferred
+ * canvas format of this machine), so artifacts stay machine-independent.
+ */
+export type SandblasterColorTarget = Omit<GPUColorTargetState, "format"> & {
+	format?: GPUTextureFormat;
+};
+
 export type SandblasterFragmentStage<
 	P extends ArkType | undefined,
 	O extends ArkType | undefined,
-> = Omit<GPUFragmentState, "module"> & {
+> = Omit<GPUFragmentState, "module" | "targets"> & {
+	targets: Iterable<SandblasterColorTarget | null>;
 	params?: P;
 	returns?: O;
 	/** Body of the generated fragment entry point. When returns is present, `out` is predeclared and returned automatically. */
@@ -335,6 +345,12 @@ export type AnyProgramHandle = AnyComputeHandle | AnyRenderHandle;
 export interface SandblasterCompileDescriptor extends GPUDeviceDescriptor {
 	adapter?: GPURequestAdapterOptions;
 	device?: GPUDevice;
+	/**
+	 * Format for color targets declared without one. Defaults to
+	 * `navigator.gpu.getPreferredCanvasFormat()`; configure the canvas context
+	 * with `engine.canvasFormat` so both agree.
+	 */
+	canvasFormat?: GPUTextureFormat;
 	autoPack?: boolean;
 	schema?: PopSchemaSettingsPartial;
 	codec?: SandblasterCodecMode;
@@ -478,7 +494,8 @@ export interface LinkedRenderPipelineState {
 	};
 	fragment?: {
 		constants?: Record<string, GPUPipelineConstantValue>;
-		targets: (GPUColorTargetState | null)[];
+		/** A target without `format` renders to the canvas; see SandblasterColorTarget. */
+		targets: (SandblasterColorTarget | null)[];
 	};
 	primitive?: GPUPrimitiveState;
 	depthStencil?: GPUDepthStencilState;

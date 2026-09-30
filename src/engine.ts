@@ -96,6 +96,15 @@ class CompilePhaseError extends Error {
 const now = (): number =>
 	typeof performance !== "undefined" ? performance.now() : Date.now();
 
+/**
+ * Every canvas context supports bgra8unorm, so it is the fallback where no
+ * navigator exists (Node/Bun tests) and the preferred format cannot be asked.
+ */
+const preferredCanvasFormat = (): GPUTextureFormat =>
+	typeof navigator !== "undefined" && navigator.gpu
+		? navigator.gpu.getPreferredCanvasFormat()
+		: "bgra8unorm";
+
 /** Manifest-derived binding layout for one program. See Sandblaster.bindPlan. */
 interface BindPlan {
 	bindingByName: Map<string, LinkedBindingManifest>;
@@ -122,6 +131,7 @@ export class Sandblaster<$ extends object = object> {
 	private readonly renderPrograms: RenderHandleImpl<any, any, any, any, any>[] = [];
 	private readonly aliases;
 	private gpuDevice: GPUDevice | undefined;
+	private canvasFormatValue: GPUTextureFormat | undefined;
 	private emptyBindGroupLayout: GPUBindGroupLayout | undefined;
 	private nextResourceId = 0;
 	private nextProgramId = 0;
@@ -282,6 +292,17 @@ export class Sandblaster<$ extends object = object> {
 
 	get state(): SandblasterState {
 		return this.currentState;
+	}
+
+	/**
+	 * Format that color targets declared without one render to. Set by
+	 * `compile()`; pass it to `context.configure({ format })`.
+	 */
+	get canvasFormat(): GPUTextureFormat {
+		if (!this.canvasFormatValue) {
+			throw new Error("canvasFormat is not available before engine.compile().");
+		}
+		return this.canvasFormatValue;
 	}
 
 	get device(): GPUDevice {
@@ -559,6 +580,7 @@ export class Sandblaster<$ extends object = object> {
 		const {
 			adapter: adapterOptions,
 			device: suppliedDevice,
+			canvasFormat,
 			schema,
 			codec,
 			codecs,
@@ -583,6 +605,7 @@ export class Sandblaster<$ extends object = object> {
 				deviceDescriptor,
 			);
 			this.gpuDevice = device;
+			this.canvasFormatValue = canvasFormat ?? preferredCanvasFormat();
 			device.addEventListener?.("uncapturederror", (event: any) => {
 				console.error(
 					"[Sandblaster] WebGPU validation error:",
@@ -1684,7 +1707,11 @@ export class Sandblaster<$ extends object = object> {
 						fragment: {
 							module: compiled.module,
 							entryPoint: linked.manifest.fragment.entryPoint,
-							targets: descriptor.fragment.targets,
+							targets: descriptor.fragment.targets.map((target) =>
+								target && target.format === undefined
+									? { ...target, format: this.canvasFormat }
+									: target as GPUColorTargetState | null
+							),
 							...(descriptor.fragment.constants !== undefined
 								? { constants: descriptor.fragment.constants }
 								: {}),
