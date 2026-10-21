@@ -202,7 +202,7 @@ describe("encoding into a foreign command encoder", () => {
 			timestamps: [0n, 3_000n],
 		});
 		const { engine, step } = await migrationEngine(device);
-		const probe = engine.attachSamdoneter({ capacity: 4 })!;
+		const probe = engine.attachSandometer({ capacity: 4 })!;
 
 		const foreign = device.createCommandEncoder();
 		probe.beginFrame();

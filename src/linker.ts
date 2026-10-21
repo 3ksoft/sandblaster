@@ -20,6 +20,7 @@ import { GPU_SHADER_STAGE } from "./gpu";
 import { RenderHandleImpl } from "./render";
 import { BufferResourceImpl } from "./resource";
 import { SamplerResourceImpl, TextureResourceImpl } from "./texture";
+import { wgslIdentifierProblem } from "./wgslReserved";
 import type {
 	AnyBufferResource,
 	AnyComputeHandle,
@@ -79,7 +80,6 @@ type NormalizedUseWithoutBinding =
 	| Omit<NormalizedTextureUse, "binding">
 	| Omit<NormalizedSamplerUse, "binding">;
 
-const WGSL_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 export function normalizeWorkgroupSize(
 	size: WorkgroupSize,
@@ -98,8 +98,22 @@ export function normalizeWorkgroupSize(
 }
 
 function assertIdentifier(value: string, context: string): void {
-	if (!WGSL_IDENTIFIER.test(value)) {
-		throw new Error(`${context} '${value}' is not a valid WGSL identifier.`);
+	const problem = wgslIdentifierProblem(value);
+	if (problem) throw new Error(`${context} '${value}' ${problem}; rename it.`);
+}
+
+/** Nazwy typów i pól structów z planu trafiają do WGSL wprost, więc muszą być identyfikatorami. */
+function assertPlanIdentifiers(plan: LayoutPlan, label: string): void {
+	const fields = (owner: string, list: readonly { name: string; type: unknown }[]): void => {
+		for (const field of list) {
+			assertIdentifier(field.name, `Field of '${owner}' in '${label}'`);
+			const inline = field.type as { kind?: string; fields?: { name: string; type: unknown }[] };
+			if (inline.kind === "inlineStruct" && inline.fields) fields(`${owner}.${field.name}`, inline.fields);
+		}
+	};
+	for (const type of plan.types) {
+		assertIdentifier(type.name, `Type in '${label}'`);
+		if (type.kind === "struct") fields(type.name, type.fields);
 	}
 }
 
@@ -286,7 +300,8 @@ function emitResourceDeclarations(
 			? typePlan.name
 			: getStorageItemType(typePlan, types);
 		const count = use.resource.descriptor.count ?? 1;
-		const wgslType = count === 1 ? itemType : `array<${itemType}>`;
+		// Uniform nie może mieć tablicy bez rozmiaru; storage dostaje runtime-sized.
+		const wgslType = count === 1 ? itemType : use.buffer.type === "uniform" ? `array<${itemType}, ${count}>` : `array<${itemType}>`;
 		if (use.buffer.type === "uniform") {
 			return `@group(${use.group}) @binding(${use.binding}) var<uniform> ${use.name}: ${wgslType};`;
 		}
@@ -372,6 +387,7 @@ function buildBindingManifest(
 }
 
 function emitParams(fields: ShaderInterfaceField[]): string {
+	for (const field of fields) assertIdentifier(field.name, "Shader parameter");
 	return fields
 		.map((field) => `\t${field.attribute} ${field.name}: ${field.wgslType}`)
 		.join(",\n");
@@ -379,6 +395,7 @@ function emitParams(fields: ShaderInterfaceField[]): string {
 
 function emitOutputStruct(name: string, fields: ShaderInterfaceField[]): string {
 	if (fields.length === 0) return "";
+	for (const field of fields) assertIdentifier(field.name, `Field of shader output '${name}'`);
 	return [
 		`struct ${name} {`,
 		...fields.map((field) => `\t${field.attribute} ${field.name}: ${field.wgslType},`),
@@ -633,7 +650,9 @@ export class ShaderLinker {
 		if (result.errors?.length) {
 			throw new Error(`Schema analysis failed for '${label}': ${result.errors.join("; ")}`);
 		}
-		return { plan: prunePlan(result.plan, roots.map((root) => root.name)), module };
+		const plan = prunePlan(result.plan, roots.map((root) => root.name));
+		assertPlanIdentifiers(plan, label);
+		return { plan, module };
 	}
 
 	private linkComputeProgram(

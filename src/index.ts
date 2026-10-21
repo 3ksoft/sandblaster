@@ -16,6 +16,7 @@ export type {
 	WgslTypeName,
 } from "./vocabulary";
 export { parseComputeShader } from "./wgsl";
+export { WGSL_KEYWORDS, WGSL_RESERVED_WORDS, wgslIdentifierProblem } from "./wgslReserved";
 export type { ParsedComputeShader } from "./wgsl";
 export type {
 	AnyBufferResource,

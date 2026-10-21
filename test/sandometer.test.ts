@@ -21,7 +21,7 @@ function device(options: FakeDeviceOptions = {}) {
 	return createFakeDevice(options);
 }
 
-describe("samdoneter", () => {
+describe("sandometer", () => {
 	test("an unattached probe leaves the command stream untouched", async () => {
 		const { device: gpu, log } = device();
 		const engine = await engineOn(gpu);
@@ -43,7 +43,7 @@ describe("samdoneter", () => {
 		const { device: gpu, log } = device();
 		const engine = await engineOn(gpu);
 
-		expect(engine.attachSamdoneter()).toBeNull();
+		expect(engine.attachSandometer()).toBeNull();
 
 		const descriptor = { label: "work" };
 		engine.submit((encoder) => encoder.compute(descriptor, () => {}));
@@ -55,7 +55,7 @@ describe("samdoneter", () => {
 	test("an attached probe stamps each pass and resolves once", async () => {
 		const { device: gpu, log } = device({ features: ["timestamp-query"] });
 		const engine = await engineOn(gpu);
-		const probe = engine.attachSamdoneter({ capacity: 8 });
+		const probe = engine.attachSandometer({ capacity: 8 });
 		expect(probe).not.toBeNull();
 
 		engine.submit((encoder) => {
@@ -81,7 +81,7 @@ describe("samdoneter", () => {
 			timestamps: [0n, 2_000n, 3_000n, 9_000n],
 		});
 		const engine = await engineOn(gpu);
-		const probe = engine.attachSamdoneter({ capacity: 4 })!;
+		const probe = engine.attachSandometer({ capacity: 4 })!;
 
 		engine.submit((encoder) => {
 			encoder.compute({ label: "simulate" }, () => {});
@@ -117,7 +117,7 @@ describe("samdoneter", () => {
 			timestamps: [0n, 5_000n, 10_000n, 10_400n],
 		});
 		const engine = await engineOn(gpu);
-		const probe = engine.attachSamdoneter({ capacity: 4 })!;
+		const probe = engine.attachSandometer({ capacity: 4 })!;
 
 		engine.submit((encoder) => {
 			encoder.compute({ label: "slow" }, () => {});
@@ -140,7 +140,7 @@ describe("samdoneter", () => {
 			timestamps: [0n, 1_000n],
 		});
 		const engine = await engineOn(gpu);
-		const probe = engine.attachSamdoneter({ capacity: 1 })!;
+		const probe = engine.attachSandometer({ capacity: 1 })!;
 
 		engine.submit((encoder) => {
 			encoder.compute({ label: "a" }, () => {});
@@ -160,7 +160,7 @@ describe("samdoneter", () => {
 	test("a descriptor with its own timestampWrites is not overwritten", async () => {
 		const { device: gpu, log } = device({ features: ["timestamp-query"] });
 		const engine = await engineOn(gpu);
-		engine.attachSamdoneter({ capacity: 4 });
+		engine.attachSandometer({ capacity: 4 });
 
 		const own = {
 			querySet: {} as GPUQuerySet,
@@ -175,8 +175,8 @@ describe("samdoneter", () => {
 	test("detaching restores the original command stream", async () => {
 		const { device: gpu, log } = device({ features: ["timestamp-query"] });
 		const engine = await engineOn(gpu);
-		engine.attachSamdoneter({ capacity: 4 });
-		engine.detachSamdoneter();
+		engine.attachSandometer({ capacity: 4 });
+		engine.detachSandometer();
 
 		const descriptor = { label: "work" };
 		engine.submit((encoder) => encoder.compute(descriptor, () => {}));
@@ -188,7 +188,7 @@ describe("samdoneter", () => {
 	test("a submission with no compute passes resolves nothing", async () => {
 		const { device: gpu, log } = device({ features: ["timestamp-query"] });
 		const engine = await engineOn(gpu);
-		const probe = engine.attachSamdoneter()!;
+		const probe = engine.attachSandometer()!;
 
 		engine.submit(() => {});
 

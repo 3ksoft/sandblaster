@@ -4,7 +4,7 @@
  * Every frame: a uniform is written from the CPU, a compute pass integrates a
  * storage buffer of particles, and a render pass draws those same particles by
  * reading the buffer in the vertex stage. Both passes go into a single
- * submission, and a Samdoneter probe reports what each of them cost on the GPU.
+ * submission, and a Sandometer probe reports what each of them cost on the GPU.
  *
  * The definitions live in particles.engine.ts, which is also what the artifact
  * report is built from.
@@ -55,7 +55,7 @@ if (compiled.status !== "ok") {
 	);
 }
 
-const probe = engine.attachSamdoneter({ capacity: 4, label: "frame" });
+const probe = engine.attachSandometer({ capacity: 4, label: "frame" });
 
 let previous = performance.now();
 let elapsed = 0;

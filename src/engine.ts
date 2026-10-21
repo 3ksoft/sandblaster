@@ -146,7 +146,7 @@ export class Sandblaster<$ extends object = object> {
 		BufferResourceImpl<any> | TextureResourceImpl | SamplerResourceImpl
 	>();
 	/** Optional pass-timing probe. Undefined is the uninstrumented fast path. */
-	private samdoneter: Sandometer | undefined;
+	private sandometer: Sandometer | undefined;
 
 	private constructor(
 		/** Undefined on an artifact-backed engine. */
@@ -731,7 +731,7 @@ export class Sandblaster<$ extends object = object> {
 	): void {
 		const pass = encoder.beginComputePass(
 			instrument
-				? this.samdoneter?._decorate(descriptor, "compute") ?? descriptor
+				? this.sandometer?._decorate(descriptor, "compute") ?? descriptor
 				: descriptor,
 		);
 		callback(this.createComputePassRunner(pass));
@@ -751,7 +751,7 @@ export class Sandblaster<$ extends object = object> {
 		const gpu = device.createCommandEncoder(descriptor);
 		// With no probe attached this is a nullish check and the descriptor is
 		// forwarded unchanged, so the emitted command stream is identical.
-		this.samdoneter?.beginFrame();
+		this.sandometer?.beginFrame();
 		const encoder: SandblasterCommandEncoder = {
 			gpu,
 			compute: (passDescriptor, passCallback) => {
@@ -759,7 +759,7 @@ export class Sandblaster<$ extends object = object> {
 			},
 			render: (passDescriptor, passCallback) => {
 				const pass = gpu.beginRenderPass(
-					this.samdoneter?._decorate(passDescriptor, "render") ?? passDescriptor,
+					this.sandometer?._decorate(passDescriptor, "render") ?? passDescriptor,
 				);
 				const runner: RenderPassRunner = {
 					gpu: pass,
@@ -789,7 +789,7 @@ export class Sandblaster<$ extends object = object> {
 		callback(encoder);
 		// Resolving must be encoded after every pass has been recorded, and
 		// before the command buffer is finished.
-		this.samdoneter?.resolve(gpu);
+		this.sandometer?.resolve(gpu);
 		device.queue.submit([gpu.finish()]);
 	}
 
@@ -839,14 +839,14 @@ export class Sandblaster<$ extends object = object> {
 	 */
 	attachSandometer(options: SandometerOptions = {}): Sandometer | null {
 		this.assertReady("attach a probe");
-		this.samdoneter?.destroy();
-		this.samdoneter = Sandometer.create(this.device, options) ?? undefined;
-		return this.samdoneter ?? null;
+		this.sandometer?.destroy();
+		this.sandometer = Sandometer.create(this.device, options) ?? undefined;
+		return this.sandometer ?? null;
 	}
 
 	detachSandometer(): void {
-		this.samdoneter?.destroy();
-		this.samdoneter = undefined;
+		this.sandometer?.destroy();
+		this.sandometer = undefined;
 	}
 
 	destroy(): void {

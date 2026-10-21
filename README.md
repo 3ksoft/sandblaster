@@ -498,7 +498,7 @@ The page carries everything the artifact holds, arranged for debugging:
 It lives at the `@sandblaster/core/report` subpath rather than the package root,
 so a runtime bundle never pulls it in — the entry is 25 KB and imports nothing.
 
-## Profiling — Samdoneter
+## Profiling — Sandometer
 
 An optional GPU pass-timing probe. With no probe attached the engine emits
 exactly the command stream it emitted before; an attached probe only decorates
@@ -506,17 +506,17 @@ pass descriptors with `timestampWrites` and never reorders, splits or inserts
 work.
 
 ```ts
-const probe = engine.attachSamdoneter({ capacity: 64 });
+const probe = engine.attachSandometer({ capacity: 64 });
 if (probe) {
   engine.submit((encoder) => { ... });
   const report = await probe.read();
   // { passes: [{ index, kind, label, durationNs }], gpuNs, wallMs, skipped, resolutionNs }
 }
-engine.detachSamdoneter();
+engine.detachSandometer();
 ```
 
 - `timestamp-query` is an optional WebGPU feature and must be requested at device
-  creation. When it is missing, `attachSamdoneter()` returns `null` instead of
+  creation. When it is missing, `attachSandometer()` returns `null` instead of
   reporting zeros.
 - Compute and render passes are both instrumented and numbered in submission
   order; each reported pass carries its `kind`.
@@ -582,7 +582,7 @@ bun run typecheck
 | `test/render.test.ts` | Vertex/fragment interface generation, render pipeline creation, bind visibility, render includes, location vocabulary. |
 | `test/compile.test.ts` | Lifecycle, group gaps, dispatch math, dynamic offsets, aggregated compile failures and rollback, foreign-encoder encoding. |
 | `test/artifact.test.ts` | AOT JSON roundtrip, stale-artifact rejection, and `fromArtifact()`: scope-free compile and dispatch, buffer option resolution, injected codecs. |
-| `test/samdoneter.test.ts` | Probe instrumentation across compute and render passes, capacity, detach, timestamp math. |
+| `test/sandometer.test.ts` | Probe instrumentation across compute and render passes, capacity, detach, timestamp math. |
 | `test/report.test.ts` | HTML inspector: structure, cross-references, stride math, warnings, and escaping of WGSL and hostile labels. |
 
 `test/fakeDevice.ts` provides a structural `GPUDevice` stand-in with programmable
@@ -601,7 +601,7 @@ bun run report:examples  # just the reports, into public/reports/
 - **Particles** (`example/particles.ts`) — 20k particles in a storage buffer,
   integrated by a compute pass and drawn by a render pass in the same
   submission, with a uniform buffer written per frame, `includes` shared into the
-  compute shader, and Samdoneter reporting both pass timings live.
+  compute shader, and Sandometer reporting both pass timings live.
 
 Each example splits into `<name>.engine.ts`, holding only the scope, buffers and
 programs, and `<name>.ts`, which owns the canvas, the device and the frame loop.

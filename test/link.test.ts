@@ -144,3 +144,36 @@ fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
 		expect(parsed.code).toContain("if (id.x > 0u)");
 	});
 });
+
+describe("WGSL identifiers", () => {
+	test("rejects a reserved word as a struct field before the device sees it", () => {
+		const $ = scope({
+			...wgsl.import(),
+			Camera: { mode: "u32", active: "u32" },
+		});
+		const engine = Sandblaster.create($);
+		const camera = engine.buffer(engine.type("Camera"));
+		engine.compute({ resources: { camera }, compute: { workgroupSize: 1, code: "" } });
+
+		expect(() => engine.link()).toThrow("Field of 'Camera' in");
+		expect(() => engine.link()).toThrow("'active' is a reserved word in WGSL");
+	});
+
+	test("rejects a keyword as a resource name", () => {
+		const $ = scope({ ...wgsl.import(), Result: { value: "u32" } });
+		const engine = Sandblaster.create($);
+		const result = engine.buffer(engine.type("Result"));
+		engine.compute({ resources: { loop: result }, compute: { workgroupSize: 1, code: "" } });
+
+		expect(() => engine.link()).toThrow("Resource name 'loop' is a WGSL keyword");
+	});
+
+	test("declares a uniform array with its size", () => {
+		const $ = scope({ ...wgsl.import(), View: { right: "vec3f", scale: "f32" } });
+		const engine = Sandblaster.create($);
+		const views = engine.buffer(engine.type("View"), { count: 3 });
+		engine.compute({ resources: { views: { resource: views, buffer: { type: "uniform" } } }, compute: { workgroupSize: 1, code: "" } });
+
+		expect(engine.link().programs[0]!.source).toContain("var<uniform> views: array<View, 3>;");
+	});
+});
