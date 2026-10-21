@@ -139,6 +139,44 @@ describe("Sandblaster compile lifecycle", () => {
 		const group1Sets = log.bindGroupSets.filter((entry) => entry.group === 1);
 		expect(group1Sets[0]!.bindGroup).toBe(group1Sets[1]!.bindGroup);
 	});
+
+	test("caches override bind groups per buffer and offset, and still rejects unknown names", async () => {
+		const $ = scope({ ...wgsl.import() });
+		const engine = Sandblaster.create($);
+		const weights = engine.buffer(engine.type("u32"), { label: "default-weight" });
+		const compute = engine.compute({
+			resources: { weights: { resource: weights, buffer: { type: "read-only-storage" } } },
+			compute: { workgroupSize: 1, code: "" },
+		});
+		const { device, log } = createFakeDevice();
+		await engine.compile({ device });
+		const a = device.createBuffer({ size: 1024, usage: GPU_BUFFER_USAGE.STORAGE });
+		const b = device.createBuffer({ size: 1024, usage: GPU_BUFFER_USAGE.STORAGE });
+		const before = log.bindGroups.length;
+		const run = (resource: unknown) =>
+			engine.submit((encoder) => {
+				encoder.compute({}, (pass) => {
+					pass.run(compute, { workgroups: [1] }, { resources: { weights: resource } } as never);
+				});
+			});
+		run(a);
+		run(b);
+		run({ buffer: a, offset: 256 });
+		run(a);
+		run({ buffer: a, offset: 256 });
+		// a, b i (a, 256) to trzy różne grupy; powtórki biorą je z cache.
+		expect(log.bindGroups).toHaveLength(before + 3);
+		const sets = log.bindGroupSets.slice(-5).map((entry) => entry.bindGroup);
+		expect(sets[3]).toBe(sets[0]);
+		expect(sets[4]).toBe(sets[2]);
+		expect(() =>
+			engine.submit((encoder) => {
+				encoder.compute({}, (pass) => {
+					pass.run(compute, { workgroups: [1] }, { resources: { weigths: a } } as never);
+				});
+			}),
+		).toThrow(/has no buffer resource named 'weigths'/);
+	});
 });
 
 describe("encoding into a foreign command encoder", () => {

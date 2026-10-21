@@ -6,6 +6,9 @@ import type {
 	ShaderResources,
 } from "./types";
 
+/** Key of the cached bind group in an override cache node (ComputeHandleImpl._overrideRoot). */
+export const OVERRIDE_LEAF = Symbol("override-leaf");
+
 export class ComputeHandleImpl<
 	P extends ArkType | undefined,
 	R extends ShaderResources,
@@ -16,7 +19,7 @@ export class ComputeHandleImpl<
 	private linkedManifest: LinkedComputeProgramManifest | undefined;
 	private bindGroups = new Map<number, GPUBindGroup>();
 	private bindGroupLayouts = new Map<number, GPUBindGroupLayout>();
-	private overrideBindGroups = new Map<string, GPUBindGroup>();
+	private readonly overrideBindGroups = new Map<number, Map<unknown, unknown>>();
 
 	constructor(
 		readonly id: number,
@@ -73,12 +76,18 @@ export class ComputeHandleImpl<
 		return this.bindGroupLayouts.get(group);
 	}
 
-	_getOverrideBindGroup(key: string): GPUBindGroup | undefined {
-		return this.overrideBindGroups.get(key);
-	}
-
-	_setOverrideBindGroup(key: string, bindGroup: GPUBindGroup): void {
-		this.overrideBindGroups.set(key, bindGroup);
+	/**
+	 * Root of the override bind-group cache for one group: nested Maps keyed by each binding's
+	 * buffer, offset and size in binding order, the bind group stored under OVERRIDE_LEAF. A
+	 * dispatch walks it without building a string key or allocating anything.
+	 */
+	_overrideRoot(group: number): Map<unknown, unknown> {
+		let root = this.overrideBindGroups.get(group);
+		if (!root) {
+			root = new Map();
+			this.overrideBindGroups.set(group, root);
+		}
+		return root;
 	}
 
 	_rebind(bindGroups: Map<number, GPUBindGroup>): void {

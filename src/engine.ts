@@ -6,7 +6,7 @@ import {
 import { type PopSchemaSettingsPartial, wgsl } from "@schema-pop/schema";
 import type { Scope } from "arktype";
 import { buildTypeAliasIndex, exportSurgicalScope, resolveNamedType } from "./arktype";
-import { ComputeHandleImpl } from "./compute";
+import { ComputeHandleImpl, OVERRIDE_LEAF } from "./compute";
 import { GPU_BUFFER_USAGE, GPU_TEXTURE_USAGE, alignTo } from "./gpu";
 import { prunePlan, ShaderLinker } from "./linker";
 import { RenderHandleImpl } from "./render";
@@ -115,6 +115,18 @@ interface BindPlan {
 }
 
 const EMPTY_BINDINGS: readonly LinkedBindingManifest[] = [];
+/** Override cache key of a binding that keeps its default resource. */
+const DEFAULT_RESOURCE = Symbol("default-resource");
+
+/** Child of an override cache node, created on first use. */
+function cacheChild(node: Map<unknown, unknown>, key: unknown): Map<unknown, unknown> {
+	let child = node.get(key) as Map<unknown, unknown> | undefined;
+	if (!child) {
+		child = new Map();
+		node.set(key, child);
+	}
+	return child;
+}
 
 export class Sandblaster<$ extends object = object> {
 	/**
@@ -137,8 +149,6 @@ export class Sandblaster<$ extends object = object> {
 	private nextProgramId = 0;
 	private lastLink: SandblasterLinkResult | undefined;
 	private loadedArtifact: SandblasterArtifact | undefined;
-	private readonly runtimeBufferIds = new WeakMap<GPUBuffer, number>();
-	private nextRuntimeBufferId = 0;
 	private readonly bindPlans = new WeakMap<object, BindPlan>();
 	private readonly resourcesById = new Map<number, BufferResourceImpl<any>>();
 	private readonly shaderResourcesById = new Map<
@@ -898,7 +908,92 @@ export class Sandblaster<$ extends object = object> {
 		// pure overhead on the hot path.
 		const plan = this.bindPlan(program);
 		const bindingByName = plan.bindingByName;
+		// Validation runs on the slow path only: the first dispatch with a given set of overrides
+		// misses the cache below and checks every name; a name that matches no binding at all is
+		// caught by the count check at the end.
+		let overrideCount = 0;
+		if (resourceOverrides) for (const _ in resourceOverrides) overrideCount++;
+		let matched = 0;
+		let validated = false;
+		const validate = (): void => {
+			validated = true;
+			this.validateOverrides(program, resourceOverrides, dynamicOffsets, bindingByName);
+		};
+		if (dynamicOffsets) validate();
 
+		for (const [group, defaultBindGroup] of program._getBindGroups()) {
+			const groupBindings = plan.bindingsByGroup.get(group) ?? EMPTY_BINDINGS;
+			let hasOverrides = false;
+			if (resourceOverrides) {
+				for (const binding of groupBindings) {
+					if (resourceOverrides[binding.name] !== undefined) {
+						hasOverrides = true;
+						matched++;
+					}
+				}
+			}
+
+			let bindGroup = defaultBindGroup;
+			if (hasOverrides) {
+				// Cache walk: per binding its buffer (or the default marker), offset and size.
+				let node = program._overrideRoot(group);
+				for (const binding of groupBindings) {
+					const override = resourceOverrides![binding.name];
+					if (override === undefined) {
+						node = cacheChild(node, DEFAULT_RESOURCE);
+					} else {
+						this.overrideParts(override, binding.resourceBinding);
+						node = cacheChild(cacheChild(cacheChild(node, this.partBuffer), this.partOffset), this.partSize);
+					}
+				}
+				let cached = node.get(OVERRIDE_LEAF) as GPUBindGroup | undefined;
+				if (!cached) {
+					if (!validated) validate();
+					const layout = program._getBindGroupLayout(group);
+					if (!layout) {
+						throw new Error(
+							`Program '${program.manifest.label}' is missing compiled layout for group ${group}.`,
+						);
+					}
+					const entries: GPUBindGroupEntry[] = groupBindings.map((binding) => {
+						const override = resourceOverrides?.[binding.name];
+						const gpuBinding = override === undefined
+							? this.defaultBindingResource(binding)
+							: this.runtimeGpuBufferBinding(override, binding.resourceBinding);
+						return { binding: binding.binding, resource: gpuBinding };
+					});
+					cached = this.device.createBindGroup({
+						label: `${program.manifest.label}-group-${group}-runtime`,
+						layout,
+						entries,
+					});
+					node.set(OVERRIDE_LEAF, cached);
+				}
+				bindGroup = cached;
+			}
+
+			// Which bindings take a dynamic offset is fixed by the manifest;
+			// only the values change, so the common no-offset group binds
+			// without allocating anything.
+			const dynamicNames = plan.dynamicNamesByGroup.get(group);
+			if (dynamicNames === undefined) {
+				pass.setBindGroup(group, bindGroup);
+			} else {
+				const offsets = dynamicNames.map((name) => dynamicOffsets?.[name] ?? 0);
+				pass.setBindGroup(group, bindGroup, offsets);
+			}
+		}
+		// An override naming no binding of this program: let validation say which.
+		if (matched !== overrideCount && !validated) validate();
+	}
+
+	/** Every override and dynamic offset must name a buffer binding of the program. */
+	private validateOverrides(
+		program: ComputeHandleImpl<any, any>,
+		resourceOverrides: Record<string, RuntimeBufferBinding | undefined> | undefined,
+		dynamicOffsets: Record<string, GPUBufferDynamicOffset | undefined> | undefined,
+		bindingByName: Map<string, LinkedBindingManifest>,
+	): void {
 		for (const name of Object.keys(resourceOverrides ?? {})) {
 			const binding = bindingByName.get(name);
 			if (!binding) {
@@ -923,47 +1018,28 @@ export class Sandblaster<$ extends object = object> {
 				);
 			}
 		}
+	}
 
-		for (const [group, defaultBindGroup] of program._getBindGroups()) {
-			const groupBindings = plan.bindingsByGroup.get(group) ?? EMPTY_BINDINGS;
-			const hasOverrides = resourceOverrides !== undefined && groupBindings.some(
-				(binding) => resourceOverrides[binding.name] !== undefined,
-			);
-
-			let bindGroup = defaultBindGroup;
-			if (hasOverrides) {
-				const layout = program._getBindGroupLayout(group);
-				if (!layout) {
-					throw new Error(
-						`Program '${program.manifest.label}' is missing compiled layout for group ${group}.`,
-					);
-				}
-				const entries: GPUBindGroupEntry[] = groupBindings.map((binding) => {
-					const override = resourceOverrides?.[binding.name];
-					const gpuBinding = override === undefined
-						? this.defaultBindingResource(binding)
-						: this.runtimeGpuBufferBinding(override, binding.resourceBinding);
-					return { binding: binding.binding, resource: gpuBinding };
-				});
-				const key = this.computeBindGroupCacheKey(group, entries);
-				bindGroup = program._getOverrideBindGroup(key) ?? this.device.createBindGroup({
-					label: `${program.manifest.label}-group-${group}-runtime`,
-					layout,
-					entries,
-				});
-				program._setOverrideBindGroup(key, bindGroup);
-			}
-
-			// Which bindings take a dynamic offset is fixed by the manifest;
-			// only the values change, so the common no-offset group binds
-			// without allocating anything.
-			const dynamicNames = plan.dynamicNamesByGroup.get(group);
-			if (dynamicNames === undefined) {
-				pass.setBindGroup(group, bindGroup);
-			} else {
-				const offsets = dynamicNames.map((name) => dynamicOffsets?.[name] ?? 0);
-				pass.setBindGroup(group, bindGroup, offsets);
-			}
+	/** Buffer, offset and size of an override (into partBuffer/partOffset/partSize, no allocation). */
+	private partBuffer: GPUBuffer | undefined;
+	private partOffset = 0;
+	private partSize = -1;
+	private overrideParts(
+		value: RuntimeBufferBinding,
+		fallback: Omit<GPUBufferBinding, "buffer"> | undefined,
+	): void {
+		if ("kind" in value && value.kind === "buffer") {
+			this.partBuffer = value.gpu;
+			this.partOffset = fallback?.offset ?? 0;
+			this.partSize = fallback?.size ?? -1;
+		} else if ("buffer" in value) {
+			this.partBuffer = value.buffer;
+			this.partOffset = value.offset ?? fallback?.offset ?? 0;
+			this.partSize = value.size ?? fallback?.size ?? -1;
+		} else {
+			this.partBuffer = value as GPUBuffer;
+			this.partOffset = fallback?.offset ?? 0;
+			this.partSize = fallback?.size ?? -1;
 		}
 	}
 
@@ -1027,27 +1103,6 @@ export class Sandblaster<$ extends object = object> {
 			return { ...(fallback ?? {}), ...value };
 		}
 		return { buffer: value as GPUBuffer, ...(fallback ?? {}) };
-	}
-
-	private computeBindGroupCacheKey(
-		group: number,
-		entries: readonly GPUBindGroupEntry[],
-	): string {
-		return `${group}|${entries.map((entry) => {
-			const resource = entry.resource as GPUBufferBinding;
-			if (!("buffer" in resource)) return `${entry.binding}:static`;
-			const id = this.runtimeBufferIdentity(resource.buffer);
-			return `${entry.binding}:${id}:${String(resource.offset ?? 0)}:${String(resource.size ?? "")}`;
-		}).join("|")}`;
-	}
-
-	private runtimeBufferIdentity(buffer: GPUBuffer): number {
-		let id = this.runtimeBufferIds.get(buffer);
-		if (id === undefined) {
-			id = this.nextRuntimeBufferId++;
-			this.runtimeBufferIds.set(buffer, id);
-		}
-		return id;
 	}
 
 	private dispatch(
