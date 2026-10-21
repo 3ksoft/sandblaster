@@ -21,6 +21,7 @@ import { RenderHandleImpl } from "./render";
 import { BufferResourceImpl } from "./resource";
 import { SamplerResourceImpl, TextureResourceImpl } from "./texture";
 import { wgslIdentifierProblem } from "./wgslReserved";
+import { emitFieldAccessors } from "./accessors";
 import type {
 	AnyBufferResource,
 	AnyComputeHandle,
@@ -329,6 +330,29 @@ function textureWgslType(use: NormalizedTextureUse): string {
 	return layout.multisampled
 		? `texture_multisampled_2d<${scalar}>`
 		: `texture_${dimension.replace("-", "_")}<${scalar}>`;
+}
+
+/** Akcesory pól bindingów wołane w `code` (patrz accessors.ts). */
+function emitBindingAccessors(
+	uses: NormalizedUse[],
+	typesPlan: LayoutPlan | null,
+	helpersPlan: LayoutPlan | null,
+	helpersSource: string,
+	code: string,
+): string {
+	return uses
+		.filter((use): use is NormalizedBufferUse => use.kind === "buffer")
+		// Unia native bez `codecs` jest tylko w planie typów; akcesory, które wołałyby nieistniejące
+		// pack/unpack, odpadają w emitFieldAccessors.
+		.map((use) => emitFieldAccessors([{
+			name: use.name,
+			typeName: use.typeName,
+			indexed: (use.resource.descriptor.count ?? 1) !== 1,
+			writable: use.buffer.type === "storage",
+			packed: use.representation === "packed",
+		}], planForUse(use, typesPlan, helpersPlan), code, helpersSource))
+		.filter((source) => source.length > 0)
+		.join("\n\n");
 }
 
 function buildBindingManifest(
@@ -690,6 +714,13 @@ export class ShaderLinker {
 			: "";
 
 		const declarations = emitResourceDeclarations(uses, typesPlan, helpersPlan);
+		const accessors = emitBindingAccessors(
+			uses,
+			typesPlan,
+			helpersPlan,
+			helpersSource,
+			[...(descriptor.includes ?? []), descriptor.compute.code].join("\n"),
+		);
 		const params = readComputeParams(descriptor.compute.params);
 		const paramsSource = emitParams(params);
 		const entryPoint = descriptor.compute.entryPoint ?? "main";
@@ -700,6 +731,7 @@ export class ShaderLinker {
 			typesSource.trim(),
 			helpersSource.trim(),
 			declarations,
+			accessors,
 			...(descriptor.includes ?? []),
 			"@compute",
 			`@workgroup_size(${x}, ${y}, ${z})`,
@@ -766,6 +798,17 @@ export class ShaderLinker {
 			? exportPlan(helpersPlan, "wgsl", { outputStyle: "helpers" })
 			: "";
 		const declarations = emitResourceDeclarations(uses, typesPlan, helpersPlan);
+		const accessors = emitBindingAccessors(
+			uses,
+			typesPlan,
+			helpersPlan,
+			helpersSource,
+			[
+				...(descriptor.includes ?? []),
+				descriptor.vertex.code,
+				descriptor.fragment?.code ?? "",
+			].join("\n"),
+		);
 
 		const vertexEntryPoint = descriptor.vertex.entryPoint ?? "vertexMain";
 		const vertexParams = readShaderInterface(
@@ -813,6 +856,7 @@ export class ShaderLinker {
 			typesSource.trim(),
 			helpersSource.trim(),
 			declarations,
+			accessors,
 			...(descriptor.includes ?? []),
 			vertexOutputStruct ? emitOutputStruct(vertexOutputStruct, vertexReturns) : "",
 			fragmentOutputStruct ? emitOutputStruct(fragmentOutputStruct, fragmentReturns) : "",
