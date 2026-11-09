@@ -194,6 +194,43 @@ describe("Sandblaster render pipeline", () => {
 		expect(log.bindGroups.length).toBe(bindGroupsBeforeResize + 1);
 	});
 
+	test("adopts a replacement for an externally owned texture", async () => {
+		const $ = scope({ ...wgsl.import(), ...shaderIO });
+		const engine = Sandblaster.create($);
+		const { device, log } = createFakeDevice();
+		const first = device.createTexture({ size: [4, 4], format: "rgba16float", usage: GPU_TEXTURE_USAGE.TEXTURE_BINDING });
+		const field = engine.texture({ label: "field", size: [4, 4], format: "rgba16float", texture: first });
+		const owned = engine.texture({ label: "owned", size: [4, 4], format: "rgba8unorm" });
+		engine.render({
+			resources: {
+				field: { resource: field, texture: { sampleType: "float" } },
+				owned: { resource: owned, texture: { sampleType: "float" } },
+			},
+			vertex: {
+				params: engine.type({ vertexIndex: "vertex_index" }),
+				returns: engine.type({ position: "builtin_position" }),
+				code: "out.position = vec4f(0.0, 0.0, 0.0, 1.0);",
+			},
+			fragment: {
+				returns: engine.type({ color: "location0_vec4f" }),
+				code: "out.color = textureLoad(field, vec2i(0), 0) + textureLoad(owned, vec2i(0), 0);",
+				targets: [{ format: "bgra8unorm" }],
+			},
+		});
+		expect((await engine.compile({ device })).status).toBe("ok");
+
+		const second = device.createTexture({ size: [8, 6], format: "rgba16float", usage: GPU_TEXTURE_USAGE.TEXTURE_BINDING });
+		field.adopt(second);
+		engine.rebindResources();
+		expect(field.gpu).toBe(second);
+		const entries = [...(log.bindGroups.at(-1)!.entries as Iterable<GPUBindGroupEntry>)];
+		expect((entries[0]!.resource as unknown as { texture: GPUTexture }).texture).toBe(second);
+
+		expect(() => owned.adopt(second)).toThrow("engine-owned");
+		const wrong = device.createTexture({ size: [8, 6], format: "rgba8unorm", usage: GPU_TEXTURE_USAGE.TEXTURE_BINDING });
+		expect(() => field.adopt(wrong)).toThrow("format");
+	});
+
 	test("links storage textures for compute programs", async () => {
 		const $ = scope({ ...wgsl.import() });
 		const engine = Sandblaster.create($);

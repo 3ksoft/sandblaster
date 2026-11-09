@@ -140,8 +140,10 @@ output: {
 
 An existing `GPUTexture` or `GPUSampler` can be adopted through the `texture`
 or `sampler` descriptor field. Engine-owned textures expose `resize(size)`;
-call `engine.rebindResources()` after resizing so compiled bind groups point at
-the replacement view.
+adopted ones expose `adopt(texture)` for the replacement their owner created
+(a render target recreated at a new size, same format). Either way, call
+`engine.rebindResources()` afterwards so compiled bind groups point at the
+replacement view.
 
 ## Resource uses
 

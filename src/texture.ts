@@ -58,6 +58,22 @@ export class TextureResourceImpl implements TextureResource {
 		this.gpuTexture = replacement;
 	}
 
+	adopt(texture: GPUTexture): void {
+		if (!this.device || !this.gpuTexture) {
+			throw new Error("Cannot adopt a texture before engine.compile().");
+		}
+		if (!this.descriptor.texture) {
+			throw new Error("Cannot adopt into an engine-owned texture; resize() it instead.");
+		}
+		if (texture.format !== this.gpuTexture.format) {
+			throw new Error(
+				`Cannot adopt a ${texture.format} texture in place of ${this.gpuTexture.format}: bind group layouts depend on the format.`,
+			);
+		}
+		this.descriptor.texture = texture;
+		this.gpuTexture = texture;
+	}
+
 	_destroy(): void {
 		if (!this.descriptor.texture) this.gpuTexture?.destroy();
 		this.device = undefined;

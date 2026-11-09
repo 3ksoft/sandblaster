@@ -143,6 +143,12 @@ export interface TextureResource {
 	createView(descriptor?: GPUTextureViewDescriptor): GPUTextureView;
 	/** Recreate an engine-owned texture at a new size. Call engine.rebindResources() afterwards. */
 	resize(size: GPUExtent3D): void;
+	/**
+	 * Point an adopted texture at the replacement its owner created — e.g. a
+	 * render target recreated at a new canvas size. The format must match.
+	 * Call engine.rebindResources() afterwards, as after resize().
+	 */
+	adopt(texture: GPUTexture): void;
 }
 
 export type AnyTextureResource = TextureResource;
