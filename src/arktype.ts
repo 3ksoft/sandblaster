@@ -4,6 +4,14 @@ import type { ArkType } from "./types";
 export interface TypeAliasIndex {
 	byIdentity: Map<object, string[]>;
 	byExpression: Map<string, string[]>;
+	/**
+	 * Exported names by parsed node (`Type.internal`). ArkType reuses an alias's
+	 * node wherever the alias is referenced (fields, array elements, union
+	 * branches), so the node identifies the reference even where the expression
+	 * does not: ArkType 3 abbreviates long element expressions (`"...[] == 32"`).
+	 * Structurally equal aliases may share a node, hence several names.
+	 */
+	byNode: Map<object, string[]>;
 }
 
 function isTypeLike(candidate: unknown): candidate is ArkType {
@@ -32,6 +40,8 @@ function registerTypeAlias(
 	if (!isTypeLike(candidate)) return;
 	addUnique(index.byIdentity, candidate as object, name);
 	addUnique(index.byExpression, candidate.expression, name);
+	const node = (candidate as { internal?: unknown }).internal;
+	if (node && typeof node === "object") addUnique(index.byNode, node, name);
 }
 
 /**
@@ -46,6 +56,7 @@ export function buildTypeAliasIndex(scope: Scope<any>): TypeAliasIndex {
 	const index: TypeAliasIndex = {
 		byIdentity: new Map(),
 		byExpression: new Map(),
+		byNode: new Map(),
 	};
 
 	const exportedNames = ((scope as any).exportedNames ?? []) as readonly string[];
@@ -125,6 +136,13 @@ function namedReferencesOf(
 		const branches = (node as { branches?: unknown })?.branches;
 		if (!Array.isArray(branches)) return;
 		for (const branch of branches) {
+			const byNode = branch && typeof branch === "object"
+				? aliases.byNode.get(branch)
+				: undefined;
+			if (byNode) {
+				out.push(...byNode);
+				continue;
+			}
 			const expression = (branch as { expression?: unknown })?.expression;
 			if (typeof expression !== "string") continue;
 			for (const name of aliases.byExpression.get(expression) ?? []) out.push(name);
@@ -146,6 +164,34 @@ function namedReferencesOf(
 			return;
 		} catch {
 			// Not a direct named reference: keep inspecting.
+		}
+
+		// The parsed node of a named alias (a field's value or an array element
+		// is the alias's own node, not its Type wrapper).
+		const node = (value as any).internal ?? value;
+		const byNode = aliases.byNode.get(node);
+		if (byNode) {
+			out.push(...byNode);
+			return;
+		}
+
+		// Arrays: follow the element nodes. ArkType 3 abbreviates long element
+		// expressions in the array's own expression (`"...[] == 32"` for an array
+		// of a large union), so the expression match below cannot find them.
+		const sequence = node?.structure?.sequence ?? node?.inner?.structure?.sequence;
+		if (sequence) {
+			const inner = sequence.inner ?? sequence;
+			const elements = [
+				...(inner.prefix ?? []),
+				...(inner.defaultables ?? []).map((d: unknown) => (Array.isArray(d) ? d[0] : d)),
+				...(inner.optionals ?? []),
+				...(inner.variadic ? [inner.variadic] : []),
+				...(inner.postfix ?? []),
+			];
+			if (elements.length > 0) {
+				for (const element of elements) visitValue(element);
+				return;
+			}
 		}
 
 		// Arrays of a named type: strip trailing "[]" suffixes and match the
@@ -198,6 +244,23 @@ function namedReferencesOf(
 }
 
 /**
+ * Exported names written in the root's own string definition. ArkType 3 merges
+ * union branches that differ only in a literal (`"A | B"` where A and B differ
+ * in `kind`), so the merged branch is no alias's node and `namedReferencesOf`
+ * cannot reach A or B. schema-pop rebuilds such unions from the names, which
+ * must therefore be in the module.
+ */
+function rawReferencesOf(name: string, scope: Scope<any>): string[] {
+	const aliases = (scope as { aliases?: Record<string, unknown> }).aliases;
+	const raw = aliases?.[name] ?? aliases?.[`#${name}`];
+	if (typeof raw !== "string") return [];
+	const exported = new Set(((scope as any).exportedNames ?? []) as readonly string[]);
+	return (raw.match(/[A-Za-z_$][\w$]*/g) ?? []).filter(
+		(token) => token !== name && exported.has(token),
+	);
+}
+
+/**
  * Build a minimal, isolated module for analysis containing only the transitive
  * closure of `roots`.
  *
@@ -228,7 +291,10 @@ export function exportSurgicalScope(
 	}
 	while (queue.length > 0) {
 		const root = queue.pop()!;
-		for (const refName of namedReferencesOf(root.instance, aliases)) {
+		for (const refName of [
+			...namedReferencesOf(root.instance, aliases),
+			...rawReferencesOf(root.name, scope),
+		]) {
 			if (seen.has(refName)) continue;
 			seen.add(refName);
 			const instance = (scope as any).resolve(refName);

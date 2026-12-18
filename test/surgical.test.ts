@@ -305,4 +305,44 @@ describe("Sandblaster surgical scopes", () => {
 		expect(log.shaders).toHaveLength(1);
 		expect(log.pipelines).toHaveLength(1);
 	});
+
+	// ArkType 3 abbreviates a long union element in an array's expression
+	// ("...[] == 4") and merges union branches that differ only in a literal.
+	// Both used to drop named types from the surgical scope: the array became
+	// an empty anonymous struct and the merged variants lost their names.
+	test("keeps named union variants reached through an array, merged branches included", () => {
+		const $ = scope({
+			...wgsl.import(),
+			Tri: {
+				a: "u32", b: "u32", c: "u32",
+				stiffness: "f32", damping: "f32", restLength: "f32", lambda: "f32",
+			},
+			Bending: { "...": "Tri", kind: "'bending'" },
+			Area: { "...": "Tri", kind: "'area'" },
+			Pair: {
+				a: "u32", b: "u32",
+				stiffness: "f32", damping: "f32", restLength: "f32", lambda: "f32",
+				kind: "'pair'",
+			},
+			Constraint: "Pair | Bending | Area",
+			World: { constraints: "Constraint[] == 4", count: "u32" },
+		});
+		const engine = Sandblaster.create($);
+		const world = engine.buffer(engine.type("World"));
+		const compute = engine.compute({
+			label: "union-array",
+			resources: { world },
+			compute: { workgroupSize: 1, code: "" },
+		});
+
+		engine.link();
+		const source = compute.source;
+		expect(source).toContain("struct Pair");
+		expect(source).toContain("struct Bending");
+		expect(source).toContain("struct Area");
+		expect(source).toContain("ConstraintTag_Bending");
+		expect(source).toContain("ConstraintTag_Area");
+		expect(source).not.toContain("ConstraintVariant");
+		expect(source).not.toMatch(/World_constraintsItem/);
+	});
 });
