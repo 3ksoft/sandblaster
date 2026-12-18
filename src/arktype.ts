@@ -177,7 +177,7 @@ function namedReferencesOf(
 		const internal = (value as any).internal;
 		collectUnionBranches(internal ?? value);
 		const structure = internal?.structure ?? internal?.inner?.structure;
-		const props = structure?.propsByKey;
+		const props = structure?.byKey ?? structure?.propsByKey;
 		if (props && typeof props === "object") {
 			for (const prop of Object.values(props) as Record<string, any>[]) {
 				visitValue(prop?.inner?.value ?? prop?.value ?? prop?.inner);
@@ -188,7 +188,7 @@ function namedReferencesOf(
 	const internal = (type as any)?.internal;
 	collectUnionBranches(internal);
 	const structure = internal?.structure ?? internal?.inner?.structure;
-	const props = structure?.propsByKey;
+	const props = structure?.byKey ?? structure?.propsByKey;
 	if (props && typeof props === "object") {
 		for (const prop of Object.values(props) as Record<string, any>[]) {
 			visitValue(prop?.inner?.value ?? prop?.value ?? prop?.inner);
@@ -364,7 +364,7 @@ function readShaderType(meta: Record<string, unknown>): string | null {
 function readObjectProps(type: ArkType, context: string): Record<string, any> {
 	const root = (type as any).internal;
 	const structure = root?.structure ?? root?.inner?.structure;
-	const props = structure?.propsByKey;
+	const props = structure?.byKey ?? structure?.propsByKey;
 	if (!props || typeof props !== "object") {
 		throw new Error(`${context} must be an object Type created by engine.type({...}) or engine.type(name).`);
 	}

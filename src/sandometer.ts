@@ -51,12 +51,26 @@ export interface SandometerPass {
 	kind: SandometerPassKind;
 	label: string;
 	durationNs: Nanoseconds;
+	/**
+	 * Start of the pass relative to the earliest timed pass of the submission.
+	 * The gap before a pass (its offset minus the previous pass's end) is GPU
+	 * time no timestamp covers: barriers, layout transitions, commands encoded
+	 * between passes (copies, clears, query resolves) and idle.
+	 */
+	offsetNs: Nanoseconds;
 }
 
 export interface SandometerReport {
 	passes: SandometerPass[];
 	/** Sum of pass durations. Excludes gaps between passes. */
 	gpuNs: Nanoseconds;
+	/**
+	 * GPU time from the beginning of the first timed pass to the end of the
+	 * last one. `spanNs - gpuNs` is GPU work and idle between passes;
+	 * `wallMs - spanNs` is everything outside the GPU timeline (encoding,
+	 * queueing, completion notification).
+	 */
+	spanNs: Nanoseconds;
 	/** Wall time from submit() to queue completion, for comparison. */
 	wallMs: number;
 	/**
@@ -203,7 +217,7 @@ export class Sandometer {
 	async read(): Promise<SandometerReport> {
 		const skipped = this.skipped;
 		if (this.destroyed || this.used === 0) {
-			return { passes: [], gpuNs: 0, wallMs: 0, skipped, resolutionNs: 0 };
+			return { passes: [], gpuNs: 0, spanNs: 0, wallMs: 0, skipped, resolutionNs: 0 };
 		}
 		// Snapshot before the first await: on a live RAF loop the next
 		// engine.submit() calls beginFrame(), which clears labels/kinds/used
@@ -221,6 +235,18 @@ export class Sandometer {
 		this.readBuffer.unmap();
 		this.busy = false;
 
+		// Offsets are relative to the earliest valid begin, so they stay small
+		// numbers regardless of the backend's timestamp epoch.
+		let firstBegin: bigint | undefined;
+		let lastEnd: bigint | undefined;
+		for (let index = 0; index < used; index++) {
+			const begin = stamps[index * 2]!;
+			const end = stamps[index * 2 + 1]!;
+			if (end <= begin) continue;
+			if (firstBegin === undefined || begin < firstBegin) firstBegin = begin;
+			if (lastEnd === undefined || end > lastEnd) lastEnd = end;
+		}
+
 		const passes: SandometerPass[] = [];
 		let gpuNs = 0;
 		let resolutionNs = Number.POSITIVE_INFINITY;
@@ -236,6 +262,7 @@ export class Sandometer {
 				kind: kinds[index] ?? "compute",
 				label: labels[index] ?? `pass ${index}`,
 				durationNs,
+				offsetNs: Number(begin - firstBegin!),
 			});
 			gpuNs += durationNs;
 			if (durationNs < resolutionNs) resolutionNs = durationNs;
@@ -243,6 +270,8 @@ export class Sandometer {
 		return {
 			passes,
 			gpuNs,
+			spanNs:
+				firstBegin !== undefined && lastEnd !== undefined ? Number(lastEnd - firstBegin) : 0,
 			wallMs,
 			skipped,
 			resolutionNs: Number.isFinite(resolutionNs) ? resolutionNs : 0,

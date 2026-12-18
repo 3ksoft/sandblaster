@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { scope } from "arktype";
+import { scope } from "@schema-pop/schema";
 import { location, locations, Sandblaster } from "../src";
 import { createFakeDevice } from "./fakeDevice";
 import { GPU_TEXTURE_USAGE } from "../src/gpu";

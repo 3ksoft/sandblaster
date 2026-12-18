@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { scope } from "arktype";
+import { scope } from "@schema-pop/schema";
 import { Sandblaster, type ProgramCompileResult } from "../src";
 import { GPU_BUFFER_USAGE } from "../src/gpu";
 import { wgsl } from "@schema-pop/schema"
@@ -255,7 +255,7 @@ describe("encoding into a foreign command encoder", () => {
 
 		const report = await probe.read();
 		expect(report.passes).toEqual([
-			{ index: 0, kind: "compute", label: "measured", durationNs: 3_000 },
+			{ index: 0, kind: "compute", label: "measured", durationNs: 3_000, offsetNs: 0 },
 		]);
 	});
 

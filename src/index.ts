@@ -87,3 +87,5 @@ export type {
 	TextureResourceUse,
 	WorkgroupSize,
 } from "./types";
+
+export { scope, type, binary } from "@schema-pop/schema";

@@ -27,7 +27,7 @@ Scope<$>
 ## Quick start — compute
 
 ```ts
-import { scope } from "arktype";
+import { scope } from "@schema-pop/schema";
 import { wgsl } from "@schema-pop/schema";
 import { Sandblaster } from "@sandblaster/core";
 
@@ -544,6 +544,30 @@ device.queue.submit([encoder.finish()]);
 Skipping `beginFrame()` makes the probe accumulate passes across frames until it
 runs out of capacity; resolving too early reads back timestamps the GPU has not
 written yet.
+
+## Headless frames
+
+`tools/frames.ts` captures PNG frames from any WebGPU page (sandblaster, salina,
+games built on them) in headless Chromium on the real GPU — no window, no
+dependencies, raw DevTools Protocol:
+
+```sh
+bun tools/frames.ts http://127.0.0.1:5173/ --wait "!!window.engine" \
+  --setup "engine.isPaused = true" --frames 8 --step "engine.stepOnce()"
+```
+
+It writes `frame-NNNN.png`, `console.log`, an `index.html` contact sheet and,
+with `--eval`, `result.json`; `--help` lists every option. Headless Linux
+Chromium renders WebGPU through Vulkan without a surface but leaves WebGPU
+canvases out of page screenshots, so the tool copies each one with
+`toDataURL` (the only readback that works there) and paints it as the canvas's
+own CSS background for the shot. It also reloads the page when the fresh GPU
+process rejected the first `requestAdapter()`. A page that renders only on
+demand captures as an empty canvas unless the render is triggered from `--step`.
+
+[docs/headless.md](docs/headless.md) has the full guide: recipes, every option,
+exit codes, troubleshooting, and the other two ways to run without a window
+(the fake device in these tests, and Dawn in Node as salina's tests use it).
 
 ## Lifecycle
 

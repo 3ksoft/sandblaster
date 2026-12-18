@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { scope } from "arktype";
+import { scope } from "@schema-pop/schema";
 import { wgsl } from "@schema-pop/schema";
 import { Sandblaster } from "../src";
 import { artifactReport } from "../src/report";

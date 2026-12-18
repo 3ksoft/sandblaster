@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { scope } from "arktype";
+import { scope } from "@schema-pop/schema";
 import { wgsl } from "@schema-pop/schema";
 import { Sandblaster } from "../src";
 import { createFakeDevice, type FakeDeviceOptions } from "./fakeDevice";
@@ -130,6 +130,9 @@ describe("sandometer", () => {
 			["fast", 400],
 		]);
 		expect(report.gpuNs).toBe(5_400);
+		// 0…5 000 and 10 000…10 400: 5 µs of the 10.4 µs span is between passes.
+		expect(report.spanNs).toBe(10_400);
+		expect(report.passes.map((p) => p.offsetNs)).toEqual([0, 10_000]);
 		expect(report.resolutionNs).toBe(400);
 		expect(report.skipped).toBe(0);
 	});

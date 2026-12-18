@@ -5,7 +5,7 @@
  * without a DOM or a GPU — see `bun run report:examples`.
  */
 
-import { scope } from "arktype";
+import { scope } from "@schema-pop/schema";
 import { wgsl } from "@schema-pop/schema";
 import { locations, Sandblaster } from "../src";
 
