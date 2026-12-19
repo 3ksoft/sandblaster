@@ -1,0 +1,915 @@
+{
+  "ffi_format": 3,
+  "functions": [
+    {
+      "name": "chgLastError",
+      "symbol": "chg_last_error",
+      "params": [
+        {
+          "callback": {
+            "id": "text",
+            "params": [
+              "string",
+              {
+                "context": "text"
+              }
+            ],
+            "returns": "void",
+            "lifetime": "call"
+          }
+        },
+        {
+          "context": "text"
+        }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "chgTakeErrors",
+      "symbol": "chg_take_errors",
+      "params": [
+        {
+          "callback": {
+            "id": "error",
+            "params": [
+              "f64",
+              "i32",
+              "string",
+              {
+                "context": "error"
+              }
+            ],
+            "returns": "void",
+            "lifetime": "call"
+          }
+        },
+        {
+          "context": "error"
+        }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "chgProcessEvents",
+      "symbol": "chg_process_events",
+      "params": [],
+      "returns": "void"
+    },
+    {
+      "name": "chgRequestAdapter",
+      "symbol": "chg_request_adapter",
+      "params": [
+        "u32",
+        "u32",
+        "bool"
+      ],
+      "returns": "f64"
+    },
+    {
+      "name": "chgAdapterInfo",
+      "symbol": "chg_adapter_info",
+      "params": [
+        "f64",
+        {
+          "callback": {
+            "id": "field",
+            "params": [
+              "i32",
+              "string",
+              {
+                "context": "field"
+              }
+            ],
+            "returns": "void",
+            "lifetime": "call"
+          }
+        },
+        {
+          "context": "field"
+        }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "chgAdapterInfoNumber",
+      "symbol": "chg_adapter_info_number",
+      "params": [
+        "f64",
+        "i32"
+      ],
+      "returns": "f64"
+    },
+    {
+      "name": "chgAdapterFeatures",
+      "symbol": "chg_adapter_features",
+      "params": [
+        "f64",
+        {
+          "callback": {
+            "id": "feature",
+            "params": [
+              "u32",
+              {
+                "context": "feature"
+              }
+            ],
+            "returns": "void",
+            "lifetime": "call"
+          }
+        },
+        {
+          "context": "feature"
+        }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "chgDeviceFeatures",
+      "symbol": "chg_device_features",
+      "params": [
+        "f64",
+        {
+          "callback": {
+            "id": "feature",
+            "params": [
+              "u32",
+              {
+                "context": "feature"
+              }
+            ],
+            "returns": "void",
+            "lifetime": "call"
+          }
+        },
+        {
+          "context": "feature"
+        }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "chgLimitCount",
+      "symbol": "chg_limit_count",
+      "params": [],
+      "returns": "i32"
+    },
+    {
+      "name": "chgAdapterLimit",
+      "symbol": "chg_adapter_limit",
+      "params": [
+        "f64",
+        "i32"
+      ],
+      "returns": "f64"
+    },
+    {
+      "name": "chgDeviceLimit",
+      "symbol": "chg_device_limit",
+      "params": [
+        "f64",
+        "i32"
+      ],
+      "returns": "f64"
+    },
+    {
+      "name": "chgRequestFeature",
+      "symbol": "chg_request_feature",
+      "params": [
+        "u32"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgRequestLimit",
+      "symbol": "chg_request_limit",
+      "params": [
+        "i32",
+        "f64"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgAdapterRequestDevice",
+      "symbol": "chg_adapter_request_device",
+      "params": [
+        "f64",
+        "string"
+      ],
+      "returns": "f64"
+    },
+    {
+      "name": "chgDeviceGetQueue",
+      "symbol": "chg_device_get_queue",
+      "params": [
+        "f64"
+      ],
+      "returns": "f64"
+    },
+    {
+      "name": "chgDeviceDestroy",
+      "symbol": "chg_device_destroy",
+      "params": [
+        "f64"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgDevicePushErrorScope",
+      "symbol": "chg_device_push_error_scope",
+      "params": [
+        "f64",
+        "u32"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgDevicePopErrorScope",
+      "symbol": "chg_device_pop_error_scope",
+      "params": [
+        "f64",
+        {
+          "callback": {
+            "id": "scope",
+            "params": [
+              "i32",
+              "string",
+              {
+                "context": "scope"
+              }
+            ],
+            "returns": "void",
+            "lifetime": "call"
+          }
+        },
+        {
+          "context": "scope"
+        }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "chgDeviceCreateBuffer",
+      "symbol": "chg_device_create_buffer",
+      "params": [
+        "f64",
+        "f64",
+        "u32",
+        "bool",
+        "string"
+      ],
+      "returns": "f64"
+    },
+    {
+      "name": "chgBufferDestroy",
+      "symbol": "chg_buffer_destroy",
+      "params": [
+        "f64"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgBufferMap",
+      "symbol": "chg_buffer_map",
+      "params": [
+        "f64",
+        "u32",
+        "f64",
+        "f64"
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "chgBufferReadMapped",
+      "symbol": "chg_buffer_read_mapped",
+      "params": [
+        "f64",
+        "f64",
+        "f64",
+        {
+          "callback": {
+            "id": "data",
+            "params": [
+              "bytes",
+              {
+                "context": "data"
+              }
+            ],
+            "returns": "void",
+            "lifetime": "call"
+          }
+        },
+        {
+          "context": "data"
+        }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "chgBufferWriteMapped",
+      "symbol": "chg_buffer_write_mapped",
+      "params": [
+        "f64",
+        "f64",
+        "bytes"
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "chgBufferUnmap",
+      "symbol": "chg_buffer_unmap",
+      "params": [
+        "f64"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgTextureViewFormatPush",
+      "symbol": "chg_texture_view_format_push",
+      "params": [
+        "u32"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgDeviceCreateTexture",
+      "symbol": "chg_device_create_texture",
+      "params": [
+        "f64",
+        "u32",
+        "u32",
+        "u32",
+        "u32",
+        "u32",
+        "u32",
+        "u32",
+        "u32",
+        "string"
+      ],
+      "returns": "f64"
+    },
+    {
+      "name": "chgTextureDestroy",
+      "symbol": "chg_texture_destroy",
+      "params": [
+        "f64"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgTextureCreateView",
+      "symbol": "chg_texture_create_view",
+      "params": [
+        "f64",
+        "u32",
+        "u32",
+        "u32",
+        "u32",
+        "u32",
+        "u32",
+        "u32",
+        "u32",
+        "string"
+      ],
+      "returns": "f64"
+    },
+    {
+      "name": "chgDeviceCreateSampler",
+      "symbol": "chg_device_create_sampler",
+      "params": [
+        "f64",
+        "u32",
+        "u32",
+        "u32",
+        "u32",
+        "u32",
+        "u32",
+        "f64",
+        "f64",
+        "u32",
+        "u32",
+        "string"
+      ],
+      "returns": "f64"
+    },
+    {
+      "name": "chgCopyTexture",
+      "symbol": "chg_copy_texture",
+      "params": [
+        "i32",
+        "f64",
+        "u32",
+        "u32",
+        "u32",
+        "u32",
+        "u32"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgCopyBuffer",
+      "symbol": "chg_copy_buffer",
+      "params": [
+        "i32",
+        "f64",
+        "f64",
+        "u32",
+        "u32"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgCopyExtent",
+      "symbol": "chg_copy_extent",
+      "params": [
+        "u32",
+        "u32",
+        "u32"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgQueueWriteBuffer",
+      "symbol": "chg_queue_write_buffer",
+      "params": [
+        "f64",
+        "f64",
+        "f64",
+        "bytes"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgQueueWriteTexture",
+      "symbol": "chg_queue_write_texture",
+      "params": [
+        "f64",
+        "bytes",
+        "f64",
+        "u32",
+        "u32"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgQueueWriteImage",
+      "symbol": "chg_queue_write_image",
+      "params": [
+        "f64",
+        "f64",
+        "u32",
+        "u32",
+        "bool",
+        "bool"
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "chgSubmitPush",
+      "symbol": "chg_submit_push",
+      "params": [
+        "f64"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgQueueSubmit",
+      "symbol": "chg_queue_submit",
+      "params": [
+        "f64"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgQueueWorkDone",
+      "symbol": "chg_queue_work_done",
+      "params": [
+        "f64"
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "chgDeviceCreateShaderModule",
+      "symbol": "chg_device_create_shader_module",
+      "params": [
+        "f64",
+        "string",
+        "string"
+      ],
+      "returns": "f64"
+    },
+    {
+      "name": "chgShaderCompilationInfo",
+      "symbol": "chg_shader_compilation_info",
+      "params": [
+        "f64",
+        {
+          "callback": {
+            "id": "message",
+            "params": [
+              "i32",
+              "f64",
+              "f64",
+              "f64",
+              "f64",
+              "string",
+              {
+                "context": "message"
+              }
+            ],
+            "returns": "void",
+            "lifetime": "call"
+          }
+        },
+        {
+          "context": "message"
+        }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "chgBglBuffer",
+      "symbol": "chg_bgl_buffer",
+      "params": [
+        "u32",
+        "u32",
+        "u32",
+        "bool",
+        "f64"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgBglSampler",
+      "symbol": "chg_bgl_sampler",
+      "params": [
+        "u32",
+        "u32",
+        "u32"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgBglTexture",
+      "symbol": "chg_bgl_texture",
+      "params": [
+        "u32",
+        "u32",
+        "u32",
+        "u32",
+        "bool"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgBglStorageTexture",
+      "symbol": "chg_bgl_storage_texture",
+      "params": [
+        "u32",
+        "u32",
+        "u32",
+        "u32",
+        "u32"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgDeviceCreateBindGroupLayout",
+      "symbol": "chg_device_create_bind_group_layout",
+      "params": [
+        "f64",
+        "string"
+      ],
+      "returns": "f64"
+    },
+    {
+      "name": "chgPipelineLayoutPush",
+      "symbol": "chg_pipeline_layout_push",
+      "params": [
+        "f64"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgDeviceCreatePipelineLayout",
+      "symbol": "chg_device_create_pipeline_layout",
+      "params": [
+        "f64",
+        "string"
+      ],
+      "returns": "f64"
+    },
+    {
+      "name": "chgConstantPush",
+      "symbol": "chg_constant_push",
+      "params": [
+        "string",
+        "f64"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgDeviceCreateComputePipeline",
+      "symbol": "chg_device_create_compute_pipeline",
+      "params": [
+        "f64",
+        "f64",
+        "f64",
+        "string",
+        "string",
+        "bool"
+      ],
+      "returns": "f64"
+    },
+    {
+      "name": "chgComputePipelineGetBindGroupLayout",
+      "symbol": "chg_compute_pipeline_get_bind_group_layout",
+      "params": [
+        "f64",
+        "u32"
+      ],
+      "returns": "f64"
+    },
+    {
+      "name": "chgBindGroupBuffer",
+      "symbol": "chg_bind_group_buffer",
+      "params": [
+        "u32",
+        "f64",
+        "f64",
+        "f64"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgBindGroupSampler",
+      "symbol": "chg_bind_group_sampler",
+      "params": [
+        "u32",
+        "f64"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgBindGroupTextureView",
+      "symbol": "chg_bind_group_texture_view",
+      "params": [
+        "u32",
+        "f64"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgDeviceCreateBindGroup",
+      "symbol": "chg_device_create_bind_group",
+      "params": [
+        "f64",
+        "f64",
+        "string"
+      ],
+      "returns": "f64"
+    },
+    {
+      "name": "chgDeviceCreateQuerySet",
+      "symbol": "chg_device_create_query_set",
+      "params": [
+        "f64",
+        "u32",
+        "u32",
+        "string"
+      ],
+      "returns": "f64"
+    },
+    {
+      "name": "chgQuerySetDestroy",
+      "symbol": "chg_query_set_destroy",
+      "params": [
+        "f64"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgDeviceCreateCommandEncoder",
+      "symbol": "chg_device_create_command_encoder",
+      "params": [
+        "f64",
+        "string"
+      ],
+      "returns": "f64"
+    },
+    {
+      "name": "chgEncoderBeginComputePass",
+      "symbol": "chg_encoder_begin_compute_pass",
+      "params": [
+        "f64",
+        "string",
+        "f64",
+        "u32",
+        "u32"
+      ],
+      "returns": "f64"
+    },
+    {
+      "name": "chgEncoderCopyBufferToBuffer",
+      "symbol": "chg_encoder_copy_buffer_to_buffer",
+      "params": [
+        "f64",
+        "f64",
+        "f64",
+        "f64",
+        "f64",
+        "f64"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgEncoderCopyBufferToTexture",
+      "symbol": "chg_encoder_copy_buffer_to_texture",
+      "params": [
+        "f64"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgEncoderCopyTextureToBuffer",
+      "symbol": "chg_encoder_copy_texture_to_buffer",
+      "params": [
+        "f64"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgEncoderCopyTextureToTexture",
+      "symbol": "chg_encoder_copy_texture_to_texture",
+      "params": [
+        "f64"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgEncoderClearBuffer",
+      "symbol": "chg_encoder_clear_buffer",
+      "params": [
+        "f64",
+        "f64",
+        "f64",
+        "f64"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgEncoderResolveQuerySet",
+      "symbol": "chg_encoder_resolve_query_set",
+      "params": [
+        "f64",
+        "f64",
+        "u32",
+        "u32",
+        "f64",
+        "f64"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgEncoderFinish",
+      "symbol": "chg_encoder_finish",
+      "params": [
+        "f64",
+        "string"
+      ],
+      "returns": "f64"
+    },
+    {
+      "name": "chgPassSetPipeline",
+      "symbol": "chg_pass_set_pipeline",
+      "params": [
+        "f64",
+        "f64"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgDynamicOffsetPush",
+      "symbol": "chg_dynamic_offset_push",
+      "params": [
+        "u32"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgPassSetBindGroup",
+      "symbol": "chg_pass_set_bind_group",
+      "params": [
+        "f64",
+        "u32",
+        "f64"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgPassDispatch",
+      "symbol": "chg_pass_dispatch",
+      "params": [
+        "f64",
+        "u32",
+        "u32",
+        "u32"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgPassDispatchIndirect",
+      "symbol": "chg_pass_dispatch_indirect",
+      "params": [
+        "f64",
+        "f64",
+        "f64"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgPassEnd",
+      "symbol": "chg_pass_end",
+      "params": [
+        "f64"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgImageDecode",
+      "symbol": "chg_image_decode",
+      "params": [
+        "bytes"
+      ],
+      "returns": "f64"
+    },
+    {
+      "name": "chgImageWidth",
+      "symbol": "chg_image_width",
+      "params": [
+        "f64"
+      ],
+      "returns": "u32"
+    },
+    {
+      "name": "chgImageHeight",
+      "symbol": "chg_image_height",
+      "params": [
+        "f64"
+      ],
+      "returns": "u32"
+    },
+    {
+      "name": "chgImageRead",
+      "symbol": "chg_image_read",
+      "params": [
+        "f64",
+        {
+          "callback": {
+            "id": "data",
+            "params": [
+              "bytes",
+              {
+                "context": "data"
+              }
+            ],
+            "returns": "void",
+            "lifetime": "call"
+          }
+        },
+        {
+          "context": "data"
+        }
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgImageFree",
+      "symbol": "chg_image_free",
+      "params": [
+        "f64"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "chgRelease",
+      "symbol": "chg_release",
+      "params": [
+        "i32",
+        "f64"
+      ],
+      "returns": "void"
+    }
+  ],
+  "libraries": [
+    "./build/libchg.a",
+    "./vendor/libwebp/lib/libwebpdecoder.a",
+    "./vendor/dawn/lib64/libwebgpu_dawn.a"
+  ],
+  "system_libraries": [
+    "stdc++",
+    "m",
+    "dl",
+    "rt",
+    "pthread"
+  ]
+}

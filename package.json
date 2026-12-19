@@ -29,10 +29,19 @@
 			"types": "./dist/report.d.ts",
 			"default": "./dist/report.js"
 		},
+		"./runtime": {
+			"types": "./dist/runtime/index.d.ts",
+			"default": "./dist/runtime/index.js"
+		},
+		"./project": {
+			"types": "./dist/runtime/project.d.ts",
+			"default": "./dist/runtime/project.js"
+		},
 		"./package.json": "./package.json"
 	},
 	"scripts": {
-		"build": "rm -rf dist && bun build ./src/index.ts ./src/report.ts --outdir ./dist --target node --packages external && tsgo -p tsconfig.build.json",
+		"build": "rm -rf dist && bun build ./src/index.ts ./src/report.ts ./src/runtime/index.ts ./src/runtime/project.ts --outdir ./dist --target node --packages external && tsgo -p tsconfig.build.json",
+		"test:native": "bun run --cwd packages/native test:native",
 		"report": "bun run src/reportCli.ts",
 		"report:examples": "bun run example/reports.ts",
 		"link:local": "bun run build && bun link",

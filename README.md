@@ -16,10 +16,18 @@ Scope<$>
   → computePass() / submit()         (execution)
 ```
 
+## Native compute
+
+[`@sandblaster/native`](packages/native/README.md) compiles TypeScript compute
+programs with scriptc and links Dawn. Use `@sandblaster/core/project` at build
+time to select buffer-only passes from a mixed artifact. The separate
+`@sandblaster/core/runtime` entry runs the resulting typed data on a GPUDevice.
+The browser entry and its build do not depend on Dawn or scriptc.
+
 ## Requirements
 
 - A WebGPU runtime (`navigator.gpu`, or any object satisfying `GPUDevice`).
-- `arktype` 2.2.3.
+- `arktype` 3.0.11.
 - `@schema-pop/schema`, `@schema-pop/core`, `@schema-pop/exporter` — these carry
   the WGSL vocabulary, the schema analyzer and the WGSL exporter.
 - Bun for the test and build scripts.
