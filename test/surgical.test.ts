@@ -132,6 +132,34 @@ describe("Sandblaster surgical scopes", () => {
 		expect(manifest.bindings.find((b) => b.name === "arena")!.resourceType).toBe("_buffer_1");
 	});
 
+	test("names a buffer by the alias engine.type was given when a structural twin shares its Type", () => {
+		// ArkType 3 returns the same Type instance for structurally equal aliases.
+		const $ = scope({
+			...wgsl.import(),
+			FilmTri: { a: "u32", b: "u32", c: "u32", pad: "u32" },
+			TargetTri: { a: "u32", b: "u32", c: "u32", pad: "u32" },
+		});
+		const engine = Sandblaster.create($);
+		const film = engine.buffer(engine.type("FilmTri"));
+		const target = engine.buffer(engine.type("TargetTri"));
+		const compute = engine.compute({
+			label: "twins",
+			resources: { tris: target },
+			compute: { workgroupSize: 1, code: "" },
+		});
+		const filmOnly = engine.compute({
+			label: "film",
+			resources: { film },
+			compute: { workgroupSize: 1, code: "" },
+		});
+
+		engine.link();
+		expect(compute.manifest.bindings[0]!.resourceType).toBe("TargetTri");
+		expect(compute.source).toContain("struct TargetTri");
+		expect(compute.source).toContain("var<storage, read_write> tris: TargetTri;");
+		expect(filmOnly.manifest.bindings[0]!.resourceType).toBe("FilmTri");
+	});
+
 	test("links an anonymous struct buffer and preserves named references via the closure", () => {
 		const $ = scope({
 			...wgsl.import(),

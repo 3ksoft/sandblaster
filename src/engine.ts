@@ -142,6 +142,12 @@ export class Sandblaster<$ extends object = object> {
 	private readonly computePrograms: ComputeHandleImpl<any, any>[] = [];
 	private readonly renderPrograms: RenderHandleImpl<any, any, any, any, any>[] = [];
 	private readonly aliases;
+	/**
+	 * The alias name each `engine.type("Name")` result was asked for. ArkType 3
+	 * returns one Type instance for structurally equal aliases (`TargetTri` and
+	 * `FilmTri` with the same fields), so the instance alone cannot name a buffer.
+	 */
+	private readonly requestedTypeNames = new WeakMap<object, string>();
 	private gpuDevice: GPUDevice | undefined;
 	private canvasFormatValue: GPUTextureFormat | undefined;
 	private emptyBindGroupLayout: GPUBindGroupLayout | undefined;
@@ -170,7 +176,19 @@ export class Sandblaster<$ extends object = object> {
 				`engine.${member}() is unavailable: this engine was created from a linked artifact and owns no ArkType scope.`,
 			);
 		};
-		this.type = (scope?.type ?? unavailable("type")) as Scope<$>["type"];
+		this.type = (
+			scope
+				? new Proxy(scope.type, {
+						apply: (target, thisArg, args) => {
+							const result = Reflect.apply(target as never, thisArg, args);
+							if (typeof args[0] === "string" && result && typeof result === "function") {
+								this.requestedTypeNames.set(result, args[0]);
+							}
+							return result;
+						},
+					})
+				: unavailable("type")
+		) as Scope<$>["type"];
 		this.define = (scope?.define ?? unavailable("define")) as Scope<$>["define"];
 		this.aliases = scope ? buildTypeAliasIndex(scope) : undefined;
 	}
@@ -463,6 +481,10 @@ export class Sandblaster<$ extends object = object> {
 	 */
 	private nameForBuffer(id: number, type: ArkType<$>): string {
 		if (!this.aliases) return `_buffer_${id}`;
+		const requested = this.requestedTypeNames.get(type as object);
+		if (requested && this.aliases.byIdentity.get(type as object)?.includes(requested)) {
+			return requested;
+		}
 		try {
 			return resolveNamedType(type, this.aliases);
 		} catch {
