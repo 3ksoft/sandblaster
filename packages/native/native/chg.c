@@ -191,7 +191,8 @@ static void on_adapter(WGPURequestAdapterStatus status, WGPUAdapter adapter, WGP
 }
 
 // powerPreference: 0 undefined, 1 low-power, 2 high-performance.
-// backend: WGPUBackendType (0 = let Dawn choose).
+// Linux defaults to Vulkan. Dawn can otherwise select its Null testing backend
+// when the Vulkan loader is missing, leaving compute output unwritten.
 double chg_request_adapter(uint32_t power_preference, uint32_t backend, uint8_t force_fallback) {
   g_last_error[0] = 0;
   if (!ensure_instance()) {
@@ -201,6 +202,9 @@ double chg_request_adapter(uint32_t power_preference, uint32_t backend, uint8_t 
   WGPURequestAdapterOptions options = WGPU_REQUEST_ADAPTER_OPTIONS_INIT;
   options.powerPreference = (WGPUPowerPreference)power_preference;
   options.backendType = (WGPUBackendType)backend;
+#ifdef __linux__
+  if (backend == 0) options.backendType = WGPUBackendType_Vulkan;
+#endif
   options.forceFallbackAdapter = force_fallback ? 1 : 0;
   WGPURequestAdapterCallbackInfo info = WGPU_REQUEST_ADAPTER_CALLBACK_INFO_INIT;
   info.mode = WGPUCallbackMode_WaitAnyOnly;

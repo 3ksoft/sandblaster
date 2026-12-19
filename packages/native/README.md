@@ -49,6 +49,31 @@ CLOUD_ARTIFACT="$HOME/Projects/games/cloud-compute/packages/game/public/game.art
   nix shell nixpkgs#clang nixpkgs#binutils -c bun run --cwd packages/native test:runtime
 ```
 
+## Terminal rendering demo
+
+From the repository root on NixOS, after installing the native dependencies:
+
+```sh
+env -u NO_COLOR COLORTERM=truecolor nix shell nixpkgs#clang nixpkgs#binutils nixpkgs#cmake nixpkgs#ninja -c \
+  bun run --cwd packages/native demo:terminal
+```
+
+The demo builds `packages/native/build/terminal`, a native executable you can
+rerun directly. **Space** pauses or resumes the animation and **Q** quits.
+The linked WGSL compute pass draws an animated “Powered by Sandblaster”
+logo into a GPU buffer at terminal resolution, capped at 320×180.
+[TUI SDK](https://github.com/vercel-labs/tui)
+displays the readback as colored half blocks, with two pixels per cell. The
+demo targets 30 FPS and updates its viewport when the terminal resizes.
+Use 80×24 or larger for the stacked logo. Short panels such as 115×13
+show the emblem and title side by side.
+
+For a game splash, include [sandblaster.wgsl](../../example/sandblaster.wgsl)
+in a fragment or compute shader. Call `sandblasterSplash(uv, aspect, seconds)`
+with normalized top-left UVs and the display width divided by its height.
+The six-second loop returns display RGB for an unorm target. Use 3 seconds
+for the static logo or stop after one cycle for a startup screen.
+
 ## Consume a game artifact
 
 After `bun link`, run the following in a separate native project directory.
