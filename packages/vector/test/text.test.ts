@@ -40,6 +40,20 @@ test("word wrap, empty lines and soft boundary affinity", () => {
 	expect(engine.hitTest(run,0,500)).toEqual({offset:7,line:3});
 });
 
+test("spaces at a soft wrap do not widen the line, typed trailing spaces do", () => {
+	const word = engine.measure("To",12).width, space = engine.measure(" ",12).width;
+	const run = engine.layout("To  To ",12,word+2.5*space);
+	expect(run.lines.map(l => [l.start,l.end])).toEqual([[0,4],[4,7]]);
+	expect(run.lines[0]!.width).toBeCloseTo(word);
+	expect(run.lines[1]!.width).toBeCloseTo(word+space);
+});
+
+test("text fits a box of its own width despite rounding", () => {
+	const width = engine.measure("Apply",12).width;
+	for (let inset=0.1; inset<50; inset+=0.7)
+		expect(engine.layout("Apply",12,width+inset+inset-inset-inset).lines).toHaveLength(1);
+});
+
 test("caret never splits a decomposed Polish character", () => {
 	const run = engine.layout("z\u0301A",16);
 	expect(run.items[0]!.id).toBe(font.cmap["ź"]!);

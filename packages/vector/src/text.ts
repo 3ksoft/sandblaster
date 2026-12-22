@@ -57,6 +57,9 @@ export class TextEngine {
 		if (!(size > 0 && Number.isFinite(size) && maxWidth >= 0)) throw Error("Invalid text dimensions");
 		const font = this.font;
 		const lineHeight = (font.ascent-font.descent+font.lineGap)*size;
+		// A box fitted to this text can lose a few bits while adding and removing
+		// padding. That must not push the last glyph onto a new line.
+		const edge = maxWidth+size*1e-6;
 		const lines: Line[] = [];
 		const items: Positioned[] = [];
 		let width = 0, base = 0;
@@ -73,8 +76,8 @@ export class TextEngine {
 					const x = pen + adjust;
 					// A separator that would overflow belongs to the previous
 					// line. Preserve its source offset without a leading blank.
-					const advance = c.char === " " && x+c.advance*size > maxWidth ? 0 : c.advance*size;
-					if (row.length && x+advance > maxWidth) {
+					const advance = c.char === " " && x+c.advance*size > edge ? 0 : c.advance*size;
+					if (row.length && x+advance > edge) {
 						if (lastSpace > first) row.length = lastSpace-first;
 						break;
 					}
@@ -86,11 +89,14 @@ export class TextEngine {
 				// Recompute after wrapping so no pair adjustment crosses a line break.
 				for (let i=1; i<row.length; i++) row[i-1]!.advance = row[i]!.x-row[i-1]!.x;
 				const last = row.at(-1);
-				const span = last ? last.x+last.advance : 0;
+				first += row.length;
+				// Spaces at a soft wrap hang past the line and do not count, as in CSS.
+				// At the end of a paragraph they do, so a caret can follow typed spaces.
+				const visible = first < chars.length ? row.findLast(c => c.char !== " ") : last;
+				const span = visible ? visible.x+visible.advance : 0;
 				lines.push({ start,end:last?.end ?? start,width:span,items:row });
 				for (const c of row) items.push(c);
 				width = Math.max(width,span);
-				first += row.length;
 			} while (first < chars.length);
 			base += paragraph.length+1;
 		}
