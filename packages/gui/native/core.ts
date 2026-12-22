@@ -73,6 +73,13 @@ for (const width of [320, 400, 760.5]) {
 	pointer("down", "number", 0.2);
 	pointer("up", "number", 0.2);
 	for (const key of ["5", "Tab"]) press(key);
+	pointer("down", "solver");
+	pointer("up", "solver");
+	for (const key of ["ArrowDown", "Enter", "Enter"]) press(key);
+	pointer("move", "Euler");
+	// This press only closes the list.
+	pointer("down", "theme");
+	pointer("up", "theme");
 }
 
 const list = new Ui({ view: () => List(), styles, text });

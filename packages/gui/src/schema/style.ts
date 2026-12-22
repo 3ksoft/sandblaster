@@ -51,6 +51,7 @@ export const $style = scope({
 		"font?": "Index",
 		"fontSize?": "number > 0",
 		"textAlign?": "'left' | 'center' | 'right'",
+		"nowrap?": "boolean",
 	},
 
 	// One layer as written. It keeps untouched padding sides (null) and theme colors open.

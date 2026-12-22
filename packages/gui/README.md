@@ -45,6 +45,7 @@ changes made elsewhere call `ui.update()`. `ui.dirty` says that a new frame is d
 | `autofocus` | Takes focus when added to the view |
 | `disabled` | No press, drag or focus, and the `disabled:` classes |
 | `key` | Identity among siblings, for items that can be reordered |
+| `popup` | Function returning elements that a press opens above everything, see [below](#popups) |
 | `value`, `placeholder`, `onChange`, `onCommit` | Text field, see [below](#text-fields) |
 
 `div`, `span` and `button` behave alike for now. An element holds either text or other
@@ -56,6 +57,31 @@ its `key`. A condition that shows or hides an element does not move its siblings
 during a press only to the pressed ones. `focus:` applies to the focused element alone; nothing
 marks focus by default, so give controls something like `focus:ring-2 ring-primary`. There is
 one pointer.
+
+### Popups
+
+```tsx
+<button class="w-32 h-7 px-2" popup={() => <div class="flex-col top-1 max-h-48 bg-surface overflow-scroll">
+    {options.map(name => <button key={name} class="shrink-0 h-7 px-2 focus:bg-accent"
+        autofocus={name === state.solver} onPress={() => { state.solver = name; }}>{name}</button>)}
+</div>}>{state.solver}</button>
+```
+
+A press on an element with `popup`, or Enter on it, opens the elements that the function returns.
+The engine remembers what is open, so the application needs no state for it. The example panel
+has a complete [Select](examples/panel.tsx).
+
+- **Place:** under the opener and at least as wide, unless a class gives the width. Nothing
+  around the opener clips it. Without room below it opens upwards, and when neither side has
+  enough, it shrinks to the larger one, so a long list needs `overflow-scroll`. `top-*` sets
+  the distance from the opener.
+- **Input:** an open popup takes all input, also over a game, except that gamepads stay with the
+  game. Focus moves inside of it with the keys and with the pointer. It starts at the element with
+  `autofocus`, or else at the first one.
+- **Closing:** a press on something with `onPress` in the popup, a press outside, or Escape. The
+  press outside does nothing else. Fields and sliders inside keep the popup open.
+
+One popup can be open at a time, so a popup cannot open another one.
 
 ### Text fields
 
@@ -93,8 +119,8 @@ The `input` option says what a `Ui` takes from the game under it
 
 | `input` | Pointer | Keyboard and gamepad |
 |---|---|---|
-| `"modal"` (default) | All | All. Focus stops at text fields, `onPress`, `onKey`, and `onDrag` together with `onNav` |
-| `"overlay"` | Over what it paints and during its own press | Keys only while a text field or an element with `onKey` has focus |
+| `"modal"` (default) | All | All. Focus stops at text fields, `onPress`, `popup`, `onKey`, and `onDrag` together with `onNav` |
+| `"overlay"` | Over what it paints, during its own press, and all while a popup is open | Keys only while a popup is open or a text field or an element with `onKey` has focus |
 | `"passive"` | None | None |
 
 ```ts
@@ -167,7 +193,7 @@ nix shell nixpkgs#clang nixpkgs#binutils -c bun run native
 ```
 
 This compiles the demo views, `Ui`, layout, text layout and paint with scriptc, sends
-them pointer, wheel and key events, and compares 159 display lists with Bun's, byte for
+them pointer, wheel and key events, and compares 183 display lists with Bun's, byte for
 byte. It needs the dependencies of `packages/native`, but no GPU or window. Code
 that [native/core.ts](native/core.ts) reaches must not import ArkType or the style
 compiler at run time. Compiled styles are read from our own build output and are
@@ -197,17 +223,18 @@ intact corners and approximates intersections of multiple rounded edges.
 The root defaults to the viewport. Rows default to stretch across the cross
 axis, shrink 1 and grow 0. Explicit fit sizes use intrinsic measurements.
 Widths resolve before measuring wrapped heights. Absolute children use the
-parent content area and take no space in flow. Use `shrink-0` for fixed items
+parent content area and take no space in flow. The `popup` of a node is laid out next to
+its box and comes after the whole tree in the result. Use `shrink-0` for fixed items
 in a scrollable list. Scroll input and painting clipped glyphs remain separate
 from computing geometry. No wrapping of flex items, margins, grid or baseline alignment.
 
 Run `bun run compare` here to check the panel against independent HTML/CSS
 in Chromium via `tools/frames.ts`. The page has the same elements in the same order
-as [panel.tsx](examples/panel.tsx). It checks the bounds of all of them within
-0.25 logical pixels and compares line starts in a separate wrapping fixture at
-400 and 760 px wide, DPR 1 and 2. Painted text lines, including a centered
-paragraph, must start within 0.25 px of the browser's and sit within 1 px
-vertically, since Chrome rounds font metrics to whole pixels. Captures and
+as [panel.tsx](examples/panel.tsx), with the list of the select open and placed by CSS anchor
+positioning. It checks the bounds of all of them within 0.25 logical pixels and compares
+line starts in a separate wrapping fixture at 400 and 760 px wide, DPR 1 and 2. Painted
+text lines, including a centered paragraph, must start within 0.25 px of the browser's and
+sit within 1 px vertically, since Chrome rounds font metrics to whole pixels. Captures and
 measurements go to `dist/reference-*`. This check does not compare rendered pixels.
 
 ## Paint
@@ -277,7 +304,7 @@ pixels per rem. Supported utilities include flex direction, grow and shrink,
 items, justify, hidden, relative and absolute positioning, edge offsets, inset,
 padding, gap, width, height, size, min/max dimensions, overflow, background,
 border color and width, rings, rounded corners, opacity, text color, size and alignment,
-normal and bold weight and italic. See [utilities.ts](src/compiler/utilities.ts)
+`whitespace-nowrap`, normal and bold weight and italic. See [utilities.ts](src/compiler/utilities.ts)
 for exact spellings. Later classes override earlier fields in the same layer.
 Layers apply in order from base through hover, focus, active and disabled.
 Unknown classes, stacked variants, arbitrary values and breakpoints fail the build.

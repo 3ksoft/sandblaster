@@ -47,6 +47,10 @@ Desktop toolkits assume the UI owns the keyboard and focus moves with Tab only.
   an overlay Enter, Escape or a press elsewhere gives the keyboard back.
 - A field commits its text on Enter and when focus leaves, whatever moves it, and Escape drops the
   text. A field that the application disables or removes during editing drops it as well.
+- An open popup, such as the list of a select, takes the pointer and the keyboard under every
+  policy until it closes. Otherwise Escape would pause the game instead of closing the list, and a
+  press beside the list would shoot. That press only closes the popup. Gamepads stay with the game
+  in an overlay, as always.
 - In a modal root focus also stops at elements with `onPress` and at sliders (`onDrag` with
   `onNav`). A press moves focus there. A press beside them ends typing but keeps the selection of
   a menu.

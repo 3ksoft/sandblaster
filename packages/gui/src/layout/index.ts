@@ -1,4 +1,6 @@
-import type { Clip, CompiledLayout, LayoutBox, LayoutOptions, Rect, Size, Style } from "../schema/index.js";
+import type {
+	Clip, CompiledLayout, LayoutBox, LayoutNode, LayoutOptions, Rect, Size, Style,
+} from "../schema/index.js";
 import { resolveStyle } from "../style/resolve.js";
 
 export type MeasureText = (text: string, size: number, maxWidth: number, font: number) => Size;
@@ -79,29 +81,49 @@ function distribute(styles: Style[], bases: number[], sizes: number[], available
 	}
 }
 
-// Resolve horizontal constraints first so wrapped text contributes its final
-// height to every ancestor. All temporary coordinates are parent-local.
+// Boxes in paint order. A popup comes after the whole tree that opens it.
 export function computeLayout(tree: CompiledLayout, viewport: Size, text: MeasureText,
 	options: LayoutOptions = {}): LayoutBox[] {
-	const items = new Map(tree.nodes.map(node => {
-		const style = resolveStyle(tree.compiled, node.style, options.states?.[node.id], options.theme);
+	const nodes = new Map(tree.nodes.map(node => [node.id,node]));
+	const result = layoutTree(tree,nodes,tree.root,null,viewport,text,options);
+	for (let i = 0; i < result.length; i++) {
+		const { id,rect } = result[i]!;
+		const popup = nodes.get(id)!.popup;
+		if (popup === undefined) continue;
+		for (const box of layoutTree(tree,nodes,popup,rect,viewport,text,options)) result.push(box);
+	}
+	return result;
+}
+
+// Resolve horizontal constraints first so wrapped text contributes its final
+// height to every ancestor. All temporary coordinates are parent-local.
+// The root fills the viewport, or as a popup stands next to the box that opened it.
+function layoutTree(tree: CompiledLayout, nodes: Map<number, LayoutNode>, rootId: number, opener: Rect | null,
+	viewport: Size, text: MeasureText, options: LayoutOptions): LayoutBox[] {
+	const create = (id: number) => {
+		const node = nodes.get(id)!;
+		const style = resolveStyle(tree.compiled, node.style, options.states?.[id], options.theme);
 		if (node.place) Object.assign(style, node.place);
-		return [node.id, {
+		return {
 			node, style, basis:0, rect: { x:0, y:0, width:0, height:0 },
 			content: { width:0, height:0 }, measured: { width:0, height:0 },
 			main: style.direction === "column" ? "height" as const : "width" as const,
-		}];
-	}));
-	type Item = NonNullable<ReturnType<typeof items.get>>;
-	const root = items.get(tree.root)!;
+		};
+	};
+	type Item = ReturnType<typeof create>;
+	const root = create(rootId);
 	if (root.style.display === "none") return [];
+	// The top of a popup is its distance from the opener. It keeps as much from the window edge.
+	const gap = root.style.top ?? 0;
+	const above = opener ? opener.y-2*gap : 0;
+	const below = opener ? viewport.height-opener.y-opener.height-2*gap : 0;
 	const children = new Map<Item, Item[]>();
 	const flow = new Map<Item, Item[]>();
 	const order: Item[] = [];
 	function visit(item: Item) {
 		order.push(item);
 		const ids = item.node.kind === "box" ? item.node.children : [];
-		const list = ids.map(id => items.get(id)!).filter(c => c.style.display !== "none");
+		const list = ids.map(create).filter(c => c.style.display !== "none");
 		children.set(item,list);
 		flow.set(item,list.filter(c => c.style.position !== "absolute"));
 		for (const child of list) visit(child);
@@ -117,7 +139,7 @@ export function computeLayout(tree: CompiledLayout, viewport: Size, text: Measur
 			const list = flow.get(item)!;
 			let natural = 0;
 			if (node.kind === "text") {
-				const width = axis === "width" ? Infinity : Math.max(0,rect.width-paddingWidth(s));
+				const width = axis === "width" || s.nowrap ? Infinity : Math.max(0,rect.width-paddingWidth(s));
 				item.measured = text(node.text,s.fontSize ?? 16,width,s.font ?? tree.compiled.faces.regular);
 				natural = item.measured[axis];
 			} else if (node.kind === "field") {
@@ -133,8 +155,17 @@ export function computeLayout(tree: CompiledLayout, viewport: Size, text: Measur
 			item.basis = typeof value === "number" ? value : natural+padding(s);
 			rect[axis] = limit(s,axis,item.basis);
 		}
-		if (root.style[axis] === undefined || root.style[axis] === "full")
-			root.rect[axis] = limit(root.style,axis,viewport[axis]);
+		const given = root.style[axis];
+		if (!opener) {
+			if (given === undefined || given === "full") root.rect[axis] = limit(root.style,axis,viewport[axis]);
+		} else if (axis === "height") {
+			root.rect.height = Math.min(root.rect.height,Math.max(0,above,below));
+		} else {
+			// As wide as the opener, or wider when the content needs it.
+			const wide = given === "full" ? opener.width
+				: given === undefined ? Math.max(opener.width,root.rect.width) : root.rect.width;
+			root.rect.width = Math.min(limit(root.style,axis,wide),viewport.width);
+		}
 
 		for (const item of order) {
 			const { style:s,rect } = item;
@@ -215,7 +246,11 @@ export function computeLayout(tree: CompiledLayout, viewport: Size, text: Measur
 		result.push({ id:node.id, rect, clip, contentClip, contentSize:content, scroll });
 		for (const c of list) place(c,rect.x-scroll.x,rect.y-scroll.y,contentClip);
 	}
-	place(root,0,0,{ rect:{ x:0,y:0,...viewport }, radii:[0,0,0,0] });
+	const { width,height } = root.rect;
+	const up = height > below && above > below;
+	const x = opener ? clamp(opener.x,0,viewport.width-width) : 0;
+	const y = opener ? (up ? opener.y-gap-height : opener.y+opener.height+gap) : 0;
+	place(root,x,y,{ rect:{ x:0,y:0,...viewport }, radii:[0,0,0,0] });
 	return result;
 }
 

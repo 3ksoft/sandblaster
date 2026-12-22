@@ -36,6 +36,12 @@ export interface Props {
 	onChange?: ((text: string) => void) | undefined;
 	/** Called with an edited text on Enter and when focus leaves. Then the field shows `value`. */
 	onCommit?: ((text: string) => void) | undefined;
+	/**
+	 * A press opens these elements next to this one and above everything else, like the list of a
+	 * select. They take all input until a press on something with `onPress` in them, a press
+	 * outside or Escape closes them. A popup cannot open another one.
+	 */
+	popup?: (() => Element) | undefined;
 	children?: Child;
 }
 

@@ -14,7 +14,7 @@ export function createTreeBuilder({ classes, compiled }: StyleSheet) {
 	let root: Slot | undefined;
 	let nextId = 0;
 
-	return function build(view: Element): ViewTree {
+	return function build(view: Element, opened: number | null = null): ViewTree {
 		const nodes = new Map<number, ViewNode>();
 
 		function add(element: Element, old: Slot | undefined, parent: number | null): Slot {
@@ -44,7 +44,12 @@ export function createTreeBuilder({ classes, compiled }: StyleSheet) {
 			if (text !== null && ids.length) throw new Error(`Put the text "${text}" in an element of its own`);
 			if (value !== undefined && (text !== null || ids.length)) throw new Error(`The field "${value}" cannot have children`);
 
-			const base = { id: slot.id, style, ...(place && { place }) };
+			// The popup has no parent, so that nothing in it reaches the elements around the opener.
+			const { popup, disabled } = element.props;
+			const menu = popup && !disabled && slot.id === opened ? add(popup(), old?.children.get("popup"), null) : undefined;
+			if (menu) slot.children.set("popup", menu);
+
+			const base = { id: slot.id, style, ...(place && { place }), ...(menu && { popup: menu.id }) };
 			const node: LayoutNode = value !== undefined
 				? { ...base, kind: "field", text: value, placeholder }
 				: text === null

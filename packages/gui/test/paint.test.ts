@@ -68,6 +68,24 @@ test("text placement follows flex alignment, text alignment and the padding box"
 	expect(origins("justify-end","ab|c")).toEqual([[0,9],[12,9],[0,21]]);
 });
 
+test("text with whitespace-nowrap stays in one line, clipped by its own box", () => {
+	const wrapping: LayoutText = (source,size,max) =>
+		text(source.replaceAll(" ",source.length*size > max ? "|" : " "),size,max,0);
+	function lines(style: string) {
+		const compiled = compileStyles(["items-center w-10 h-6","text-xs "+style]);
+		const tree = CompiledLayout.assert({ root:0,compiled,nodes:[
+			{ id:0,style:compiled.indices[0],kind:"box",children:[1] },
+			{ id:1,style:compiled.indices[1],kind:"text",text:"ab cd" },
+		] });
+		const boxes = computeLayout(tree,{ width:200,height:100 },wrapping);
+		const run = paint(tree,boxes,wrapping).at(-1);
+		if (run?.kind !== "text") throw Error("Expected text");
+		return { rect:boxes[1]!.rect, clip:run.clip.rect.width, rows:new Set(run.glyphs.map(g => g.y)).size };
+	}
+	expect(lines("")).toMatchObject({ rect:{ width:40,height:24 }, clip:200, rows:2 });
+	expect(lines("whitespace-nowrap overflow-hidden")).toMatchObject({ rect:{ width:40,height:12 }, clip:40, rows:1 });
+});
+
 test("opacity multiplies through descendants and drops invisible commands", () => {
 	const list = commands(["opacity-50 bg-white","opacity-50 text-white","opacity-0 bg-white","bg-white","size-4","size-4"],
 		[[1,2,4,5],"a",[3],[],{ image:3 },{ slot:1 }]);

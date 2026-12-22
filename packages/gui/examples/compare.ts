@@ -78,8 +78,13 @@ function paintedLines(list: DisplayList) {
 
 try {
 	for (const [width,height] of [[400,400],[760,500]] as const) {
-		const state = initialState();
+		// The longest option must fit in the select.
+		const state = { ...initialState(), solver:"Runge-Kutta 4" };
 		const ui = new Ui({ view:() => Panel({ state }), styles, text:layoutText });
+		ui.frame({ width,height });
+		// The reference shows the open list and places it with CSS anchor positioning.
+		const { x,y } = ui.boxes.find(box => ui.element(box.id)!.key === "solver")!.rect;
+		for (const action of ["down","up"] as const) ui.pointer(action,{ x:x+5,y:y+5 });
 		const commands = ui.frame({ width,height });
 		for (const scale of [1,2]) {
 			const out = dir + "/../dist/reference-" + width + "-" + scale;

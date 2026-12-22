@@ -103,6 +103,42 @@ test("overflow clips inside the border with a reduced radius, also at fractional
 	expect(pill[1]!.contentClip.radii).toEqual([19,19,19,19]);
 });
 
+test("a popup stands next to its opener, above everything and inside the window", () => {
+	const compiled = compileStyles(["flex-col","shrink-0","shrink-0 w-10 h-4","shrink-0 grow","shrink-0 h-5"]);
+	function popup(style: string, top: number, rows: number, across = 0) {
+		const list = compileStyles([style]);
+		const styles = { ...compiled, styles:[...compiled.styles,...list.styles], indices:[...compiled.indices,compiled.styles.length] };
+		const ids = Array.from({ length:rows },(_,i) => 10+i);
+		const tree = CompiledLayout.assert({ root:0,compiled:styles,nodes:[
+			{ id:0,style:compiled.indices[0],kind:"box",children:[1,2,4],place:{ left:0 } },
+			{ id:1,style:compiled.indices[1],kind:"box",children:[],place:{ height:top } },
+			{ id:2,style:compiled.indices[2],kind:"box",children:[],popup:3,place:{ left:across } },
+			{ id:3,style:compiled.styles.length,kind:"box",children:ids },
+			{ id:4,style:compiled.indices[3],kind:"box",children:[] },
+			...ids.map(id => ({ id,style:compiled.indices[4],kind:"box",children:[],place:{ width:60 } })),
+		] });
+		const boxes = LayoutBox.array().assert(computeLayout(tree,{ width:200,height:100 },measure));
+		expect(boxes.map(b => b.id)).toEqual([0,1,2,4,3,...ids]);
+		// Nothing around the opener clips the popup.
+		const box = boxes[4]!;
+		expect(box.clip.rect).toEqual({ x:0,y:0,width:200,height:100 });
+		return [box.rect.x,box.rect.y,box.rect.width,box.rect.height];
+	}
+	expect(popup("flex-col",10,2)).toEqual([0,26,60,40]);
+	expect(popup("flex-col top-1",10,2)).toEqual([0,30,60,40]);
+	expect(popup("flex-col w-full",10,2)).toEqual([0,26,40,40]);
+	expect(popup("flex-col w-20",10,2)).toEqual([0,26,80,40]);
+	expect(popup("flex-col h-4",10,0)).toEqual([0,26,40,16]);
+	// At the bottom it opens upwards.
+	expect(popup("flex-col top-1",60,2)).toEqual([0,16,60,40]);
+	// Without room on either side it takes the larger one.
+	expect(popup("flex-col top-1",50,9)).toEqual([0,4,60,42]);
+	expect(popup("flex-col top-1",30,9)).toEqual([0,50,60,46]);
+	expect(popup("flex-col top-1 max-h-6",30,9)).toEqual([0,50,60,24]);
+	// At the right edge it moves to the left.
+	expect(popup("flex-col",10,2,150)).toEqual([140,26,60,40]);
+});
+
 test("state overrides use stable IDs even when two nodes share the same style", () => {
 	const boxes = layout(["","w-8 hover:w-12","w-8 hover:w-12"],[[1,2],[],[]],{ states:{ 2:{ hover:true } } });
 	expect(boxes.map(b => b.rect.width)).toEqual([200,32,48]);

@@ -135,7 +135,7 @@ export function paint(tree: CompiledLayout, boxes: readonly LayoutBox[], text: L
 			if (!(textColor & 255)) continue;
 			const size = s.fontSize ?? 16;
 			const font = s.font ?? tree.compiled.faces.regular;
-			const run = text(node.text,size,area.width,font);
+			const run = text(node.text,size,s.nowrap ? Infinity : area.width,font);
 			const scrolled = { ...area, x:area.x-box.scroll.x, y:area.y-box.scroll.y };
 			const { glyphs,bounds } = placeText(node.text,run,scrolled,s);
 			// Overhangs and stacked accents may leave the line boxes a little.

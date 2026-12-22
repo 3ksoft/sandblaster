@@ -54,7 +54,7 @@ function overshoot(start: number, size: number, viewStart: number, viewSize: num
 // the text being edited, by element ID. All positions are in logical pixels. The input methods
 // return whether the UI took the event. The game must ignore the ones it took.
 export class Ui {
-	private build: (view: Element) => ViewTree;
+	private build: (view: Element, opened: number | null) => ViewTree;
 	private tree: ViewTree;
 	private policy: InputPolicy;
 	private options: LayoutOptions = {};
@@ -76,6 +76,10 @@ export class Ui {
 	private edit: Edit | null = null;
 	// Where the pointer began to select, and whether the click that gave focus still selects all.
 	private selecting: { from: number; all: boolean } | null = null;
+	// The element whose popup is open.
+	private opened: number | null = null;
+	// A press that closes a popup does nothing else, and the game does not see its release.
+	private dismissing = false;
 	private scroll = new Map<number, Point>();
 
 	constructor(private config: UiOptions) {
@@ -115,13 +119,15 @@ export class Ui {
 		this.refresh();
 		if (action === "cancel") {
 			this.outside = false;
+			this.dismissing = false;
 			this.pointerAt = null;
 			if (this.pressed !== null) this.release();
 			if (this.hover([])) this.update();
 			return false;
 		}
 
-		const taken = this.pressed !== null || this.covers(point);
+		const taken = this.pressed !== null || this.dismissing || this.covers(point);
+		if (action === "up") this.dismissing = false;
 		if (action === "down") this.outside = !taken;
 		if (this.outside) {
 			if (action === "down") this.focus(null);
@@ -133,6 +139,16 @@ export class Ui {
 
 		this.pointerAt = point;
 		const path = this.path(point);
+		if (action === "down" && this.opened !== null && !path.length) {
+			this.dismissing = true;
+			this.close();
+			return true;
+		}
+		// In a popup focus follows the pointer, as in a menu, but does not leave a text field.
+		if (action === "move" && this.opened !== null && this.pressed === null) {
+			const target = path.find(id => this.focusable(id));
+			if (target !== undefined && !(this.focused !== null && this.typing(this.focused))) this.focus(target);
+		}
 		if (action === "down") {
 			if (this.pressed !== null) this.release();
 			const target = path.find(id => this.pressable(id));
@@ -152,17 +168,14 @@ export class Ui {
 		}
 		if (this.pressed !== null) {
 			const id = this.pressed;
-			const { onPress, onDrag, disabled } = this.props(id);
+			const { onPress, onDrag, popup, disabled } = this.props(id);
 			this.select(point);
 			if (action === "up") this.release();
 			if (onDrag && !disabled) {
 				onDrag(this.dragPoint(id, point));
 				this.update();
 			}
-			if (onPress && !disabled && action === "up" && path.includes(id)) {
-				onPress();
-				this.update();
-			}
+			if ((onPress || popup) && !disabled && action === "up" && path.includes(id)) this.press(id);
 		}
 		if (this.hover(path)) this.update();
 		return taken;
@@ -194,7 +207,10 @@ export class Ui {
 			}
 			if (this.edit && this.type(key, this.edit)) return true;
 		}
-		const shortcut = hasModifier(key) ? undefined : this.config.shortcuts?.[key.code];
+		const nav = navOf(key);
+		// An open popup navigates first: Escape closes it even when it is also a shortcut.
+		const plain = !hasModifier(key) && (this.opened === null || nav === null);
+		const shortcut = plain ? this.config.shortcuts?.[key.code] : undefined;
 		if (shortcut) {
 			if (!key.repeat) {
 				shortcut();
@@ -202,8 +218,7 @@ export class Ui {
 			}
 			return true;
 		}
-		const taken = this.policy === "modal" || this.focused !== null;
-		const nav = navOf(key);
+		const taken = this.modal || this.focused !== null;
 		if (taken && nav !== null && !(nav === "confirm" && key.repeat)) this.navigate(nav, 0);
 		return taken;
 	}
@@ -225,7 +240,7 @@ export class Ui {
 			if (changed) this.props(this.focused!).onChange?.(edit.base);
 			this.edit = null;
 			this.update();
-			if (this.policy !== "overlay") return changed;
+			if (this.modal) return changed;
 			this.focus(null);
 			return true;
 		}
@@ -286,21 +301,56 @@ export class Ui {
 		this.update();
 	}
 
+	// What a click and "confirm" do. A press inside a popup has chosen something, so it closes.
+	private press(id: number) {
+		const { onPress, popup } = this.props(id);
+		const inside = this.opened !== null;
+		onPress?.();
+		if (inside) this.close();
+		else if (popup) this.opened = id;
+		this.update();
+	}
+
+	private close() {
+		const opener = this.opened;
+		this.opened = null;
+		this.focus(opener !== null && this.focusable(opener) ? opener : null);
+		this.update();
+	}
+
+	// An open popup takes all input under every policy.
+	private get modal() { return this.policy === "modal" || this.opened !== null; }
+
+	// The root of what reacts to input: the open popup or the whole tree.
+	private get top(): number {
+		const { layout, nodes } = this.tree;
+		return (this.opened === null ? undefined : nodes.get(this.opened)?.node.popup) ?? layout.root;
+	}
+
+	private reachable(id: number) {
+		let top = id;
+		for (let at = this.parent(id); at !== null; at = this.parent(at)) top = at;
+		return top === this.top;
+	}
+
 	private navigate(nav: Nav, player: number): boolean {
 		this.refresh();
 		const { focused } = this;
-		for (let id: number | null = focused ?? this.tree.layout.root; id !== null; id = this.parent(id)) {
-			const { onNav, onPress } = this.props(id);
+		for (let id: number | null = focused ?? this.top; id !== null; id = this.parent(id)) {
+			const { onNav, onPress, popup } = this.props(id);
 			if (onNav) {
 				const used = onNav(nav, player);
 				this.update();
 				if (used) return true;
 			}
-			if (id === focused && nav === "confirm" && onPress) {
-				onPress();
-				this.update();
+			if (id === focused && nav === "confirm" && (onPress || popup)) {
+				this.press(id);
 				return true;
 			}
+		}
+		if (nav === "back" && this.opened !== null) {
+			this.close();
+			return true;
 		}
 
 		this.refresh();
@@ -316,7 +366,7 @@ export class Ui {
 				break;
 			case "confirm": case "back":
 				// The keyboard goes back to the game.
-				if (this.policy !== "overlay") return false;
+				if (this.modal) return false;
 				this.focus(null);
 				return true;
 		}
@@ -330,7 +380,7 @@ export class Ui {
 	private refresh() {
 		if (!this.stale) return;
 		const { nodes: before } = this.tree;
-		this.tree = this.build(this.config.view());
+		this.tree = this.build(this.config.view(), this.opened);
 		const { nodes } = this.tree;
 		// Only an edited field stays scrolled.
 		for (const id of Array.from(this.scroll.keys())) {
@@ -340,6 +390,9 @@ export class Ui {
 		this.syncEdit();
 		this.layout();
 		const shown = new Set(this.layoutBoxes.map(box => box.id));
+		// The opener may be gone, disabled or hidden, and its popup with it.
+		const popup = this.opened === null ? undefined : nodes.get(this.opened)?.node.popup;
+		if (popup === undefined || !shown.has(popup)) this.opened = null;
 
 		let changed = false;
 		if (this.pressed !== null && !shown.has(this.pressed)) {
@@ -350,6 +403,8 @@ export class Ui {
 		if (focus !== null && (!shown.has(focus) || !this.focusable(focus))) focus = null;
 		for (const id of shown)
 			if (this.props(id).autofocus && !before.has(id) && this.focusable(id)) focus = id;
+		if (focus === null && popup !== undefined && !before.has(popup))
+			focus = this.layoutBoxes.find(({ id }) => this.focusable(id))?.id ?? null;
 		let committed = false;
 		if (focus !== this.focused) {
 			if (focus !== null && this.edit) {
@@ -443,8 +498,8 @@ export class Ui {
 	}
 
 	private pressable(id: number) {
-		const { onPress, onDrag, value } = this.props(id);
-		return onPress !== undefined || onDrag !== undefined || value !== undefined;
+		const { onPress, onDrag, value, popup } = this.props(id);
+		return onPress !== undefined || onDrag !== undefined || value !== undefined || popup !== undefined;
 	}
 
 	// Whether the element holds the keyboard while it has focus.
@@ -454,17 +509,18 @@ export class Ui {
 	}
 
 	private focusable(id: number) {
-		const { onPress, onDrag, onNav, disabled } = this.props(id);
-		if (disabled || this.policy === "passive") return false;
+		const { onPress, onDrag, onNav, popup, disabled } = this.props(id);
+		if (disabled || this.policy === "passive" || !this.reachable(id)) return false;
 		if (this.typing(id)) return true;
 		// A drag alone, such as moving a window by its title, cannot be done with keys.
-		return this.policy === "modal" && (onPress !== undefined || (onDrag !== undefined && onNav !== undefined));
+		const pressed = onPress !== undefined || popup !== undefined;
+		return this.modal && (pressed || (onDrag !== undefined && onNav !== undefined));
 	}
 
 	// Whether the UI takes the pointer at this point. An overlay lets it through where it paints
 	// no background, so its root may span the whole window.
 	private covers(point: Point) {
-		if (this.policy === "modal") return true;
+		if (this.modal) return true;
 		return this.layoutBoxes.some(box => {
 			if (!this.at(box, point)) return false;
 			const { background = 0, borderWidth = 0 } = this.style(box.id);
@@ -476,11 +532,12 @@ export class Ui {
 		return contains(clip.rect, clip.radii, point) && contains(rect, this.style(id).radii, point);
 	}
 
-	// The topmost element at the point and its ancestors, as painted.
+	// The topmost element at the point and its ancestors, as painted. Empty beside an open popup.
 	private path(point: Point): number[] {
 		const result: number[] = [];
 		const top = this.layoutBoxes.findLast(box => this.at(box, point));
-		for (let id = top?.id ?? null; id !== null; id = this.parent(id)) result.push(id);
+		if (!top || !this.reachable(top.id)) return result;
+		for (let id: number | null = top.id; id !== null; id = this.parent(id)) result.push(id);
 		return result;
 	}
 

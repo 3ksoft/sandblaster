@@ -2,7 +2,7 @@ import { scope } from "@schema-pop/schema";
 import { $geometry } from "./geometry.js";
 import { $style } from "./style.js";
 
-type NodeLinks = { id: number; style: number; children?: readonly number[] };
+type NodeLinks = { id: number; style: number; children?: readonly number[]; popup?: number };
 
 // What a tree must be when its references are broken, or null when it is sound.
 function brokenTree(root: number, nodes: readonly NodeLinks[], styleCount: number): string | null {
@@ -19,6 +19,7 @@ function brokenTree(root: number, nodes: readonly NodeLinks[], styleCount: numbe
 		if (!node) return "a tree with each referenced node present exactly once";
 		byId.delete(id);
 		for (const child of node.children ?? []) pending.push(child);
+		if (node.popup !== undefined) pending.push(node.popup);
 	}
 	return byId.size === 0 ? null : "a tree with every node reachable from the root";
 }
@@ -44,7 +45,8 @@ export const $tree = scope({
 	},
 
 	// Internal layout inputs. Widget semantics and event handlers stay outside this data.
-	"#Node": { id: "NodeId", style: "Index", "place?": "Placement" },
+	// The popup is the root of a tree laid out next to this node and above everything else.
+	"#Node": { id: "NodeId", style: "Index", "place?": "Placement", "popup?": "NodeId" },
 	BoxNode: { "...": "Node", "+": "reject", kind: "'box'", children: "NodeId[]" },
 	TextNode: { "...": "Node", "+": "reject", kind: "'text'", text: "string" },
 	// One line of editable text. It scrolls sideways instead of wrapping, and its natural width

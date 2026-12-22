@@ -11,6 +11,7 @@ const utilities = new Map<string, StyleDeclaration>([
 	["w-fit", { width: "content" }], ["h-fit", { height: "content" }],
 	["font-bold", { bold: true }], ["font-normal", { bold: false }],
 	["italic", { italic: true }], ["not-italic", { italic: false }],
+	["whitespace-nowrap", { nowrap: true }], ["whitespace-normal", { nowrap: false }],
 ]);
 for (const align of ["start", "end", "center", "stretch"] as const)
 	utilities.set("items-" + align, { align });

@@ -17,7 +17,24 @@ body {
 	display: flex; flex-direction: column; width: 100%; max-width: 384px;
 	padding: 16px; gap: 16px; background: #09090b; border: 1px solid #71717a; border-radius: 12px;
 }
-#header, #row, #range, #footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#solver {
+	display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 160px; height: 28px; padding: 0 8px;
+	background: #27272a; border: 1px solid #71717a; border-radius: 6px; anchor-name: --solver;
+}
+#solver span { white-space: nowrap; overflow: hidden; }
+#arrow { flex-shrink: 0; display: flex; flex-direction: column; align-items: center; }
+#arrow div { width: 8px; height: 1px; background: #a1a1aa; }
+#arrow div:nth-child(2) { width: 6px; }
+#arrow div:nth-child(3) { width: 4px; }
+#arrow div:nth-child(4) { width: 2px; }
+#list {
+	position: fixed; position-anchor: --solver; top: anchor(bottom); left: anchor(left); margin-top: 4px;
+	min-width: anchor-size(width); max-height: 192px; padding: 4px; display: flex; flex-direction: column;
+	background: #09090b; border: 1px solid #71717a; border-radius: 6px; overflow: hidden;
+}
+#list div { flex-shrink: 0; display: flex; align-items: center; height: 28px; padding: 0 8px; border-radius: 4px; }
+#list div:nth-child(3) { background: #3b82f6; color: white; }
+#header, #row, #range, #choice, #footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 #heading { font-size: 18px; font-weight: bold; }
 #theme, #reset, #apply { display: flex; align-items: center; justify-content: center; }
 #theme { font-size: 12px; width: 64px; height: 28px; background: #27272a; border-radius: 14px; }
@@ -61,8 +78,13 @@ body {
 			</div>
 			<div id="range"><span>0</span><span>20</span></div>
 		</section>
+		<div id="choice">
+			<span>Solver</span>
+			<div id="solver"><span>Runge-Kutta 4</span><div id="arrow"><div></div><div></div><div></div><div></div></div></div>
+		</div>
 		<div id="divider"></div>
 		<footer id="footer"><span id="applied">Applied 9.8</span><span id="reset">Reset</span><span id="apply">Apply</span></footer>
+		<div id="list"><div>Euler</div><div>Verlet</div><div>Runge-Kutta 4</div><div>XPBD</div></div>
 	</main>
 	<div id="centered">Change gravity to preview the simulation before applying changes.</div>
 	<div id="probe">Change gravity to preview the simulation before applying changes.</div>

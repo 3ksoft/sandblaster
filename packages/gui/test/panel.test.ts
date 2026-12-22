@@ -42,12 +42,12 @@ test("dragging clamps the draft, apply commits it and reset edits the draft", ()
 	send("up", { x: 750, y: 0 });
 	expect(state.draft).toBe(20);
 	send("move", "gravity");
-	expect(state).toEqual({ draft: 20, applied: 9.8, theme: 0 });
+	expect(state).toMatchObject({ draft: 20, applied: 9.8, theme: 0 });
 	for (const key of ["apply", "reset"]) {
 		send("down", key);
 		send("up", key);
 	}
-	expect(state).toEqual({ draft: 9.8, applied: 20, theme: 0 });
+	expect(state).toMatchObject({ draft: 9.8, applied: 20, theme: 0 });
 });
 
 test("a button requires press and release on the same target without cancellation", () => {
