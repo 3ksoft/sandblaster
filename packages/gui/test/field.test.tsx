@@ -43,7 +43,12 @@ function open(view: () => Element, options: Partial<UiOptions> = {}) {
 		const middle = width === 1 ? "|" : `[${part(x, x + width)}]`;
 		return part(-Infinity, x) + middle + part(width === 1 ? x : x + width, Infinity);
 	};
-	const press = (...names: string[]) => names.map(name => ui.key(key(name))).at(-1);
+	// Like a host: the character of a key follows as text.
+	const press = (...names: string[]) => names.map(name => {
+		const taken = ui.key(key(name));
+		if (name.length === 1) ui.text(name);
+		return taken;
+	}).at(-1);
 	const click = (x: number, y = 10) => {
 		ui.pointer("down", { x, y });
 		ui.pointer("up", { x, y });
@@ -245,10 +250,123 @@ test("typing moves no other element and the text stays in the middle of the fiel
 });
 
 test("a character missing in the font is not typed", () => {
-	const { shown, click, press } = open(() => <div class="items-start"><input class="w-32 h-5 px-2 text-xs" value="5" /></div>);
+	const { ui, shown, click, press } = open(() => <div class="items-start"><input class="w-32 h-5 px-2 text-xs" value="5" /></div>);
 	click(10);
 	expect(press("€")).toBe(true);
 	expect(shown()).toBe("[5]");
+	// A pasted text loses only what does not fit.
+	ui.text("10 €\r\nz\u0307");
+	expect(shown()).toBe("10 ż|");
+});
+
+test("the text of a key that did something else does not reach the field", () => {
+	const state = { asking: false, log: "" };
+	const { ui, shown, click, press } = open(() => <div class="items-start">
+		{state.asking && <input class="w-32 h-5 px-2 text-xs" autofocus value="" onKey={({ key: name }) => name === "+"} />}
+		<button class="size-5" />
+	</div>, { shortcuts: { KeyN: () => { state.asking = true; } } });
+	const n = key("n");
+	ui.key(n);
+	expect([ui.text("n"), shown()]).toEqual([true, "|"]);
+	// Also when the key is held down.
+	ui.key({ ...n, repeat: true });
+	ui.text("n");
+	expect(shown()).toBe("|");
+	press("n", "+", "o");
+	expect(shown()).toBe("no|");
+	// An input method sends no key, and its text is not lost after such a key.
+	ui.key(key("+"));
+	ui.compose("´");
+	ui.text("é");
+	expect(shown()).toBe("noé|");
+	ui.key(key("+"));
+	click(100);
+	ui.text("!");
+	expect(shown()).toBe("noé!|");
+});
+
+test("a composition shows underlined at the caret until the input method finishes it", () => {
+	const log: string[] = [];
+	const state = { name: "abcd" };
+	const { ui, frame, shown, click, press } = open(() => <div class="items-start">
+		<input class="w-32 h-5 px-2 text-xs" value={state.name} onChange={typed => {
+			log.push(typed);
+			state.name = typed;
+		}} />
+	</div>);
+	expect([ui.compose("x"), ui.text("x")]).toEqual([false, false]);
+	click(10);
+	press("End", "ArrowLeft");
+	ui.key(key("ArrowLeft", { shiftKey: true }));
+	expect(shown()).toBe("ab[c]d");
+	expect(ui.compose("nih", 2)).toBe(true);
+	const line = () => frame().find(c => c.kind === "rect" && c.rect.height === 1);
+	expect(line()).toMatchObject({ rect: { x: 8 + 24, y: 15, width: 36 } });
+	expect(ui.editing).toMatchObject({ caret: { x: 8 + 48, y: 4, width: 1, height: 12 }, selected: "c" });
+	expect(log).toEqual([]);
+	// It replaces the selection only when it is finished.
+	ui.compose("");
+	expect([shown(), line()]).toEqual(["ab[c]d", undefined]);
+	ui.compose("ni");
+	ui.text("ń");
+	expect([shown(), line(), log.splice(0)]).toEqual(["abń|d", undefined, ["abńd"]]);
+	// Leaving the field drops it.
+	ui.compose("ni");
+	ui.blur();
+	expect([shown(), ui.editing, log]).toEqual(["abńd", null, []]);
+});
+
+test("the clipboard gets the selection and cutting removes it", () => {
+	const log: string[] = [];
+	const { ui, shown, click, press } = open(() => <div class="items-start">
+		<input class="w-32 h-5 px-2 text-xs" value="abcd" onCommit={typed => log.push(typed)} />
+	</div>);
+	expect([ui.copy(), ui.cut()]).toEqual([null, null]);
+	click(10);
+	expect([ui.copy(), ui.editing?.selected, shown()]).toEqual(["abcd", "abcd", "[abcd]"]);
+	press("Home");
+	expect([ui.copy(), ui.cut(), shown()]).toEqual([null, null, "|abcd"]);
+	ui.key(key("ArrowRight", { shiftKey: true }));
+	expect([ui.cut(), shown()]).toEqual(["a", "|bcd"]);
+	press("End");
+	ui.text("a");
+	ui.blur();
+	expect([log, ui.editing]).toEqual([["bcda"], null]);
+});
+
+test("the cursor is a text cursor over a field and belongs to the game beside the UI", () => {
+	const state = { disabled: false };
+	const { ui, click } = open(() => <div class="items-start">
+		<input class="w-16 h-5 px-2 text-xs" value="1" disabled={state.disabled} />
+		<button class="size-5" onPress={() => {}} />
+	</div>, { input: "overlay" });
+	const at = (x: number, y = 10) => {
+		ui.pointer("move", { x, y });
+		return ui.cursor;
+	};
+	expect(ui.cursor).toBeNull();
+	expect([at(10), at(70), at(150), at(10, 90)]).toEqual(["text", "default", null, null]);
+	// During a press it stays with the pressed element.
+	ui.pointer("down", { x: 10, y: 10 });
+	expect([at(150), at(70)]).toEqual(["text", "text"]);
+	ui.pointer("up", { x: 150, y: 10 });
+	expect(ui.cursor).toBeNull();
+	state.disabled = true;
+	ui.update();
+	expect(at(10)).toBe("default");
+	click(150);
+	ui.pointer("cancel", { x: 0, y: 0 });
+	expect(ui.cursor).toBeNull();
+});
+
+test("a frame without changes returns the same list", () => {
+	const { ui, frame, click } = open(() => <div class="items-start"><input class="w-16 h-5 px-2 text-xs" value="1" /></div>);
+	const first = frame();
+	expect(frame()).toBe(first);
+	click(10);
+	const second = frame();
+	expect(second).not.toBe(first);
+	expect(ui.frame({ width: 100, height: 100 })).not.toBe(second);
 });
 
 test("over a game a field holds the keyboard until Enter, Escape or a press elsewhere", () => {

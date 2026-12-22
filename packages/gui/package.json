@@ -17,6 +17,7 @@
 		"./paint": "./dist/paint/index.js",
 		"./render": "./dist/render/index.js",
 		"./webgpu": "./dist/render/webgpu.js",
+		"./browser": "./dist/host/browser.js",
 		"./schema": "./dist/schema/index.js",
 		"./schema/gpu": "./dist/schema/gpu.js"
 	},
@@ -29,6 +30,7 @@
 		"demo": "bun run build:window && bun examples/window.ts",
 		"native": "bun run --cwd ../vector font && bun native/check.ts",
 		"compare": "bun run --cwd ../vector font && bun examples/compare.ts",
+		"host": "bun run --cwd ../vector font && bun test/host/run.ts",
 		"smoke": "bun run build:window && bun examples/window.ts --smoke"
 	},
 	"dependencies": {

@@ -59,6 +59,7 @@ for (const width of [320, 400, 760.5]) {
 	function press(code: string, key = code) {
 		const modifiers = { shiftKey: code === "Tab", ctrlKey: false, altKey: false, metaKey: false };
 		const taken = ui.key({ code, key, repeat: false, ...modifiers });
+		if (key.length === 1) ui.text(key);
 		console.log(code, taken, JSON.stringify(state), JSON.stringify(ui.frame(size)));
 	}
 	for (const code of ["ArrowUp", "ArrowLeft", "ArrowUp", "ArrowUp", "Space", "ArrowUp", "ArrowUp", "Tab", "KeyT"]) press(code);
@@ -105,8 +106,20 @@ for (const width of [320, 400, 760.5]) {
 	click("world", 0.5, 0.05);
 	click("camera");
 	click("filter");
-	for (const letter of "jump") key("Letter", letter);
-	show("filter");
+	for (const letter of "jump") {
+		key("Letter", letter);
+		ui.text(letter);
+	}
+	show("filter " + ui.cursor);
+	ui.compose("´", 0);
+	show("compose " + JSON.stringify(ui.editing));
+	ui.text("ź€");
+	key("Home");
+	console.log(ui.copy(), ui.cut());
+	ui.key({ code: "End", key: "End", repeat: false, shiftKey: true, ctrlKey: false, altKey: false, metaKey: false });
+	console.log(ui.cut());
+	show("cut");
+	ui.text("jump");
 	for (let i = 0; i < 2; i++) {
 		key("Escape");
 		show("Escape");

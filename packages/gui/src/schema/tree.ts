@@ -79,8 +79,11 @@ export const $tree = scope({
 	}],
 
 	// The text of a field during editing. The selection reaches from the anchor to the caret,
-	// in UTF-16 offsets.
-	FieldEdit: { "+": "reject", id: "NodeId", text: "string", anchor: "Index", caret: "Index" },
+	// in UTF-16 offsets. The composed part is not finished in the input method and gets underlined.
+	FieldEdit: {
+		"+": "reject", id: "NodeId", text: "string", anchor: "Index", caret: "Index", "composed?": "Span",
+	},
+	"#Span": { "+": "reject", start: "Index", end: "Index" },
 
 	// States and scroll offsets are keyed by node ID.
 	LayoutOptions: {

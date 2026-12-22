@@ -173,19 +173,19 @@ test("a popup may hold a text field, and hovering does not interrupt typing", ()
 	expect(keys()).toBe("open [field] ok");
 	ui.pointer("move", { x: 5, y: 45 });
 	expect(keys()).toBe("open [field] ok");
-	ui.key({ code: "KeyX", key: "x", shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, repeat: false });
+	ui.text("x");
 	press("Enter");
 	expect([keys(), log.splice(0)]).toEqual(["open [field] ok", ["x"]]);
-	ui.key({ code: "KeyY", key: "y", shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, repeat: false });
+	ui.text("y");
 	click(5, 45);
 	expect([keys(), log.splice(0)]).toEqual(["[open]", ["y", "ok"]]);
 	// A press outside keeps the typed text, Escape first drops it and then closes.
 	click(5, 5);
-	ui.key({ code: "KeyZ", key: "z", shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, repeat: false });
+	ui.text("z");
 	click(80, 80);
 	expect([keys(), log.splice(0)]).toEqual(["[open]", ["z"]]);
 	click(5, 5);
-	ui.key({ code: "KeyZ", key: "z", shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, repeat: false });
+	ui.text("z");
 	press("Escape");
 	expect(keys()).toBe("open [field] ok");
 	press("Escape");

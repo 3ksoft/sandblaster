@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <string>
 #include <vector>
 
 using namespace wgpu;
@@ -21,6 +22,8 @@ struct Host {
     CommandEncoder encoder;
     RenderPassEncoder pass;
     Texture target;
+    std::string text;
+    SDL_Cursor* cursors[2] = {};
 };
 std::unique_ptr<Host> host;
 std::atomic_bool failed;
@@ -102,6 +105,7 @@ extern "C" bool window_open() {
 extern "C" void window_close() {
     if (!host) return;
     auto window = host->window;
+    for (auto cursor : host->cursors) SDL_DestroyCursor(cursor);
     if (host->config.width) host->surface.Unconfigure();
     host.reset();
     SDL_DestroyWindow(window);
@@ -110,7 +114,8 @@ extern "C" void window_close() {
 
 // Wait when idle. Coordinates are logical, the render target size is in pixels.
 // A key writes its scancode, SDL_Keymod, whether it repeats and the character it types or 0,
-// and the wheel the pointer position and the movement.
+// and the wheel the pointer position and the movement. Typed text (8) and unfinished text of an
+// input method (9), which writes the caret in code points or -1, are in window_text().
 extern "C" int window_event(float* out, int timeout) {
     SDL_Event e;
     if (!SDL_WaitEventTimeout(&e, timeout)) return 0;
@@ -133,8 +138,40 @@ extern "C" int window_event(float* out, int timeout) {
             out[0] = e.key.scancode; out[1] = e.key.mod; out[2] = e.key.repeat; out[3] = typed ? key : 0;
             return 6;
         }
+        case SDL_EVENT_TEXT_INPUT: host->text = e.text.text; return 8;
+        case SDL_EVENT_TEXT_EDITING: host->text = e.edit.text; out[0] = e.edit.start; return 9;
     }
     return 0;
+}
+
+// Text of the last text event or paste, in UTF-8.
+extern "C" const char* window_text() { return host->text.c_str(); }
+
+// Text events arrive only while typing. The caret is x, y, width and height, or null to stop.
+extern "C" void window_typing(const float* caret) {
+    auto window = host->window;
+    if (!caret) {
+        if (SDL_TextInputActive(window)) SDL_StopTextInput(window);
+        return;
+    }
+    SDL_Rect area{int(caret[0]), int(caret[1]), int(caret[2]), int(caret[3])};
+    SDL_SetTextInputArea(window, &area, 0);
+    if (!SDL_TextInputActive(window)) SDL_StartTextInput(window);
+}
+
+extern "C" void window_copy(const char* text) { SDL_SetClipboardText(text); }
+
+// Leaves the text of the clipboard in window_text().
+extern "C" void window_paste() {
+    auto text = SDL_GetClipboardText();
+    host->text = text;
+    SDL_free(text);
+}
+
+extern "C" void window_cursor(bool text) {
+    auto& cursor = host->cursors[text];
+    if (!cursor) cursor = SDL_CreateSystemCursor(text ? SDL_SYSTEM_CURSOR_TEXT : SDL_SYSTEM_CURSOR_DEFAULT);
+    if (SDL_GetCursor() != cursor) SDL_SetCursor(cursor);
 }
 
 extern "C" bool window_resize(int w, int h) {

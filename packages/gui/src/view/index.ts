@@ -5,9 +5,9 @@ import type {
 	DisplayList, LayoutBox, LayoutOptions, Point, Radii, Rect, Size, StyleSheet, StyleState,
 } from "../schema/index.js";
 import { resolveStyle } from "../style/resolve.js";
-import { editKey, replaceSelection, startEdit, type Edit } from "./field.js";
+import { editKey, replaceSelection, selectionOf, startEdit, type Edit } from "./field.js";
 import { nearest } from "./focus.js";
-import { hasModifier, navOf, textOf, type KeyInput, type Nav } from "./input.js";
+import { hasModifier, navOf, typesText, type KeyInput, type Nav } from "./input.js";
 import { createTreeBuilder, type ViewTree } from "./tree.js";
 
 /**
@@ -34,6 +34,17 @@ export interface UiOptions {
 
 export type PointerAction = "move" | "down" | "up" | "cancel";
 
+/** The pointer shape. The host has a similar one on each platform. */
+export type Cursor = "default" | "text";
+
+/** What the host needs to know while a field has focus. */
+export interface Editing {
+	/** Where input methods should open their window. */
+	caret: Rect;
+	/** The selected text, or "". */
+	selected: string;
+}
+
 const tooltipDelay = 500;
 
 function contains({ x, y, width, height }: Rect, radii: Radii | undefined, point: Point) {
@@ -54,7 +65,8 @@ function overshoot(start: number, size: number, viewStart: number, viewSize: num
 
 // Runs the view after a change and keeps what must outlive it: hover, press, focus, scroll and
 // the text being edited, by element ID. All positions are in logical pixels. The input methods
-// return whether the UI took the event. The game must ignore the ones it took.
+// return whether the UI took the event. The game must ignore the ones it took. The engine calls
+// nothing outside: the host reads `dirty`, `editing` and `cursor` after each event.
 export class Ui {
 	private build: (view: Element, opened: number | null, hinted: number | null) => ViewTree;
 	private tree: ViewTree;
@@ -64,6 +76,7 @@ export class Ui {
 	private layoutBoxes: LayoutBox[] = [];
 	private stale = true;
 	private unpainted = true;
+	private painted: DisplayList = [];
 
 	private pointerAt: Point | null = null;
 	// A press that began beside an overlay belongs to the game until release.
@@ -76,6 +89,11 @@ export class Ui {
 	private focused: number | null = null;
 	// Present while a field has focus. Setting it to null starts over from the value in the view.
 	private edit: Edit | null = null;
+	// Unfinished text of an input method. It shows in the place of the selection.
+	private composing: { text: string; caret: number } | null = null;
+	// The last key that would type a character but did something else, and whether its text is
+	// still to come. That text, and the one of its repetitions, must be dropped.
+	private spent: { code: string; pending: boolean } | null = null;
 	// Where the pointer began to select, and whether the click that gave focus still selects all.
 	private selecting: { from: number; all: boolean } | null = null;
 	// The element whose popup is open.
@@ -102,20 +120,46 @@ export class Ui {
 	/** The element that a box of the last layout belongs to. */
 	element(id: number): Element | undefined { return this.tree.nodes.get(id)?.element; }
 
+	/** Present while a field has focus. The host then collects text for it. */
+	get editing(): Editing | null {
+		this.refresh();
+		if (!this.edit) return null;
+		const edit = this.composed(this.edit);
+		const { run, x, y } = this.line(edit);
+		return {
+			caret: { x: x + caretX(run, edit.caret), y, width: 1, height: run.height },
+			selected: selectionOf(this.edit),
+		};
+	}
+
+	/** The pointer shape, or null where the pointer belongs to the game. */
+	get cursor(): Cursor | null {
+		this.refresh();
+		if (!this.pointerAt || (this.pressed === null && !this.covers(this.pointerAt))) return null;
+		const id = this.pressed ?? this.hovered[0];
+		if (id === undefined) return "default";
+		const { value, disabled } = this.props(id);
+		return value !== undefined && !disabled ? "text" : "default";
+	}
+
 	/** Call after changing the application state outside the handlers of the view. */
 	update() {
 		this.stale = true;
 		this.unpainted = true;
 	}
 
+	/** Returns the same list until something changes, so a game can call this on every frame. */
 	frame({ width, height }: Size): DisplayList {
 		if (width !== this.size.width || height !== this.size.height) {
 			this.size = { width, height };
-			this.stale = true;
+			this.update();
 		}
-		this.refresh();
-		this.unpainted = false;
-		return paint(this.tree.layout, this.layoutBoxes, this.config.text, this.options);
+		if (this.unpainted) {
+			this.refresh();
+			this.unpainted = false;
+			this.painted = paint(this.tree.layout, this.layoutBoxes, this.config.text, this.options);
+		}
+		return this.painted;
 	}
 
 	/**
@@ -162,7 +206,11 @@ export class Ui {
 
 		this.pointerAt = point;
 		const path = this.path(point);
-		if (action === "down") this.silence();
+		if (action === "down") {
+			this.silence();
+			this.spent = null;
+			this.endComposing();
+		}
 		if (action === "move" && this.pressed === null) this.aim(path);
 		if (action === "down" && this.opened !== null && !path.length) {
 			this.dismissing = true;
@@ -219,8 +267,13 @@ export class Ui {
 		return true;
 	}
 
-	/** Send key presses and repetitions. Releases always belong to the game. */
+	/**
+	 * Send key presses and repetitions. Releases always belong to the game. The character of a key
+	 * comes separately in `text`. Keys that an input method uses do not belong here.
+	 */
 	key(key: KeyInput): boolean {
+		const again = key.repeat && this.spent?.code === key.code;
+		this.spent = typesText(key) ? { code: key.code, pending: true } : null;
 		this.silence();
 		this.refresh();
 		if (this.focused !== null) {
@@ -230,6 +283,10 @@ export class Ui {
 				this.update();
 				if (used) return true;
 				this.refresh();
+			}
+			if (this.edit && typesText(key)) {
+				if (!again) this.spent = null;
+				return true;
 			}
 			if (this.edit && this.type(key, this.edit)) return true;
 		}
@@ -249,6 +306,52 @@ export class Ui {
 		return taken;
 	}
 
+	/** Text for the edited field: typed, finished in an input method or pasted. */
+	text(text: string): boolean {
+		this.refresh();
+		const { edit } = this;
+		const dropped = this.spent?.pending === true;
+		if (this.spent) this.spent.pending = false;
+		if (!edit) return false;
+		this.endComposing();
+		const typed = dropped ? "" : this.typable(edit, text);
+		if (typed !== "") this.change(edit, replaceSelection(edit, typed));
+		return true;
+	}
+
+	/**
+	 * Shows unfinished text of an input method, with the caret at an offset in it. Send "" when the
+	 * composition is dropped. A finished one goes to `text`.
+	 */
+	compose(text: string, caret = text.length): boolean {
+		this.refresh();
+		this.spent = null;
+		if (!this.edit) return false;
+		const shown = this.typable(this.edit, text);
+		this.composing = shown === "" ? null : { text: shown, caret: Math.min(caret, shown.length) };
+		this.update();
+		return true;
+	}
+
+	/** The selected text for the clipboard, or null. */
+	copy(): string | null {
+		this.refresh();
+		return (this.edit && selectionOf(this.edit)) || null;
+	}
+
+	/** Like `copy`, and removes the text from the field. */
+	cut(): string | null {
+		const text = this.copy();
+		if (text !== null) this.change(this.edit!, replaceSelection(this.edit!, ""));
+		return text;
+	}
+
+	/** Call when something outside of the UI takes the keyboard. It commits the edited text. */
+	blur() {
+		this.refresh();
+		this.focus(null);
+	}
+
 	/**
 	 * Navigates a modal UI on behalf of a player. Returns whether something reacted, so that the
 	 * caller can close the screen on a "back" that nothing used.
@@ -260,6 +363,7 @@ export class Ui {
 	// Returns whether the edited field used the key. Navigation follows the others, so Enter first
 	// commits and then can act on the screen around the field.
 	private type(key: KeyInput, edit: Edit): boolean {
+		this.endComposing();
 		const nav = navOf(key);
 		if (nav === "back") {
 			const changed = edit.text !== edit.base;
@@ -275,20 +379,45 @@ export class Ui {
 			return false;
 		}
 
-		const typed = textOf(key);
-		const next = typed === null ? editKey(edit, key) : replaceSelection(edit, typed);
+		const next = editKey(edit, key);
 		if (next === null) return false;
-		if (next.text !== edit.text && !this.paintable(next.text)) return true;
+		this.change(edit, next);
+		return true;
+	}
+
+	private endComposing() {
+		if (this.composing) this.update();
+		this.composing = null;
+	}
+
+	private change(edit: Edit, next: Edit) {
 		this.edit = next;
 		this.update();
 		if (next.text !== edit.text) this.props(this.focused!).onChange?.(next.text);
-		return true;
+	}
+
+	// The part of a text that fits in one line and that the font has.
+	private typable(edit: Edit, text: string): string {
+		const fits = (part: string) => this.paintable(replaceSelection(edit, part).text);
+		const line = text.replace(/[\r\n]+/g, "");
+		if (fits(line)) return line;
+		const known = Array.from(line.normalize("NFC")).filter(char => this.paintable(char)).join("");
+		return fits(known) ? known : "";
+	}
+
+	// The edit as it looks, with the unfinished text of an input method.
+	private composed(edit: Edit): Edit {
+		if (!this.composing) return edit;
+		const { text, caret } = this.composing;
+		const next = replaceSelection(edit, text), at = next.caret - text.length + caret;
+		return { ...next, anchor: at, caret: at };
 	}
 
 	// Gives an edited text to the application. The field then shows what became of it.
 	private commit() {
 		const { edit, focused } = this;
 		if (!edit || focused === null) return;
+		this.composing = null;
 		this.edit = null;
 		this.update();
 		if (edit.text !== edit.base) this.props(focused).onCommit?.(edit.text);
@@ -477,6 +606,7 @@ export class Ui {
 		const node = id === null ? undefined : this.tree.nodes.get(id)?.node;
 		if (id === null || node?.kind !== "field" || !this.focusable(id)) {
 			this.edit = null;
+			this.composing = null;
 			return;
 		}
 		const edit = this.edit ?? startEdit(node.text);
@@ -489,8 +619,8 @@ export class Ui {
 	}
 
 	// Returns whether the field had to scroll.
-	private followCaret(edit: Edit): boolean {
-		const id = this.focused!, box = this.box(id);
+	private followCaret(from: Edit): boolean {
+		const id = this.focused!, box = this.box(id), edit = this.composed(from);
 		const { width } = contentRect(box.rect, this.style(id));
 		const x = overshoot(caretX(this.line(edit).run, edit.caret), 0, box.scroll.x, width);
 		return this.scrollBy(id, { x, y: 0 }).x !== 0;
@@ -507,8 +637,12 @@ export class Ui {
 		for (const [id, at] of this.scroll) scroll[id] = at;
 		this.options = { theme: this.config.theme?.() ?? 0, states, scroll };
 		if (this.edit && this.focused !== null) {
-			const { text, anchor, caret } = this.edit;
+			const { text, anchor, caret } = this.composed(this.edit);
 			this.options.edit = { id: this.focused, text, anchor, caret };
+			if (this.composing) {
+				const start = Math.min(this.edit.anchor, this.edit.caret);
+				this.options.edit.composed = { start, end: start + this.composing.text.length };
+			}
 		}
 		const measure = (text: string, size: number, maxWidth: number, font: number) => {
 			const { width, height } = this.config.text(text, size, maxWidth, font);

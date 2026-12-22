@@ -22,9 +22,11 @@ function open() {
 	// The header is as high as a folded section.
 	const toggle = (section: string) => click(section, 0.5, 16 / rect(section)!.height);
 	const type = (...keys: string[]) => {
-		const taken = keys.map(key => ui.key({
-			code: key, key, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, repeat: false,
-		}));
+		const taken = keys.map(key => {
+			const taken = ui.key({ code: key, key, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, repeat: false });
+			if (key.length === 1) ui.text(key);
+			return taken;
+		});
 		frame();
 		return taken;
 	};

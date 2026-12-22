@@ -68,6 +68,7 @@ What we already know about headless Chromium on Linux (don't rediscover):
   captures as an empty canvas with the HUD around it. Trigger the render in a rAF from `--step`, use
   `--frames 2` and take the last shot. Calling `draw()` directly is not enough.
 - JS options (`--wait`, `--setup`, `--step`, `--eval`, `@file`) are one expression, not statements.
+- Real keys, clicks, touch and IME: `await __input("dispatchKeyEvent", { … })` in a JS option (`docs/headless.md`).
 
 Full guide (recipes, options, exit codes, troubleshooting, Dawn in Node, fake device): `docs/headless.md`.
 

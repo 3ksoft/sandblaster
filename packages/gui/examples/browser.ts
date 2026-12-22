@@ -2,6 +2,7 @@
 // ?scene=list clipping and stacking. ?input=overlay leaves the keyboard to the page, as over a game.
 import { TextEngine } from "../../vector/src/text.js";
 import type { FontInfo } from "../../vector/src/font.js";
+import { attach } from "../src/host/browser.js";
 import { createGuiRenderer } from "../src/render/webgpu.js";
 import { Ui } from "../src/view/index.js";
 import { List } from "./list.js";
@@ -39,10 +40,8 @@ const ui = new Ui({
 	input: query.get("input") === "overlay" ? "overlay" : "modal",
 	shortcuts: { KeyT:() => { state.theme = state.theme ? 0 : 1; } },
 });
-let draws = 0, queued = false, timer = 0;
 
 function draw() {
-	queued = false;
 	const width = canvas.clientWidth, height = canvas.clientHeight;
 	canvas.width = Math.round(width*devicePixelRatio);
 	canvas.height = Math.round(height*devicePixelRatio);
@@ -53,41 +52,13 @@ function draw() {
 		view:context.getCurrentTexture().createView(), loadOp:"clear", storeOp:"store",
 		clearValue:[gray,gray,gray+0.02,1],
 	}] });
-	draws = renderer.render(pass,list,{ width,height,pixelWidth:canvas.width,pixelHeight:canvas.height });
+	renderer.render(pass,list,{ width,height,pixelWidth:canvas.width,pixelHeight:canvas.height });
 	pass.end();
 	device.queue.submit([encoder.finish()]);
 }
-function redraw() {
-	if (!queued) requestAnimationFrame(draw);
-	queued = true;
-}
-// After each event. A game would call ui.tick() in every frame instead of setting a timer.
-function react() {
-	clearTimeout(timer);
-	const wait = ui.tick(performance.now());
-	if (wait !== null) timer = window.setTimeout(react,wait);
-	if (ui.dirty) redraw();
-}
 
-for (const [name,action] of [
-	["pointermove","move"],["pointerdown","down"],["pointerup","up"],["pointercancel","cancel"],["pointerleave","cancel"],
-] as const) {
-	canvas.addEventListener(name,e => {
-		if (action === "down") canvas.setPointerCapture(e.pointerId);
-		ui.pointer(action,{ x:e.offsetX,y:e.offsetY });
-		react();
-	});
-}
-canvas.addEventListener("wheel",e => {
-	ui.wheel({ x:e.offsetX,y:e.offsetY },{ x:e.deltaX,y:e.deltaY });
-	react();
-},{ passive:true });
-window.addEventListener("keydown",e => {
-	// The browser keeps its own shortcuts, such as F5 and Ctrl+R.
-	if (ui.key(e) && !e.ctrlKey && !e.metaKey && !/^F\d+$/.test(e.code)) e.preventDefault();
-	react();
-});
-new ResizeObserver(redraw).observe(canvas);
 draw();
-// tools/frames.ts captures in its own animation frame, so it asks for a repaint.
-Object.assign(window,{ gui:{ draw, state, tuning, ui, get draws() { return draws; } } });
+new ResizeObserver(draw).observe(canvas);
+const host = attach(ui,canvas,{ redraw:draw });
+// For tools/frames.ts, which captures in its own animation frame and so asks for a repaint.
+Object.assign(window,{ gui:{ draw, host, state, tuning, ui } });

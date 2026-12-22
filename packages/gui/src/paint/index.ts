@@ -162,6 +162,13 @@ export function paint(tree: CompiledLayout, boxes: readonly LayoutBox[], text: L
 			const color = hint ? fade(textColor,0.5) : textColor;
 			const style = { font:s.font ?? tree.compiled.faces.regular, size:s.fontSize ?? 16, color };
 			if (glyphs.length && (color & 255)) list.push({ kind:"text", clip:contentClip, style, glyphs });
+			if (edit?.composed) {
+				const start = line.x+caretX(line.run,edit.composed.start);
+				list.push({
+					kind:"rect", clip:contentClip, fill:textColor, radii:[0,0,0,0],
+					rect:{ x:start, y:line.y+line.run.height-1, width:line.x+caretX(line.run,edit.composed.end)-start, height:1 },
+				});
+			}
 			// The caret after the last character would stand just outside of a full field.
 			if (edit && from === to)
 				bar(Math.max(area.x,Math.min(Math.round(from),area.x+area.width-1)),1,s.textColor ?? defaultText);

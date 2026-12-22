@@ -119,6 +119,16 @@ in an async function, so `await` works and the value comes back:
 - `--setup "a(); b()"` does not. Use `(() => { a(); b(); })()` or the comma operator.
 - `@file` follows the same rule: one expression, usually an async IIFE.
 - Return values must be JSON-serializable. A DOM node or GPU object comes back as `{}` or `undefined`.
+- `await __input(method, params)` sends real input: any `Input.<method>` of the Chrome DevTools
+  Protocol. Events made with `dispatchEvent` type no text and move neither the focus nor the clipboard.
+
+  ```js
+  await __input("dispatchKeyEvent", { type: "keyDown", key: "w", code: "KeyW", text: "w", windowsVirtualKeyCode: 87 });
+  await __input("dispatchKeyEvent", { type: "keyUp", key: "w", code: "KeyW", windowsVirtualKeyCode: 87 });
+  await __input("dispatchMouseEvent", { type: "mousePressed", x: 40, y: 60, button: "left", buttons: 1, clickCount: 1 });
+  ```
+
+  `packages/gui/test/host/input.js` has helpers for keys, clicks and compositions.
 
 ### Output and exit codes
 

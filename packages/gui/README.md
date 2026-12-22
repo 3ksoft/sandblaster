@@ -14,6 +14,7 @@ bun run build
 
 ```tsx
 import { Ui } from "@sandblaster/gui";
+import { attach } from "@sandblaster/gui/browser";
 
 const state = { gravity: 9.8 };
 const View = () => <div class="flex-col gap-2 p-4 bg-surface">
@@ -22,8 +23,8 @@ const View = () => <div class="flex-col gap-2 p-4 bg-surface">
 </div>;
 
 const ui = new Ui({ view: View, styles, text: (text, size, maxWidth, face) => fonts[face]!.layout(text, size, maxWidth) });
-ui.pointer("move", { x: 40, y: 60 });
-if (ui.dirty) gui.render(pass, ui.frame({ width, height }), viewport);
+attach(ui, canvas); // input, see "Hosts" below
+gui.render(pass, ui.frame({ width, height }), viewport); // in the frame of the game
 ```
 
 Set `"jsx": "react-jsx"` and `"jsxImportSource": "@sandblaster/gui"` in `tsconfig.json`.
@@ -102,18 +103,8 @@ moved there with keys, also when it is on something inside. Of nested tooltips t
 shows. A press or a key hides it until the pointer or focus comes to another element. It is
 placed like a popup, but input goes through it to what is below.
 
-The engine has no clock, so the host calls `ui.tick(now)` with the time in milliseconds. A game
-does it before each frame. A host that sleeps between events calls it after each event, and again
-after the number of milliseconds that it returned:
-
-```ts
-function react() {
-    clearTimeout(timer);
-    const wait = ui.tick(performance.now());
-    if (wait !== null) timer = setTimeout(react, wait);
-    if (ui.dirty) requestFrame();
-}
-```
+The engine has no clock, so the host calls `ui.tick(now)` with the time in milliseconds, after
+each event and again after the number of milliseconds that it returned. `attach` does this.
 
 ### Text fields
 
@@ -141,8 +132,9 @@ gets each key before the field does.
 
 The natural width of a field is only its padding and border, so give it a width or `grow`.
 A longer text scrolls to keep the caret visible. The caret does not blink, so a panel at rest
-draws nothing. Characters missing in the font are not typed. Clipboard, input methods and dead
-keys need the platform host and do not work yet.
+draws nothing. Characters missing in the font are not typed, and a pasted text loses only those.
+Unfinished text of an input method shows underlined, and the application gets it when it is
+finished. There is no undo, and phones with an on-screen keyboard are not supported yet.
 
 ### Input over a game
 
@@ -157,19 +149,62 @@ The `input` option says what a `Ui` takes from the game under it
 
 ```ts
 const ui = new Ui({ view, styles, text, input: "overlay", shortcuts: { F2: togglePanel } });
-
-const taken = ui.pointer("down", { x, y }); // move, down, up, cancel
-ui.wheel({ x, y }, { x: 0, y: deltaY });
-ui.key(event);        // presses and repetitions; a DOM KeyboardEvent fits
 ui.nav("down", 1);    // from the gamepad of player 1, for modal UIs
-ui.tick(performance.now()); // each frame, for tooltips
 ```
 
-`pointer`, `wheel` and `key` return whether the UI took the event. Do not pass such an event to
-the game, but always pass key releases and `"cancel"`, which is due when the pointer leaves the
-surface. `nav` returns whether something reacted, so an unused `"back"` can close the screen.
 Arrows, Tab, Enter, Space and Escape navigate. Shortcuts are listed by `KeyboardEvent.code`,
-for keys without modifiers, and work under every policy.
+for keys without modifiers, and work under every policy. The GUI does not read gamepads: the input
+layer of the game calls `nav`, which returns whether something reacted, so an unused `"back"` can
+close the screen.
+
+### Hosts
+
+```ts
+import { attach } from "@sandblaster/gui/browser";
+
+const host = attach(ui, canvas);  // a game that draws ui.frame() in its own frame
+const host = attach(ui, canvas, { redraw: draw }); // a page that draws only after a change
+host.update();                    // instead of ui.update(), after changes made elsewhere
+host.detach();
+```
+
+The host connects a `Ui` to the platform ([ADR-0010](../../docs/gui/decisions/0010-platform-host-and-native-window.md)).
+In a browser it covers the pointer, wheel, keys, text, clipboard, cursor and tooltips. It gets the
+events before listeners that the game has on `window` and stops the ones that the UI took, so the
+game needs no changes. Three things to know:
+
+- The canvas needs `touch-action: none` in CSS, and the UI spans all of it.
+- During editing a hidden `<input>` has the focus of the page. A game that ignores keys typed into
+  inputs, as kit does, ignores these too.
+- The size of the canvas, the pixel ratio and the render pass stay with the application.
+
+Another host, such as the one of the [SDL3 demo](examples/windowInput.ts), calls the methods itself
+and reads what the UI needs after each event. The engine never calls the platform.
+
+| In | |
+|---|---|
+| `pointer(action, point)` | `"move"`, `"down"`, `"up"`, and `"cancel"` when the pointer leaves the surface |
+| `wheel(point, delta)` | In pixels, positive down |
+| `key(event)` | Presses and repetitions, except the ones that an input method uses. A DOM `KeyboardEvent` fits |
+| `text(text)` | The character of a key, text finished in an input method, or a paste |
+| `compose(text, caret)` | Unfinished text of an input method, `""` when it is dropped |
+| `copy()`, `cut()` | Return the selected text or `null` |
+| `blur()` | Something else took the keyboard |
+| `tick(now)` | Returns when to call it again |
+
+| Out | |
+|---|---|
+| `dirty` | A new frame is due. Without a change `frame()` returns the same list |
+| `editing` | The caret and the selected text while a field has focus, or `null` |
+| `cursor` | `"text"`, `"default"`, or `null` where the pointer belongs to the game |
+
+`pointer`, `wheel`, `key`, `text` and `compose` return whether the UI took the event. Do not pass
+such an event to the game, but always pass key releases and `"cancel"`.
+
+`bun run host` checks the browser host with real keys, pointer, clipboard and input method events
+in Chromium, over a game and in a modal UI. Firefox and Safari are not tested.
+
+### Styles
 
 The styles come from the source of the view:
 
@@ -197,8 +232,8 @@ nix shell nixpkgs#clang -c bun run --cwd packages/gui demo
 Drag Gravity or type a number to edit the draft. Apply copies it to the displayed applied
 value. Reset restores the draft to 9.8. Click Light or Dark or press T to switch
 themes. Arrows or Tab move the focus, left and right change the focused slider, and
-Enter or Space presses a button. Escape cancels typing or closes the window. The numeric
-keypad types nothing here yet. No game or physics engine is attached.
+Enter or Space presses a button. Escape cancels typing or closes the window. Ctrl+C, X and V
+use the clipboard. No game or physics engine is attached.
 
 Use `smoke` in place of `demo` to present two frames, resize, switch themes
 and save `dist/panel-0.png` and `dist/panel-1.png` under this package.
@@ -210,7 +245,7 @@ Set `SDL_VIDEO_DRIVER=x11` to exercise X11 explicitly.
 The demo shows [panel.tsx](examples/panel.tsx) with Intel One Mono data from Vector Lab.
 It replays the display list in one render pass, with the same shaders and instance
 data as the browser. It runs in Bun with a small Dawn bridge in `packages/native`.
-A platform host API and a standalone scriptc build remain open.
+A standalone scriptc build remains open.
 
 ## Browser demo
 
@@ -227,7 +262,7 @@ nix shell nixpkgs#clang nixpkgs#binutils -c bun run native
 ```
 
 This compiles the demo views, `Ui`, layout, text layout and paint with scriptc, sends
-them pointer, wheel and key events, and compares 202 display lists with Bun's, byte for
+them pointer, wheel, key and text events, and compares 206 display lists with Bun's, byte for
 byte. It needs the dependencies of `packages/native`, but no GPU or window. Code
 that [native/core.ts](native/core.ts) reaches must not import ArkType or the style
 compiler at run time. Compiled styles are read from our own build output and are

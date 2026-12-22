@@ -28,13 +28,11 @@ export function hasModifier({ ctrlKey, altKey, metaKey }: KeyInput) {
 	return ctrlKey || altKey || metaKey;
 }
 
-// The character that a key press types. Dead keys, input methods and characters outside the BMP
-// need text input events from the host.
-export function textOf({ key, ctrlKey, altKey, metaKey }: KeyInput): string | null {
-	if (key.length !== 1 || metaKey) return null;
+// Whether the key press types a character, which the host then sends as text.
+export function typesText({ key, ctrlKey, altKey, metaKey }: KeyInput): boolean {
+	if (key.length !== 1 || metaKey) return false;
 	// Windows reports AltGr as Ctrl with Alt. Option on macOS types letters outside ASCII.
-	if (ctrlKey) return altKey ? key : null;
-	return altKey && key <= "~" ? null : key;
+	return ctrlKey ? altKey : !altKey || key > "~";
 }
 
 export function navOf(key: KeyInput): Nav | null {

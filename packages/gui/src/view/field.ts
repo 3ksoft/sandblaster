@@ -15,6 +15,10 @@ export function startEdit(text: string): Edit {
 	return { text, base: text, anchor: 0, caret: text.length };
 }
 
+export function selectionOf({ text, anchor, caret }: Edit): string {
+	return text.slice(Math.min(anchor, caret), Math.max(anchor, caret));
+}
+
 export function replaceSelection({ text, base, anchor, caret }: Edit, insert: string): Edit {
 	const start = Math.min(anchor, caret), at = start + insert.length;
 	return { text: text.slice(0, start) + insert + text.slice(Math.max(anchor, caret)), base, anchor: at, caret: at };
@@ -41,7 +45,7 @@ function word(text: string, from: number, by: -1 | 1) {
 	return at;
 }
 
-// Returns null for a key that does not edit. Typed characters go to replaceSelection.
+// Returns null for a key that does not edit. Characters come separately, as text.
 export function editKey(edit: Edit, key: KeyInput): Edit | null {
 	const { text, base, anchor, caret } = edit;
 	const start = Math.min(anchor, caret), end = Math.max(anchor, caret);

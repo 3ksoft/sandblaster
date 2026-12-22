@@ -6,10 +6,10 @@ import { packFonts } from "../src/render/fonts.js";
 import { rectShader, textShader } from "../src/render/shaders.generated.js";
 import type { DisplayList } from "../src/schema/index.js";
 import { Ui } from "../src/view/index.js";
-import type { KeyInput } from "../src/view/input.js";
 import { initialState, Panel } from "./panel.js";
 import { styles } from "./styles.js";
 import { Tuning, tuningState } from "./tuning.js";
+import { dispatch } from "./windowInput.js";
 
 const state = initialState(), tuning = tuningState();
 const all = Bun.argv.includes("--tuning");
@@ -17,20 +17,6 @@ const size = new Float32Array(4);
 const input = new Float32Array(4);
 let open = true;
 
-// The keys this demo uses, by SDL scancode. Characters come from the keyboard layout.
-const codes: Record<number,string> = {
-	4:"KeyA", 23:"KeyT", 40:"Enter", 41:"Escape", 42:"Backspace", 43:"Tab", 44:"Space",
-	74:"Home", 76:"Delete", 77:"End",
-	79:"ArrowRight", 80:"ArrowLeft", 81:"ArrowDown", 82:"ArrowUp", 88:"NumpadEnter",
-};
-function keyInput(): KeyInput {
-	const [scancode,mod,repeat,char] = input as unknown as [number,number,number,number];
-	const code = codes[scancode] ?? "";
-	return {
-		code, key:char ? String.fromCodePoint(char) : code, repeat:repeat > 0,
-		shiftKey:(mod & 0x3) > 0, ctrlKey:(mod & 0xc0) > 0, altKey:(mod & 0x300) > 0, metaKey:(mod & 0xc00) > 0,
-	};
-}
 function toggleTheme() {
 	state.theme = state.theme ? 0 : 1;
 }
@@ -115,10 +101,7 @@ async function run(smoke: boolean) {
 			dirty = true;
 			continue;
 		}
-		if (event === 6) ui.key(keyInput());
-		// SDL counts notches of the wheel, positive away from the user.
-		else if (event === 7) ui.wheel({ x:input[0]!,y:input[1]! },{ x:40*input[2]!,y:-40*input[3]! });
-		else ui.pointer((["move","down","up","cancel"] as const)[event-2]!,{ x:input[0]!,y:input[1]! });
+		dispatch(ui,event,input);
 		dirty ||= ui.dirty;
 	}
 }

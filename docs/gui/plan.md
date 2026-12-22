@@ -42,7 +42,7 @@ the same glyph metrics ([ADR-0003](decisions/0003-text-metrics-from-font-data.md
 | [0007](decisions/0007-layout-restricted-flex.md) | Own restricted flex layout | proposed |
 | [0008](decisions/0008-tailwind-subset-compiled.md) | Tailwind subset compiled at build time | proposed |
 | [0009](decisions/0009-user-api-and-reactivity.md) | `view(state)` in TSX, rebuilt in full on change | accepted |
-| [0010](decisions/0010-platform-host-and-native-window.md) | Platform host and native window | open |
+| [0010](decisions/0010-platform-host-and-native-window.md) | The host drives the engine; hidden input for text in browsers, SDL3 natively | accepted |
 | [0011](decisions/0011-focus-and-input-for-game-overlays.md) | Focus and input for UI layered over a game | accepted |
 | [0012](decisions/0012-accessibility.md) | Accessibility through a semantic tree, AccessKit later | deferred |
 | [0013](decisions/0013-first-target-tuning-panel.md) | The tuning panel is the first real target | proposed |
@@ -119,16 +119,16 @@ and wide viewport widths.
 
 ### Stage 4: interaction
 
-Status: **in progress**. Steps 1 to 4 are done. `Ui` in `packages/gui/src/view` runs the view,
+Status: **done**. `Ui` in `packages/gui/src/view` runs the view,
 keeps hover, press, focus, scroll, the edited text, the open popup and the tooltip by element ID,
 and hit tests the layout boxes. Each `Ui` has an input policy and accepts pointer, wheel, key and
 navigation events, and the time for tooltips. Class strings are collected from the TSX source at
 build time. Both demos and the CSS comparison use the same panel in TSX, and scriptc compiles it.
-Nothing reads gamepads yet: `ui.nav()` is tested, but the events will come from the host (step 5)
-or from kit's input layer. Fields take characters from key events until the host delivers text
-input, input methods and the clipboard. The engine provides the text field, popups and tooltips.
-The other widgets are components in `packages/gui/examples/controls.tsx`, and the scene
-`?scene=tuning` uses all of them. They get a permanent place with their first consumer (stage 5).
+The engine provides the text field, popups and tooltips. The other widgets are components in
+`packages/gui/examples/controls.tsx`, and the scene `?scene=tuning` uses all of them. They get a
+permanent place with their first consumer (stage 5). `attach` in `packages/gui/src/host/browser.ts`
+connects a canvas, and `bun run host` checks it with real input in Chromium. Firefox and Safari are
+not tested. Gamepads stay with kit's input layer, so they are checked with its screens (stage 6).
 
 1. Elements in TSX from `view(state)`, with engine state kept by element identity ([ADR-0009](decisions/0009-user-api-and-reactivity.md)).
 2. Hit testing from the same `LayoutBox[]` as paint. Hover, active, focus, disabled states.
@@ -138,7 +138,7 @@ The other widgets are components in `packages/gui/examples/controls.tsx`, and th
    section, tooltip.
 5. Platform host interface for the browser ([ADR-0010](decisions/0010-platform-host-and-native-window.md)).
 
-Done when: every widget works by mouse, keyboard and gamepad in a demo page, checked with frames sequences.
+Done when: every widget works by mouse and keyboard in a demo page, checked with frames sequences.
 
 ### Stage 5: tuning panel
 
@@ -159,13 +159,14 @@ Done when: no game keeps its own `tuningPanel.ts` or `tuningStore.ts`.
 Move `@salina/kit` (input, glyphs, controls view, screens, talk) into sandblaster and port its DOM
 screens to the GUI engine. Games import it from sandblaster. Salina's CHANGELOG gets a migration note.
 
-Done when: mniam and theminer run on the moved kit with no DOM screens left.
+Done when: mniam and theminer run on the moved kit with no DOM screens left, and their screens work
+by gamepad, keyboard and mouse.
 
 ### Stage 7: native
 
 Status: **experiment**. The [SDL3 demo](../../packages/gui/README.md#sdl3-demo)
-uses Bun FFI to exercise Dawn presentation on Wayland and X11. The scriptc
-bindings and the full host interface remain open.
+uses Bun FFI to exercise Dawn presentation on Wayland and X11, with input, text, clipboard and
+cursor. The scriptc bindings remain open.
 
 1. Render pipelines, render passes and surface presentation in `packages/native`.
 2. Native platform host: window, events, clipboard, IME, cursor ([ADR-0010](decisions/0010-platform-host-and-native-window.md)).

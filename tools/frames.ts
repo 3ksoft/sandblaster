@@ -31,6 +31,8 @@ const HELP = `bun frames.ts <url> [opcje]
   --headed           z oknem zamiast headless (wymaga DISPLAY/WAYLAND)
 
 JS jest wyrażeniem wykonywanym na stronie (await dozwolony). Zmienna i = numer klatki w --step.
+Prawdziwe wejście (klawisze, mysz, dotyk, IME, schowek) wysyła await __input(metoda, parametry),
+czyli Input.<metoda> z Chrome DevTools Protocol.
 Env: CHROME_BIN (domyślnie chromium).`;
 
 type Options = Record<string, string | true>;
@@ -102,7 +104,12 @@ try {
 		socket!.onerror = ko;
 	});
 	const cdp = connect(socket, (method, params) => {
-		if (method === "Runtime.consoleAPICalled") {
+		if (method === "Runtime.bindingCalled" && params.name === "__framesInput") {
+			const { id, method, input } = JSON.parse(params.payload);
+			const reply = (error: string | null) =>
+				cdp("Runtime.evaluate", { expression: `__framesReply(${id}, ${JSON.stringify(error)})` }).catch(() => {});
+			cdp(`Input.${method}`, input).then(() => reply(null), (e: Error) => reply(e.message));
+		} else if (method === "Runtime.consoleAPICalled") {
 			const text = params.args.map((a: any) => a.value ?? a.description ?? a.type).join(" ");
 			log(`[${params.type}] ${text}`);
 		} else if (method === "Runtime.exceptionThrown") {
@@ -141,6 +148,16 @@ try {
 				if (ctx && type === "webgpu") this.__framesWebgpu = true;
 				return ctx;
 			}; }`,
+	});
+	// __input() ze strony: syntetyczne zdarzenia DOM nie wpisują tekstu, nie ruszają fokusu ani schowka.
+	await cdp("Runtime.addBinding", { name: "__framesInput" });
+	await cdp("Page.addScriptToEvaluateOnNewDocument", {
+		source: `{ const waiting = new Map(); let last = 0;
+			window.__framesReply = (id, error) => { const { ok, ko } = waiting.get(id); waiting.delete(id); error ? ko(Error(error)) : ok(); };
+			window.__input = (method, input = {}) => new Promise((ok, ko) => {
+				waiting.set(++last, { ok, ko });
+				__framesInput(JSON.stringify({ id: last, method, input }));
+			}); }`,
 	});
 	await cdp("Page.navigate", { url });
 	const loaded = () =>
