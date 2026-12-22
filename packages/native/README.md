@@ -49,6 +49,13 @@ CLOUD_ARTIFACT="$HOME/Projects/games/cloud-compute/packages/game/public/game.art
   nix shell nixpkgs#clang nixpkgs#binutils -c bun run --cwd packages/native test:runtime
 ```
 
+## SDL3 window experiment
+
+The [GUI demo](../gui/README.md#sdl3-demo) uses Bun FFI and a separate
+`build/window.so` linked to SDL3 and the same pinned Dawn library. Build it
+with `bun run build:window` in this directory with clang++ available.
+The compute bindings and their scriptc builds do not depend on SDL.
+
 ## Terminal rendering demo
 
 From the repository root on NixOS, after installing the native dependencies:

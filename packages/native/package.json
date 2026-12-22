@@ -19,7 +19,8 @@
     "test:texture": "scriptc build test/texture-smoke.ts --ffi ffi.json -o build/texture-smoke && ./build/texture-smoke",
     "test:runtime": "bun run scripts/example.ts && scriptc build test/runtime-smoke.ts --ffi ffi.json -o build/runtime-smoke && ./build/runtime-smoke",
     "build:terminal": "bun run build && bun run scripts/terminal.ts && bash scripts/build-terminal.sh",
-    "demo:terminal": "bun run build:terminal && ./build/terminal"
+    "demo:terminal": "bun run build:terminal && ./build/terminal",
+    "build:window": "bash scripts/build-window.sh"
   },
   "devDependencies": {
     "scriptc": "0.6.0",
