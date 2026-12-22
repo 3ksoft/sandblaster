@@ -149,6 +149,15 @@ try {
 				return ctx;
 			}; }`,
 	});
+	// Zapamiętaj, że strona dostała null zamiast adaptera (patrz sonda niżej).
+	await cdp("Page.addScriptToEvaluateOnNewDocument", {
+		source: `if (window.GPU) { const ask = GPU.prototype.requestAdapter;
+			GPU.prototype.requestAdapter = async function (...options) {
+				const adapter = await ask.apply(this, options);
+				if (!adapter) window.__framesNoAdapter = true;
+				return adapter;
+			}; }`,
+	});
 	// __input() ze strony: syntetyczne zdarzenia DOM nie wpisują tekstu, nie ruszają fokusu ani schowka.
 	await cdp("Runtime.addBinding", { name: "__framesInput" });
 	await cdp("Page.addScriptToEvaluateOnNewDocument", {
@@ -179,6 +188,8 @@ try {
 	}
 	if (!gpu || gpu === "brak navigator.gpu") throw new Error(`WebGPU niedostępne (${gpu || "brak adaptera"})`);
 	log(`[frames] WebGPU: ${gpu}`);
+	// Sonda potrafi trafić na adapter za pierwszym razem, choć strona chwilę wcześniej dostała null.
+	cold ||= await evaluate("!!window.__framesNoAdapter");
 	if (cold || pageErrors) {
 		log(`[frames] GPU nie był gotowy przy starcie strony — przeładowanie`);
 		pageErrors = 0;

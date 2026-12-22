@@ -163,7 +163,8 @@ Exit 2 stops before Chromium starts: the message goes to stderr and the director
    a `webgpu` context.
 3. Load the page, then probe `navigator.gpu.requestAdapter()` until it returns an
    adapter (up to 20 s) and log it (`[frames] WebGPU: nvidia ampere`). If the first
-   probe failed, or the page has already thrown, reload the page once on the warm GPU.
+   probe failed, the page itself got `null` (a hook on `requestAdapter` records it), or
+   the page has already thrown, reload the page once on the warm GPU.
 4. `--wait`, then `--setup`, then `--settle` frames.
 5. For each shot: `--step` (or `--raf` frames), then the capture. Inside a
    `requestAnimationFrame` callback, copy each tagged canvas with `toDataURL`, set the
