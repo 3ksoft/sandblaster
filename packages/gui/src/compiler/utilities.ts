@@ -16,6 +16,8 @@ for (const align of ["start", "end", "center", "stretch"] as const)
 	utilities.set("items-" + align, { align });
 for (const justify of ["start", "center", "end", "between"] as const)
 	utilities.set("justify-" + justify, { justify });
+for (const textAlign of ["left", "center", "right"] as const)
+	utilities.set("text-" + textAlign, { textAlign });
 for (const overflow of ["visible", "hidden", "scroll"] as const)
 	utilities.set("overflow-" + overflow, { overflow });
 

@@ -30,10 +30,12 @@ export const DrawText = type({
 });
 export type DrawText = typeof DrawText.infer;
 
-export const DrawImage = type({ ...command, kind: "'image'", rect: Rect, image: Index });
+// Rect and text colors already include opacity. Images and shaders apply it when drawn.
+const surface = { ...command, rect: Rect, opacity: "0 <= number <= 1" } as const;
+export const DrawImage = type({ ...surface, kind: "'image'", image: Index });
 export type DrawImage = typeof DrawImage.infer;
 
-export const DrawShader = type({ ...command, kind: "'shader'", rect: Rect, slot: Index });
+export const DrawShader = type({ ...surface, kind: "'shader'", slot: Index });
 export type DrawShader = typeof DrawShader.infer;
 
 export const DrawCommand = type.or(DrawRect, DrawText, DrawImage, DrawShader);

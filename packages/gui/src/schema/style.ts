@@ -49,6 +49,7 @@ const styleFields = {
 	"opacity?": "0 <= number <= 1",
 	"font?": Index,
 	"fontSize?": "number > 0",
+	"textAlign?": "'left' | 'center' | 'right'",
 	"textColor?": Color,
 } as const;
 

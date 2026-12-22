@@ -1,7 +1,10 @@
 import { TextEngine } from "../../vector/src/text.js";
-import { initialState, panelBoxes, ids } from "./panel.js";
+import { initialState, panelBoxes, panelCommands, ids } from "./panel.js";
 import { panelData } from "./styles.js";
-import { Rect } from "../src/schema/index.js";
+import { compileStyles } from "../src/compiler/index.js";
+import { computeLayout } from "../src/layout/index.js";
+import { paint, type LayoutText } from "../src/paint/index.js";
+import { CompiledLayout, Point, Rect, type DisplayList } from "../src/schema/index.js";
 
 const dir = import.meta.dir;
 const fonts = dir + "/../../vector/public/generated/intel/";
@@ -35,8 +38,42 @@ const inspect = `(async () => {
 		if (y !== top) lines.push(i);
 		top = y;
 	}
-	return { boxes, lines, text:text.data };
+	// Left edge of the first character and vertical center of each rendered line.
+	const runs = {};
+	for (const element of document.querySelectorAll("[id]")) {
+		const node = element.firstChild;
+		if (node?.nodeType !== Node.TEXT_NODE || !node.data.trim() || element.id === "probe") continue;
+		const rows = runs[element.id] = [];
+		for (let i=0; i<node.length; i++) {
+			range.setStart(node,i);
+			range.setEnd(node,i+1);
+			const { x,y,height } = range.getBoundingClientRect();
+			if (y+height/2 !== rows.at(-1)?.y) rows.push({ x,y:y+height/2 });
+		}
+	}
+	return { boxes, lines, runs, text:text.data };
 })()`;
+
+const layoutText: LayoutText = (str,size,max,face) => engines[face]!.layout(str,size,max);
+const note = "Change gravity to preview the simulation before applying changes.";
+const noteStyles = compileStyles(["items-start","w-48 p-2 border-2 text-sm text-center"]);
+const noteTree = CompiledLayout.assert({ root:0, compiled:noteStyles, nodes:[
+	{ id:0, style:noteStyles.indices[0], kind:"box", children:[1] },
+	{ id:1, style:noteStyles.indices[1], kind:"text", text:note },
+] });
+
+// Origins of the painted lines, converted from the baseline to the line center.
+function paintedLines(list: DisplayList) {
+	return list.filter(c => c.kind === "text").map(({ style,glyphs }) => {
+		const { ascent,descent } = engines[style.font]!.font;
+		const rows: Point[] = [];
+		for (const g of glyphs) {
+			const y = g.y-(ascent+descent)/2*style.size;
+			if (y !== rows.at(-1)?.y) rows.push({ x:g.x,y });
+		}
+		return rows;
+	});
+}
 
 try {
 	for (const [width,height] of [[400,400],[760,500]] as const) {
@@ -48,7 +85,7 @@ try {
 				"--out",out,"--size",width+"x"+height,"--scale",String(scale),
 				"--wait","document.fonts.status === 'loaded'","--eval",inspect], { stdout:"ignore",stderr:"inherit" });
 			if (await child.exited) throw Error("Reference capture failed");
-			const { boxes,lines,text } = await Bun.file(out+"/result.json").json();
+			const { boxes,lines,runs,text } = await Bun.file(out+"/result.json").json();
 			let worst = 0;
 			for (const [name,id] of Object.entries(ids)) {
 				const actual = panel.list.find(b => b.id === id)!.rect;
@@ -59,9 +96,30 @@ try {
 					worst = Math.max(worst,delta);
 				}
 			}
-			const starts = engines[0]!.layout(text,14,width-200).lines.map(line => line.start);
+			const noteBoxes = computeLayout(noteTree,{ width,height },layoutText);
+			const painted = [
+				...paintedLines(panelCommands(panel,layoutText,initialState())),
+				...paintedLines(paint(noteTree,noteBoxes,layoutText)),
+			];
+			// Both sides list the text in document order.
+			const names = Object.keys(runs);
+			if (names.length !== painted.length) throw Error("Text runs "+painted.length+" vs CSS "+names);
+			let shiftX = 0, shiftY = 0;
+			names.forEach((name,i) => {
+				const expected = Point.array().assert(runs[name]), actual = painted[i]!;
+				if (expected.length !== actual.length)
+					throw Error(name+" has "+actual.length+" lines vs CSS "+expected.length);
+				expected.forEach((row,n) => {
+					const dx = Math.abs(row.x-actual[n]!.x), dy = Math.abs(row.y-actual[n]!.y);
+					// Chrome rounds ascent, descent and half the leading to whole pixels.
+					if (dx > 0.25 || dy > 1) throw Error(name+" line "+n+" "+JSON.stringify([actual[n],row]));
+					shiftX = Math.max(shiftX,dx);
+					shiftY = Math.max(shiftY,dy);
+				});
+			});
+			const starts =engines[0]!.layout(text,14,width-200).lines.map(line => line.start);
 			if (JSON.stringify(lines) !== JSON.stringify(starts)) throw Error("Line starts "+starts+" vs CSS "+lines);
-			console.log(width,"DPR",scale,"max delta",worst.toFixed(3),"px, line starts",starts);
+			console.log(width,"DPR",scale,"max delta",worst.toFixed(3),"px, text",shiftX.toFixed(3),shiftY.toFixed(3),"px, line starts",starts);
 		}
 	}
 } finally {

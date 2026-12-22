@@ -1,4 +1,5 @@
 import { computeLayout, type MeasureText } from "../src/layout/index.js";
+import { paint, type LayoutText } from "../src/paint/index.js";
 import { type } from "arktype";
 import { type CompiledLayout, type Point } from "../src/schema/index.js";
 import { resolveStyle } from "../src/style/resolve.js";
@@ -32,25 +33,34 @@ export function panelBoxes(layout: CompiledLayout, width: number, height: number
 	] as const);
 	const nodes = layout.nodes.map(node => node.kind === "text"
 		? { ...node, text: values.get(node.id) ?? node.text } : node);
-	const list = computeLayout({ ...layout, nodes },{ width,height },measure,options);
+	const tree = { ...layout, nodes };
+	const list = computeLayout(tree,{ width,height },measure,options);
 	const rects = new Map(list.map(box => [box.id,box.rect]));
-	const byId = new Map(nodes.map(node => [node.id,node]));
-	function style(key: keyof typeof ids) {
-		const node = byId.get(ids[key])!;
-		return resolveStyle(layout.compiled,node.style,states[node.id],state.theme);
-	}
-	function label(key: keyof typeof ids) {
-		const node = byId.get(ids[key])!;
-		if (node.kind !== "text") throw Error("Expected panel label");
-		return node.text;
-	}
 	return {
-		list, style, label, panel: rects.get(ids.panel)!, slider: rects.get(ids.slider)!,
+		tree, options, list, panel: rects.get(ids.panel)!, slider: rects.get(ids.slider)!,
 		reset: rects.get(ids.reset)!, apply: rects.get(ids.apply)!, theme: rects.get(ids.theme)!,
-		heading: rects.get(ids.heading)!, gravity: rects.get(ids.gravity)!, value: rects.get(ids.value)!,
-		low: rects.get(ids.low)!, high: rects.get(ids.high)!, applied: rects.get(ids.applied)!,
-		divider: rects.get(ids.divider)!,
 	};
+}
+
+// The slider is not a widget yet, so the panel appends its track and thumb.
+export function panelCommands(boxes: ReturnType<typeof panelBoxes>, text: LayoutText, state: PanelState) {
+	const { tree, options, list, slider } = boxes;
+	const commands = paint(tree,list,text,options);
+	function style(id: number) {
+		return resolveStyle(tree.compiled,tree.nodes.find(node => node.id === id)!.style,{},state.theme);
+	}
+	const { clip } = list.find(box => box.id === ids.slider)!;
+	function pill(x: number, width: number, height: number, fill: number) {
+		const rect = { x, y:slider.y+(slider.height-height)/2, width, height };
+		commands.push({ kind:"rect", clip, rect, fill, radii:[16,16,16,16] });
+	}
+	const accent = style(ids.slider).textColor!;
+	const left = slider.x+8, span = slider.width-16, progress = span*state.draft/20;
+	pill(left,span,6,style(ids.divider).background!);
+	pill(left,progress,6,accent);
+	pill(left+progress-8,16,16,accent);
+	pill(left+progress-3,6,6,0xffffffff);
+	return commands;
 }
 
 export function pointer(state: PanelState, boxes: ReturnType<typeof panelBoxes>,

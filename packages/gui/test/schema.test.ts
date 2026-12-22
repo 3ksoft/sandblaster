@@ -12,7 +12,7 @@ test("logical geometry permits negative positions but rejects invalid extents", 
 	expect(Rect.allows({ ...rect, y: Infinity })).toBe(false);
 	expect(Clip.allows({ rect, radii: [1, 2, 3] })).toBe(false);
 	expect(LayoutBox.allows({
-		id: 0, rect, clip, contentSize: { width: 220, height: 24 }, scroll: { x: 10, y: 0 },
+		id: 0, rect, clip, contentClip: clip, contentSize: { width: 220, height: 24 }, scroll: { x: 10, y: 0 },
 	})).toBe(true);
 });
 
@@ -45,15 +45,15 @@ test("the display list preserves command order and rejects missing clips and mix
 	const list: DisplayList = [
 		{ kind: "rect", clip, rect, fill: 0x112233ff, radii: [1, 2, 3, 4] },
 		{ kind: "text", clip, style: { font: 1, size: 12, color: 0xff }, glyphs: [{ glyph: 5, x: 1.5, y: 12 }] },
-		{ kind: "image", clip, rect, image: 2 },
-		{ kind: "shader", clip, rect, slot: 1 },
+		{ kind: "image", clip, rect, opacity: 1, image: 2 },
+		{ kind: "shader", clip, rect, opacity: 0.5, slot: 1 },
 	];
 	const result = DisplayList.assert(list);
 	expect(result.map(cmd => cmd.kind)).toEqual(["rect", "text", "image", "shader"]);
 	const text = result[1]!;
 	if (text.kind !== "text") throw Error("Expected text");
 	expect(text.glyphs[0]!.x).toBe(1.5);
-	expect(DisplayList.allows([{ kind: "image", image: 2, rect }])).toBe(false);
+	expect(DisplayList.allows([{ kind: "image", image: 2, opacity: 1, rect }])).toBe(false);
 	expect(DisplayList.allows([{ ...text, image: 2 }])).toBe(false);
 	expect(DisplayList.allows([{ ...text, glyphs: [{ glyph: 0.1, x: 0, y: 0 }] }])).toBe(false);
 });

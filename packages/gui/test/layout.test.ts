@@ -82,10 +82,25 @@ test("scroll clamps to content, clips descendants and leaves siblings in place",
 		"size-40 shrink-0","grow"],[[1,4],[2],[3],[],[]],{ scroll:{ 1:{ x:-20,y:90 } } });
 	expect(boxes[1]!.contentSize).toEqual({ width:96,height:144 });
 	expect(boxes[1]!.scroll).toEqual({ x:0,y:44 });
-	expect(boxes[1]!.clip.radii).toEqual([8,8,8,8]);
+	expect(boxes[1]!.clip).toEqual(boxes[0]!.clip);
+	expect(boxes[1]!.contentClip.radii).toEqual([8,8,8,8]);
 	expect(boxes[2]!.rect.y).toBe(-36);
 	expect(boxes[3]!.clip.rect).toEqual({ x:8,y:0,width:80,height:92 });
 	expect(boxes[4]!.clip.rect).toEqual(boxes[0]!.rect);
+});
+
+test("overflow clips inside the border with a reduced radius, also at fractional positions", () => {
+	const boxes = layout(["items-center justify-center","border-2 rounded-lg size-20 overflow-hidden","size-40 shrink-0"],
+		[[1],[2],[]],{},measure,200.3,100.7);
+	const { x,y } = boxes[1]!.rect;
+	expect(boxes[1]!.clip).toEqual(boxes[0]!.clip);
+	expect(boxes[2]!.clip).toBe(boxes[1]!.contentClip);
+	expect(boxes[2]!.clip.rect.x).toBeCloseTo(x+2);
+	expect(boxes[2]!.clip.rect.y).toBeCloseTo(y+2);
+	expect(boxes[2]!.clip.rect.width).toBeCloseTo(76);
+	expect(boxes[2]!.clip.radii).toEqual([6,6,6,6]);
+	const pill = layout(["","rounded-full border size-10 overflow-hidden"],[[1],[]]);
+	expect(pill[1]!.contentClip.radii).toEqual([19,19,19,19]);
 });
 
 test("state overrides use stable IDs even when two nodes share the same style", () => {

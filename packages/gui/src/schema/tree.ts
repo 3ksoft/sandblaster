@@ -62,12 +62,14 @@ export const LayoutOptions = type({
 });
 export type LayoutOptions = typeof LayoutOptions.infer;
 
-// Both paint and hit testing use the same screen-space clip and box.
+// Both paint and hit testing use the same screen-space clips and box. The clip
+// from the ancestors applies to the box itself, contentClip to what is inside.
 export const LayoutBox = type({
 	"+": "reject",
 	id: NodeId,
 	rect: Rect,
 	clip: Clip,
+	contentClip: Clip,
 	contentSize: Size,
 	scroll: Point,
 });

@@ -7,7 +7,8 @@
 		"./compiler": "./dist/compiler/index.js",
 		"./style": "./dist/style/resolve.js",
 		"./layout": "./dist/layout/index.js",
-		"./schema": "./dist/schema/index.js",
+		"./paint": "./dist/paint/index.js",
+		"./schema":"./dist/schema/index.js",
 		"./schema/gpu": "./dist/schema/gpu.js"
 	},
 	"scripts": {

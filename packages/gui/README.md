@@ -31,10 +31,12 @@ After a build, rerun with `bun examples/window.ts` from this directory.
 Set `SDL_VIDEO_DRIVER=x11` to exercise X11 explicitly.
 
 The demo loads `dist/panel.json` and Intel One Mono data from Vector Lab.
-It shares flex boxes between painting and hit testing, with one SDF rectangle draw
-and three Slug batches in a single render pass. It runs in Bun with a small
-Dawn bridge in `packages/native`. General display list replay,
-text clipping, a platform host API and a standalone scriptc build remain open.
+It shares flex boxes between painting and hit testing and replays the display list
+in one render pass. Adjacent rects share a draw, as do adjacent text runs with
+the same font and size. Only the slider is drawn by the demo itself, by appending
+commands. It runs in Bun with a small Dawn bridge in `packages/native`.
+Text clipping on the GPU, image and shader commands, a platform host API and
+a standalone scriptc build remain open.
 
 ## Layout
 
@@ -49,8 +51,10 @@ const boxes = computeLayout(panel, { width: 760, height: 500 },
 Pass a validated `CompiledLayout` and a font measurement function. Use
 `LayoutOptions` for state and scroll requests keyed by node ID. The output
 is a flat array in tree paint order. Hidden subtrees are omitted. Each box
-contains a screen-space border rect, inherited clip, content extent including
-padding and borders, and clamped scroll offset. A single rounded clip retains
+contains a screen-space border rect, content extent including padding and borders,
+and clamped scroll offset. `clip` comes from the ancestors and applies to the box
+itself. `contentClip` applies to its text and children, and with hidden or scroll
+overflow it ends at the inner edge of the border. A single rounded clip retains
 intact corners and approximates intersections of multiple rounded edges.
 
 The root defaults to the viewport. Rows default to stretch across the cross
@@ -63,8 +67,29 @@ from computing geometry. No wrapping of flex items, margins, grid or baseline al
 Run `bun run compare` here to check the panel against independent HTML/CSS
 in Chromium via `tools/frames.ts`. It checks the bounds of all nodes within
 0.25 logical pixels and compares line starts in a separate wrapping fixture at
-400 and 760 px wide, DPR 1 and 2. Captures and measurements go to
-`dist/reference-*`. This check does not compare rendered pixels.
+400 and 760 px wide, DPR 1 and 2. Painted text lines, including a centered
+paragraph, must start within 0.25 px of the browser's and sit within 1 px
+vertically, since Chrome rounds font metrics to whole pixels. Captures and
+measurements go to `dist/reference-*`. This check does not compare rendered pixels.
+
+## Paint
+
+```ts
+import { paint } from "@sandblaster/gui/paint";
+
+const commands = paint(panel, boxes,
+    (text, size, maxWidth, face) => fonts[face]!.layout(text, size, maxWidth), options);
+```
+
+Pass the same tree and options that produced the boxes. The result is a `DisplayList`
+in paint order. Commands outside their clip and fully transparent ones are left out.
+A text node acts like a CSS flex container with one anonymous item: `items-*` and
+`justify-*` place the block of lines, `text-left`, `text-center` and `text-right`
+align lines within it. Without `justify-*` the block spans the full width.
+
+Text color is not inherited and defaults to black, borders to gray-200. Opacity
+multiplies down the tree into each command. Overlapping translucent elements show
+through one another, where CSS would fade them as one group.
 
 ## Styles
 
@@ -88,7 +113,7 @@ The subset uses [Tailwind CSS 3.4.17 scales](TAILWIND-LICENSE.txt) at 16 logical
 pixels per rem. Supported utilities include flex direction, grow and shrink,
 items, justify, hidden, relative and absolute positioning, edge offsets, inset,
 padding, gap, width, height, size, min/max dimensions, overflow, background,
-border color and width, rounded corners, opacity, text color and size,
+border color and width, rounded corners, opacity, text color, size and alignment,
 normal and bold weight and italic. See [utilities.ts](src/compiler/utilities.ts)
 for exact spellings. Later classes override earlier fields in the same layer.
 Layers apply in order from base through hover, focus, active and disabled.

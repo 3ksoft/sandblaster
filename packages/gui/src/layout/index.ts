@@ -19,19 +19,29 @@ function inset(s: Style, side: number) {
 	return (s.padding?.[side] ?? 0) + (s.borderWidth ?? 0);
 }
 
-function intersect(parent: Clip, rect: Rect, style: Style): Clip {
+// Overflow clips at the inner edge of the border, like CSS.
+function clipContent(parent: Clip, box: Rect, style: Style): Clip {
+	const border = style.borderWidth ?? 0;
+	const rect = {
+		x: box.x+border, y: box.y+border,
+		width: Math.max(0,box.width-2*border), height: Math.max(0,box.height-2*border),
+	};
+	const most = Math.min(box.width,box.height)/2;
+	const inner = style.radii?.map(r => Math.max(0,Math.min(r,most)-border)) as Clip["radii"] | undefined;
 	const p = parent.rect;
 	const x = Math.max(p.x, rect.x), y = Math.max(p.y, rect.y);
 	const width = Math.max(0, Math.min(p.x+p.width, rect.x+rect.width)-x);
 	const height = Math.max(0, Math.min(p.y+p.height, rect.y+rect.height)-y);
-	if (x === p.x && y === p.y && width === p.width && height === p.height && !style.radii) return parent;
+	if (x === p.x && y === p.y && width === p.width && height === p.height && !inner) return parent;
 	// A single clip cannot represent two intersecting arcs. Keep intact corners.
+	// Edges are recomputed from sums, so allow for rounding at fractional positions.
+	const same = (a: number, b: number) => Math.abs(a-b) < 1e-6;
 	const radii: Clip["radii"] = [0,0,0,0];
-	for (const source of [parent, { rect, radii: style.radii }]) {
+	for (const source of [parent, { rect, radii: inner }]) {
 		const r = source.rect;
 		for (const i of [0,1,2,3]) {
-			const sameX = i === 1 || i === 2 ? x+width === r.x+r.width : x === r.x;
-			const sameY = i >= 2 ? y+height === r.y+r.height : y === r.y;
+			const sameX = i === 1 || i === 2 ? same(x+width,r.x+r.width) : same(x,r.x);
+			const sameY = i >= 2 ? same(y+height,r.y+r.height) : same(y,r.y);
 			if (sameX && sameY) radii[i] = Math.max(radii[i]!, source.radii?.[i] ?? 0);
 		}
 	}
@@ -189,9 +199,9 @@ export function computeLayout(tree: CompiledLayout, viewport: Size, text: Measur
 			if (s.overflow === "scroll")
 				scroll[offset] = clamp(requested?.[offset] ?? 0,0,content[axis]-rect[axis]);
 		}
-		const resolved = s.overflow === "scroll" || s.overflow === "hidden" ? intersect(clip,rect,s) : clip;
-		result.push({ id:node.id, rect, clip:resolved, contentSize:content, scroll });
-		for (const c of list) place(c,rect.x-scroll.x,rect.y-scroll.y,resolved);
+		const contentClip = s.overflow === "scroll" || s.overflow === "hidden" ? clipContent(clip,rect,s) : clip;
+		result.push({ id:node.id, rect, clip, contentClip, contentSize:content, scroll });
+		for (const c of list) place(c,rect.x-scroll.x,rect.y-scroll.y,contentClip);
 	}
 	place(root,0,0,{ rect:{ x:0,y:0,...viewport }, radii:[0,0,0,0] });
 	return result;
