@@ -47,9 +47,12 @@ export const $tree = scope({
 	"#Node": { id: "NodeId", style: "Index", "place?": "Placement" },
 	BoxNode: { "...": "Node", "+": "reject", kind: "'box'", children: "NodeId[]" },
 	TextNode: { "...": "Node", "+": "reject", kind: "'text'", text: "string" },
+	// One line of editable text. It scrolls sideways instead of wrapping, and its natural width
+	// is zero, so typing never moves the layout.
+	FieldNode: { "...": "Node", "+": "reject", kind: "'field'", text: "string", placeholder: "string" },
 	ImageNode: { "...": "Node", "+": "reject", kind: "'image'", image: "Index" },
 	ShaderNode: { "...": "Node", "+": "reject", kind: "'shader'", slot: "Index" },
-	LayoutNode: "BoxNode | TextNode | ImageNode | ShaderNode",
+	LayoutNode: "BoxNode | TextNode | FieldNode | ImageNode | ShaderNode",
 
 	// References are validated once at the data boundary, before layout follows child IDs.
 	LayoutTree: [{
@@ -73,12 +76,17 @@ export const $tree = scope({
 		return expected === null || ctx.mustBe(expected);
 	}],
 
+	// The text of a field during editing. The selection reaches from the anchor to the caret,
+	// in UTF-16 offsets.
+	FieldEdit: { "+": "reject", id: "NodeId", text: "string", anchor: "Index", caret: "Index" },
+
 	// States and scroll offsets are keyed by node ID.
 	LayoutOptions: {
 		"+": "reject",
 		"theme?": "Index",
 		"states?": "Record<string, StyleState>",
 		"scroll?": "Record<string, Point>",
+		"edit?": "FieldEdit",
 	},
 
 	// Both paint and hit testing use the same screen-space clips and box. The clip
@@ -95,18 +103,20 @@ export const $tree = scope({
 });
 
 export const {
-	NodeId, Placement, BoxNode, TextNode, ImageNode, ShaderNode, LayoutNode, LayoutTree, CompiledLayout,
-	LayoutOptions, LayoutBox,
+	NodeId, Placement, BoxNode, TextNode, FieldNode, ImageNode, ShaderNode, LayoutNode, LayoutTree,
+	CompiledLayout, FieldEdit, LayoutOptions, LayoutBox,
 } = $tree.export();
 
 export type NodeId = typeof NodeId.infer;
 export type Placement = typeof Placement.infer;
 export type BoxNode = typeof BoxNode.infer;
 export type TextNode = typeof TextNode.infer;
+export type FieldNode = typeof FieldNode.infer;
 export type ImageNode = typeof ImageNode.infer;
 export type ShaderNode = typeof ShaderNode.infer;
 export type LayoutNode = typeof LayoutNode.infer;
 export type LayoutTree = typeof LayoutTree.infer;
 export type CompiledLayout = typeof CompiledLayout.infer;
+export type FieldEdit = typeof FieldEdit.infer;
 export type LayoutOptions = typeof LayoutOptions.infer;
 export type LayoutBox = typeof LayoutBox.infer;

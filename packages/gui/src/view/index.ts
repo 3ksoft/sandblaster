@@ -1,19 +1,20 @@
 import type { DragPoint, Element } from "../jsx-runtime.js";
 import { computeLayout } from "../layout/index.js";
-import { contentRect, paint, type LayoutText } from "../paint/index.js";
+import { caretX, contentRect, fieldLine, paint, type LayoutText } from "../paint/index.js";
 import type {
 	DisplayList, LayoutBox, LayoutOptions, Point, Radii, Rect, Size, StyleSheet, StyleState,
 } from "../schema/index.js";
 import { resolveStyle } from "../style/resolve.js";
+import { editKey, replaceSelection, startEdit, type Edit } from "./field.js";
 import { nearest } from "./focus.js";
-import { hasModifier, navOf, type KeyInput, type Nav } from "./input.js";
+import { hasModifier, navOf, textOf, type KeyInput, type Nav } from "./input.js";
 import { createTreeBuilder, type ViewTree } from "./tree.js";
 
 /**
  * What the UI takes away from the game under it:
  * - "modal": all input, like a pause menu or an application window;
- * - "overlay": the pointer over what it paints, and the keyboard only while an element with `onKey`
- *   has focus, so a click on a button leaves the keyboard to the game;
+ * - "overlay": the pointer over what it paints, and the keyboard only while a text field or another
+ *   element with `onKey` has focus, so a click on a button leaves the keyboard to the game;
  * - "passive": nothing.
  */
 export type InputPolicy = "modal" | "overlay" | "passive";
@@ -49,9 +50,9 @@ function overshoot(start: number, size: number, viewStart: number, viewSize: num
 	return Math.max(0, Math.min(start + size - viewStart - viewSize, start - viewStart));
 }
 
-// Runs the view after a change and keeps what must outlive it: hover, press, focus and scroll,
-// by element ID. All positions are in logical pixels. The input methods return whether the UI
-// took the event. The game must ignore the ones it took.
+// Runs the view after a change and keeps what must outlive it: hover, press, focus, scroll and
+// the text being edited, by element ID. All positions are in logical pixels. The input methods
+// return whether the UI took the event. The game must ignore the ones it took.
 export class Ui {
 	private build: (view: Element) => ViewTree;
 	private tree: ViewTree;
@@ -71,6 +72,10 @@ export class Ui {
 	// The element that gets the press and the drag.
 	private pressed: number | null = null;
 	private focused: number | null = null;
+	// Present while a field has focus. Setting it to null starts over from the value in the view.
+	private edit: Edit | null = null;
+	// Where the pointer began to select, and whether the click that gave focus still selects all.
+	private selecting: { from: number; all: boolean } | null = null;
 	private scroll = new Map<number, Point>();
 
 	constructor(private config: UiOptions) {
@@ -130,10 +135,7 @@ export class Ui {
 		const path = this.path(point);
 		if (action === "down") {
 			if (this.pressed !== null) this.release();
-			const target = path.find(id => {
-				const { onPress, onDrag } = this.props(id);
-				return onPress !== undefined || onDrag !== undefined;
-			});
+			const target = path.find(id => this.pressable(id));
 			if (target !== undefined && !this.props(target).disabled) {
 				this.pressed = target;
 				this.active = path;
@@ -141,11 +143,17 @@ export class Ui {
 			}
 			// A press beside the controls ends typing, but a menu keeps its selection.
 			const next = path.find(id => this.focusable(id)) ?? null;
-			if (next !== null || (this.focused !== null && this.props(this.focused).onKey)) this.focus(next);
+			const all = next !== this.focused;
+			if (next !== null || (this.focused !== null && this.typing(this.focused))) this.focus(next);
+			// The handlers below must know the text that a field has just committed.
+			this.refresh();
+			if (this.edit && this.pressed !== null && this.pressed === this.focused)
+				this.selecting = { from: this.offsetAt(point), all };
 		}
 		if (this.pressed !== null) {
 			const id = this.pressed;
 			const { onPress, onDrag, disabled } = this.props(id);
+			this.select(point);
 			if (action === "up") this.release();
 			if (onDrag && !disabled) {
 				onDrag(this.dragPoint(id, point));
@@ -182,7 +190,9 @@ export class Ui {
 				const used = onKey(key);
 				this.update();
 				if (used) return true;
+				this.refresh();
 			}
+			if (this.edit && this.type(key, this.edit)) return true;
 		}
 		const shortcut = hasModifier(key) ? undefined : this.config.shortcuts?.[key.code];
 		if (shortcut) {
@@ -204,6 +214,76 @@ export class Ui {
 	 */
 	nav(nav: Nav, player = 0): boolean {
 		return this.policy === "modal" && this.navigate(nav, player);
+	}
+
+	// Returns whether the edited field used the key. Navigation follows the others, so Enter first
+	// commits and then can act on the screen around the field.
+	private type(key: KeyInput, edit: Edit): boolean {
+		const nav = navOf(key);
+		if (nav === "back") {
+			const changed = edit.text !== edit.base;
+			if (changed) this.props(this.focused!).onChange?.(edit.base);
+			this.edit = null;
+			this.update();
+			if (this.policy !== "overlay") return changed;
+			this.focus(null);
+			return true;
+		}
+		if (nav === "confirm" && key.code !== "Space") {
+			this.commit();
+			return false;
+		}
+
+		const typed = textOf(key);
+		const next = typed === null ? editKey(edit, key) : replaceSelection(edit, typed);
+		if (next === null) return false;
+		if (next.text !== edit.text && !this.paintable(next.text)) return true;
+		this.edit = next;
+		this.update();
+		if (next.text !== edit.text) this.props(this.focused!).onChange?.(next.text);
+		return true;
+	}
+
+	// Gives an edited text to the application. The field then shows what became of it.
+	private commit() {
+		const { edit, focused } = this;
+		if (!edit || focused === null) return;
+		this.edit = null;
+		this.update();
+		if (edit.text !== edit.base) this.props(focused).onCommit?.(edit.text);
+	}
+
+	// The shaper throws for a character that the font does not have.
+	private paintable(text: string) {
+		const { fontSize = 16, font = this.tree.layout.compiled.faces.regular } = this.style(this.focused!);
+		try {
+			this.config.text(text, fontSize, Infinity, font);
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
+	private line(edit: Edit) {
+		const id = this.focused!;
+		return fieldLine(edit.text, this.box(id), this.style(id), this.tree.layout.compiled, this.config.text);
+	}
+
+	private offsetAt(point: Point) {
+		const { run, x } = this.line(this.edit!);
+		const next = run.lines[0]?.items.find(g => point.x - x < g.x + g.advance / 2);
+		return next?.start ?? this.edit!.text.length;
+	}
+
+	// Moves the caret with the pointer pressed on a field.
+	private select(point: Point) {
+		const { edit, selecting } = this;
+		if (!edit || !selecting) return;
+		const caret = this.offsetAt(point);
+		if (caret !== selecting.from) selecting.all = false;
+		if (selecting.all || (edit.anchor === selecting.from && edit.caret === caret)) return;
+		this.edit = { ...edit, anchor: selecting.from, caret };
+		this.update();
 	}
 
 	private navigate(nav: Nav, player: number): boolean {
@@ -252,7 +332,12 @@ export class Ui {
 		const { nodes: before } = this.tree;
 		this.tree = this.build(this.config.view());
 		const { nodes } = this.tree;
-		for (const id of Array.from(this.scroll.keys())) if (!nodes.has(id)) this.scroll.delete(id);
+		// Only an edited field stays scrolled.
+		for (const id of Array.from(this.scroll.keys())) {
+			const node = nodes.get(id)?.node;
+			if (!node || (node.kind === "field" && id !== this.focused)) this.scroll.delete(id);
+		}
+		this.syncEdit();
 		this.layout();
 		const shown = new Set(this.layoutBoxes.map(box => box.id));
 
@@ -265,16 +350,53 @@ export class Ui {
 		if (focus !== null && (!shown.has(focus) || !this.focusable(focus))) focus = null;
 		for (const id of shown)
 			if (this.props(id).autofocus && !before.has(id) && this.focusable(id)) focus = id;
+		let committed = false;
 		if (focus !== this.focused) {
+			if (focus !== null && this.edit) {
+				committed = this.edit.text !== this.edit.base;
+				this.commit();
+			}
 			this.focused = focus;
+			this.edit = null;
+			this.syncEdit();
 			if (focus !== null) this.reveal(focus);
 			changed = true;
 		}
+		if (this.edit && this.followCaret(this.edit)) changed = true;
 		// Another element may have moved under a resting pointer.
 		if (this.pointerAt !== null && this.hover(this.path(this.pointerAt))) changed = true;
 		// Repeated only once, because a hover style that moves its element away would never settle.
 		if (changed) this.layout();
-		this.stale = false;
+		this.stale = committed;
+		if (!committed) return;
+		// The view must know the committed text, also where the new edit begins.
+		this.edit = null;
+		this.refresh();
+	}
+
+	// Begins editing in a field that has just got focus and ends it elsewhere.
+	private syncEdit() {
+		const id = this.focused;
+		const node = id === null ? undefined : this.tree.nodes.get(id)?.node;
+		if (id === null || node?.kind !== "field" || !this.focusable(id)) {
+			this.edit = null;
+			return;
+		}
+		const edit = this.edit ?? startEdit(node.text);
+		// The application may store something else than it got in onChange.
+		const kept = !this.props(id).onChange || node.text === edit.text;
+		this.edit = kept ? edit : {
+			text: node.text, base: edit.base,
+			anchor: Math.min(edit.anchor, node.text.length), caret: Math.min(edit.caret, node.text.length),
+		};
+	}
+
+	// Returns whether the field had to scroll.
+	private followCaret(edit: Edit): boolean {
+		const id = this.focused!, box = this.box(id);
+		const { width } = contentRect(box.rect, this.style(id));
+		const x = overshoot(caretX(this.line(edit).run, edit.caret), 0, box.scroll.x, width);
+		return this.scrollBy(id, { x, y: 0 }).x !== 0;
 	}
 
 	private layout() {
@@ -287,6 +409,10 @@ export class Ui {
 		const scroll: Record<string, Point> = {};
 		for (const [id, at] of this.scroll) scroll[id] = at;
 		this.options = { theme: this.config.theme?.() ?? 0, states, scroll };
+		if (this.edit && this.focused !== null) {
+			const { text, anchor, caret } = this.edit;
+			this.options.edit = { id: this.focused, text, anchor, caret };
+		}
 		const measure = (text: string, size: number, maxWidth: number, font: number) => {
 			const { width, height } = this.config.text(text, size, maxWidth, font);
 			return { width, height };
@@ -304,20 +430,33 @@ export class Ui {
 
 	private release() {
 		this.pressed = null;
+		this.selecting = null;
 		this.active = [];
 		this.update();
 	}
 
 	private focus(id: number | null) {
 		if (id === this.focused) return;
+		this.commit();
 		this.focused = id;
 		this.update();
 	}
 
+	private pressable(id: number) {
+		const { onPress, onDrag, value } = this.props(id);
+		return onPress !== undefined || onDrag !== undefined || value !== undefined;
+	}
+
+	// Whether the element holds the keyboard while it has focus.
+	private typing(id: number) {
+		const { onKey, value } = this.props(id);
+		return onKey !== undefined || value !== undefined;
+	}
+
 	private focusable(id: number) {
-		const { onPress, onDrag, onNav, onKey, disabled } = this.props(id);
+		const { onPress, onDrag, onNav, disabled } = this.props(id);
 		if (disabled || this.policy === "passive") return false;
-		if (onKey) return true;
+		if (this.typing(id)) return true;
 		// A drag alone, such as moving a window by its title, cannot be done with keys.
 		return this.policy === "modal" && (onPress !== undefined || (onDrag !== undefined && onNav !== undefined));
 	}
@@ -328,9 +467,8 @@ export class Ui {
 		if (this.policy === "modal") return true;
 		return this.layoutBoxes.some(box => {
 			if (!this.at(box, point)) return false;
-			const { onPress, onDrag } = this.props(box.id);
 			const { background = 0, borderWidth = 0 } = this.style(box.id);
-			return onPress !== undefined || onDrag !== undefined || (background & 255) > 0 || borderWidth > 0;
+			return this.pressable(box.id) || (background & 255) > 0 || borderWidth > 0;
 		});
 	}
 

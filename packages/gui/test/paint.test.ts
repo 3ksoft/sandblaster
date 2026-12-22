@@ -9,7 +9,9 @@ import { CompiledLayout, DisplayList, LayoutOptions, type LayoutNode } from "../
 const text: LayoutText = (source,size) => {
 	const lines = source.split(/[|\n]/).map((line,row) => ({
 		width:line.length*size,
-		items:Array.from(line,(char,i) => ({ id:char.charCodeAt(0), x:i*size, y:(row+0.75)*size, offsetX:0, offsetY:0 })),
+		items:Array.from(line,(char,i) => ({
+			id:char.charCodeAt(0), x:i*size, y:(row+0.75)*size, offsetX:0, offsetY:0, start:i, advance:size,
+		})),
 	}));
 	return { width:Math.max(...lines.map(l => l.width)), height:lines.length*size, lines };
 };

@@ -25,6 +25,17 @@ export interface Props {
 	onKey?: ((key: KeyInput) => boolean) | undefined;
 	/** Takes focus when the element is added to the view. */
 	autofocus?: boolean | undefined;
+	/**
+	 * Makes the element a text field with this text. The engine keeps the text, the caret and the
+	 * selection during editing. The field needs a width of its own, such as `w-16` or `grow`.
+	 */
+	value?: string | undefined;
+	/** Shown while the field is empty. */
+	placeholder?: string | undefined;
+	/** Called after each edit. The application must store the text, as `value` replaces it. */
+	onChange?: ((text: string) => void) | undefined;
+	/** Called with an edited text on Enter and when focus leaves. Then the field shows `value`. */
+	onCommit?: ((text: string) => void) | undefined;
 	children?: Child;
 }
 
@@ -37,10 +48,11 @@ export function jsx<P>(tag: string | ((props: P) => Element), props: P, key?: st
 export const jsxs = jsx;
 
 interface TagProps extends Props { key?: string | number }
+interface InputProps extends TagProps { value: string }
 
 export declare namespace JSX {
 	type Element = import("./jsx-runtime.js").Element;
 	interface ElementChildrenAttribute { children: unknown }
 	interface IntrinsicAttributes { key?: string | number }
-	interface IntrinsicElements { div: TagProps; span: TagProps; button: TagProps }
+	interface IntrinsicElements { div: TagProps; span: TagProps; button: TagProps; input: InputProps }
 }

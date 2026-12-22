@@ -42,9 +42,11 @@ Desktop toolkits assume the UI owns the keyboard and focus moves with Tab only.
 - The area of an overlay is what it paints: a background, a border or a control. Its transparent
   containers and bare labels let the pointer through. A press belongs until release to the side
   where it began.
-- An element with `onKey` holds the keyboard, like a text field or a prompt for a new key binding.
-  While it has focus the game sees no key, also those that the element does not use. In an overlay
-  Enter, Escape or a press elsewhere gives the keyboard back.
+- A text field holds the keyboard, and so does an element with `onKey`, such as a prompt for a new
+  key binding. While it has focus the game sees no key, also those that the element does not use. In
+  an overlay Enter, Escape or a press elsewhere gives the keyboard back.
+- A field commits its text on Enter and when focus leaves, whatever moves it, and Escape drops the
+  text. A field that the application disables or removes during editing drops it as well.
 - In a modal root focus also stops at elements with `onPress` and at sliders (`onDrag` with
   `onNav`). A press moves focus there. A press beside them ends typing but keeps the selection of
   a menu.

@@ -45,6 +45,7 @@ changes made elsewhere call `ui.update()`. `ui.dirty` says that a new frame is d
 | `autofocus` | Takes focus when added to the view |
 | `disabled` | No press, drag or focus, and the `disabled:` classes |
 | `key` | Identity among siblings, for items that can be reordered |
+| `value`, `placeholder`, `onChange`, `onCommit` | Text field, see [below](#text-fields) |
 
 `div`, `span` and `button` behave alike for now. An element holds either text or other
 elements. Images and shaders have no element yet.
@@ -54,7 +55,36 @@ its `key`. A condition that shows or hides an element does not move its siblings
 `active:` apply to the topmost element under the pointer and its ancestors, as in CSS, and
 during a press only to the pressed ones. `focus:` applies to the focused element alone; nothing
 marks focus by default, so give controls something like `focus:ring-2 ring-primary`. There is
-one pointer. Text fields do not exist yet.
+one pointer.
+
+### Text fields
+
+```tsx
+<input class="w-20 px-2 text-right" value={String(state.gravity)} onCommit={text => {
+    const number = Number(text.replace(",", "."));
+    if (text.trim() !== "" && Number.isFinite(number)) state.gravity = number;
+}} />
+<input class="grow px-2" value={state.filter} placeholder="Filter" onChange={text => { state.filter = text; }} />
+```
+
+An `input` is one line of text. While it has focus, the engine keeps the text, the caret and
+the selection. There are two ways to receive the text:
+
+- `onCommit` gets an edited text on Enter and when focus leaves. The field then shows `value`
+  again, so a text that the application refused disappears.
+- `onChange` gets the text after each edit. Store it, or what it should become: during editing
+  the field shows `value`.
+
+Escape brings back the text from before the edit. In an overlay Enter and Escape also give the
+keyboard back to the game; in a modal UI focus stays. Focus selects all of the text, also after
+a click. The next click places the caret, and dragging selects. Arrows, Home, End, Backspace and
+Delete work with Shift and Ctrl as usual (Alt and Cmd on macOS), and Ctrl+A selects all. `onKey`
+gets each key before the field does.
+
+The natural width of a field is only its padding and border, so give it a width or `grow`.
+A longer text scrolls to keep the caret visible. The caret does not blink, so a panel at rest
+draws nothing. Characters missing in the font are not typed. Clipboard, input methods and dead
+keys need the platform host and do not work yet.
 
 ### Input over a game
 
@@ -63,8 +93,8 @@ The `input` option says what a `Ui` takes from the game under it
 
 | `input` | Pointer | Keyboard and gamepad |
 |---|---|---|
-| `"modal"` (default) | All | All. Focus stops at `onPress`, `onKey`, and `onDrag` together with `onNav` |
-| `"overlay"` | Over what it paints and during its own press | Keys only while an element with `onKey` has focus |
+| `"modal"` (default) | All | All. Focus stops at text fields, `onPress`, `onKey`, and `onDrag` together with `onNav` |
+| `"overlay"` | Over what it paints and during its own press | Keys only while a text field or an element with `onKey` has focus |
 | `"passive"` | None | None |
 
 ```ts
@@ -105,11 +135,11 @@ bun install --cwd packages/vector --frozen-lockfile
 nix shell nixpkgs#clang -c bun run --cwd packages/gui demo
 ```
 
-Drag Gravity to edit the draft. Apply copies it to the displayed applied value.
-Reset restores the draft to 9.8. Click Light or Dark or press T to switch
+Drag Gravity or type a number to edit the draft. Apply copies it to the displayed applied
+value. Reset restores the draft to 9.8. Click Light or Dark or press T to switch
 themes. Arrows or Tab move the focus, left and right change the focused slider, and
-Enter or Space presses a button. Escape closes the window. No game or physics
-engine is attached.
+Enter or Space presses a button. Escape cancels typing or closes the window. The numeric
+keypad types nothing here yet. No game or physics engine is attached.
 
 Use `smoke` in place of `demo` to present two frames, resize, switch themes
 and save `dist/panel-0.png` and `dist/panel-1.png` under this package.
@@ -127,7 +157,8 @@ A platform host API and a standalone scriptc build remain open.
 Run `bun run dev` for the same panel in a browser. `/?scene=list` shows a scrolled
 list with rounded clipping and an overlapping popup, `/list.html` the same screen
 in plain CSS. Mouse wheel scrolls the list. `/?input=overlay` opens the panel as over
-a game: it reacts to the pointer and to T, and leaves the other keys to the page.
+a game: it reacts to the pointer and to T, and leaves the other keys to the page unless the
+number field has focus.
 
 ## Native check
 
@@ -136,7 +167,7 @@ nix shell nixpkgs#clang nixpkgs#binutils -c bun run native
 ```
 
 This compiles the demo views, `Ui`, layout, text layout and paint with scriptc, sends
-them pointer, wheel and key events, and compares 66 display lists with Bun's, byte for
+them pointer, wheel and key events, and compares 159 display lists with Bun's, byte for
 byte. It needs the dependencies of `packages/native`, but no GPU or window. Code
 that [native/core.ts](native/core.ts) reaches must not import ArkType or the style
 compiler at run time. Compiled styles are read from our own build output and are

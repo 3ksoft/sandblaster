@@ -21,7 +21,9 @@ function text(source: string, size: number, max: number, face: number): TextRun 
 	const { width, height, lines } = fonts[face]!.layout(source, size, max);
 	return { width, height, lines: lines.map(line => ({
 		width: line.width,
-		items: line.items.map(g => ({ id: g.id, x: g.x, y: g.y, offsetX: g.offsetX, offsetY: g.offsetY })),
+		items: line.items.map(g => ({
+			id: g.id, x: g.x, y: g.y, offsetX: g.offsetX, offsetY: g.offsetY, start: g.start, advance: g.advance,
+		})),
 	})) };
 }
 
@@ -53,11 +55,24 @@ for (const width of [320, 400, 760.5]) {
 	pointer("down", "apply");
 	pointer("up", "apply");
 	pointer("cancel", "apply");
-	for (const code of ["ArrowUp", "ArrowLeft", "ArrowUp", "Space", "ArrowUp", "ArrowUp", "Tab", "KeyT"]) {
+	function press(code: string, key = code) {
 		const modifiers = { shiftKey: code === "Tab", ctrlKey: false, altKey: false, metaKey: false };
-		const taken = ui.key({ code, key: code, repeat: false, ...modifiers });
+		const taken = ui.key({ code, key, repeat: false, ...modifiers });
 		console.log(code, taken, JSON.stringify(state), JSON.stringify(ui.frame(size)));
 	}
+	for (const code of ["ArrowUp", "ArrowLeft", "ArrowUp", "ArrowUp", "Space", "ArrowUp", "ArrowUp", "Tab", "KeyT"]) press(code);
+	// The arrows have reached the number field. "€" is not in the font, and the long number scrolls.
+	for (const key of "1€2,3456789012") press("Digit", key);
+	for (const code of ["ArrowLeft", "Home", "Delete", "Enter"]) press(code);
+	pointer("down", "number", 0.3);
+	pointer("move", "number", 0.9);
+	pointer("up", "number", 0.9);
+	for (const key of ["x", "Escape", "7"]) press(key);
+	pointer("down", "apply");
+	pointer("up", "apply");
+	pointer("down", "number", 0.2);
+	pointer("up", "number", 0.2);
+	for (const key of ["5", "Tab"]) press(key);
 }
 
 const list = new Ui({ view: () => List(), styles, text });

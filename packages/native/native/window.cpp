@@ -109,7 +109,7 @@ extern "C" void window_close() {
 }
 
 // Wait when idle. Coordinates are logical, the render target size is in pixels.
-// A key writes its scancode, SDL_Keymod and whether it repeats.
+// A key writes its scancode, SDL_Keymod, whether it repeats and the character it types or 0.
 extern "C" int window_event(float* out, int timeout) {
     SDL_Event e;
     if (!SDL_WaitEventTimeout(&e, timeout)) return 0;
@@ -123,9 +123,12 @@ extern "C" int window_event(float* out, int timeout) {
             out[0] = e.button.x; out[1] = e.button.y;
             return e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? 3 : 4;
         case SDL_EVENT_WINDOW_MOUSE_LEAVE: case SDL_EVENT_WINDOW_FOCUS_LOST: return 5;
-        case SDL_EVENT_KEY_DOWN:
-            out[0] = e.key.scancode; out[1] = e.key.mod; out[2] = e.key.repeat;
+        case SDL_EVENT_KEY_DOWN: {
+            auto key = SDL_GetKeyFromScancode(e.key.scancode, e.key.mod, false);
+            bool typed = key >= ' ' && key != SDLK_DELETE && key < SDLK_EXTENDED_MASK;
+            out[0] = e.key.scancode; out[1] = e.key.mod; out[2] = e.key.repeat; out[3] = typed ? key : 0;
             return 6;
+        }
     }
     return 0;
 }

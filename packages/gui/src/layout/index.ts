@@ -120,6 +120,10 @@ export function computeLayout(tree: CompiledLayout, viewport: Size, text: Measur
 				const width = axis === "width" ? Infinity : Math.max(0,rect.width-paddingWidth(s));
 				item.measured = text(node.text,s.fontSize ?? 16,width,s.font ?? tree.compiled.faces.regular);
 				natural = item.measured[axis];
+			} else if (node.kind === "field") {
+				const edited = options.edit?.id === node.id ? options.edit.text : node.text;
+				item.measured = text(edited,s.fontSize ?? 16,Infinity,s.font ?? tree.compiled.faces.regular);
+				natural = axis === "width" ? 0 : item.measured.height;
 			} else if (item.main === axis) {
 				natural = list.reduce((sum,c) => sum+c.rect[axis],0) + Math.max(0,list.length-1)*(s.gap ?? 0);
 			} else {
@@ -181,7 +185,7 @@ export function computeLayout(tree: CompiledLayout, viewport: Size, text: Measur
 			const { a,b,offset } = axes[axis];
 			let extent = inset(item.style,a)+item.measured[axis];
 			for (const c of children.get(item)!) {
-				const clips = c.style.overflow === "hidden" || c.style.overflow === "scroll";
+				const clips = c.node.kind === "field" || c.style.overflow === "hidden" || c.style.overflow === "scroll";
 				extent = Math.max(extent,c.rect[offset]+(clips ? c.rect[axis] : c.content[axis]));
 			}
 			item.content[axis] = Math.max(item.rect[axis],extent+inset(item.style,b));
@@ -198,10 +202,16 @@ export function computeLayout(tree: CompiledLayout, viewport: Size, text: Measur
 		const scroll = { x:0,y:0 };
 		for (const axis of ["width","height"] as const) {
 			const { offset } = axes[axis];
-			if (s.overflow === "scroll")
+			if (node.kind === "field" ? axis === "width" : s.overflow === "scroll")
 				scroll[offset] = clamp(requested?.[offset] ?? 0,0,content[axis]-rect[axis]);
 		}
-		const contentClip = s.overflow === "scroll" || s.overflow === "hidden" ? clipContent(clip,rect,s) : clip;
+		let contentClip = clip;
+		if (node.kind === "field") {
+			// Text scrolled out of a field must not show in its padding.
+			const left = s.padding?.[3] ?? 0, right = s.padding?.[1] ?? 0;
+			const inner = { ...rect, x:rect.x+left, width:Math.max(0,rect.width-left-right) };
+			contentClip = clipContent(clip,inner,{ borderWidth:s.borderWidth ?? 0 });
+		} else if (s.overflow === "scroll" || s.overflow === "hidden") contentClip = clipContent(clip,rect,s);
 		result.push({ id:node.id, rect, clip, contentClip, contentSize:content, scroll });
 		for (const c of list) place(c,rect.x-scroll.x,rect.y-scroll.y,contentClip);
 	}

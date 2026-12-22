@@ -28,6 +28,15 @@ export function hasModifier({ ctrlKey, altKey, metaKey }: KeyInput) {
 	return ctrlKey || altKey || metaKey;
 }
 
+// The character that a key press types. Dead keys, input methods and characters outside the BMP
+// need text input events from the host.
+export function textOf({ key, ctrlKey, altKey, metaKey }: KeyInput): string | null {
+	if (key.length !== 1 || metaKey) return null;
+	// Windows reports AltGr as Ctrl with Alt. Option on macOS types letters outside ASCII.
+	if (ctrlKey) return altKey ? key : null;
+	return altKey && key <= "~" ? null : key;
+}
+
 export function navOf(key: KeyInput): Nav | null {
 	if (hasModifier(key)) return null;
 	if (key.code === "Tab") return key.shiftKey ? "previous" : "next";

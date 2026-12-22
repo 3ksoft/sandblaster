@@ -119,12 +119,15 @@ and wide viewport widths.
 
 ### Stage 4: interaction
 
-Status: **in progress**. Steps 1 to 3 are done. `Ui` in `packages/gui/src/view` runs the view,
-keeps hover, press, focus and scroll by element ID, and hit tests the layout boxes. Each `Ui`
+Status: **in progress**. Steps 1 to 3 are done, and step 4 has text and number fields. `Ui` in
+`packages/gui/src/view` runs the view, keeps hover, press, focus, scroll and the edited text by
+element ID, and hit tests the layout boxes. Each `Ui`
 has an input policy and accepts pointer, wheel, key and navigation events. Class strings are
 collected from the TSX source at build time. Both demos and the CSS comparison use the same
 panel in TSX, and scriptc compiles it. Nothing reads gamepads yet: `ui.nav()` is tested, but
-the events will come from the host (step 5) or from kit's input layer.
+the events will come from the host (step 5) or from kit's input layer. Fields take characters
+from key events until the host delivers text input, input methods and the clipboard. The engine
+provides the text field. The slider and the number field are components of the example panel.
 
 1. Elements in TSX from `view(state)`, with engine state kept by element identity ([ADR-0009](decisions/0009-user-api-and-reactivity.md)).
 2. Hit testing from the same `LayoutBox[]` as paint. Hover, active, focus, disabled states.

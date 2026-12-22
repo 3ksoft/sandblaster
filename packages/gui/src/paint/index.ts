@@ -1,25 +1,32 @@
 import type {
-	Clip, Color, CompiledLayout, DisplayList, LayoutBox, LayoutOptions, PositionedGlyph, Rect, Style,
+	Clip, Color, CompiledLayout, CompiledStyles, DisplayList, LayoutBox, LayoutOptions, Point,
+	PositionedGlyph, Rect, Style,
 } from "../schema/index.js";
 import { resolveStyle } from "../style/resolve.js";
 
-// The part of a laid out text run that paint needs. x and y are relative to
+// The part of a laid out text run that paint and text fields need. x and y are relative to
 // the top left corner of the run, y pointing down to the baseline.
 export interface TextRun {
 	width: number;
 	height: number;
 	lines: readonly {
 		width: number;
-		items: readonly { id: number; x: number; y: number; offsetX: number; offsetY: number }[];
+		items: readonly {
+			id: number; x: number; y: number; offsetX: number; offsetY: number;
+			/** Offset of the character in the source, in UTF-16 units. */
+			start: number;
+			advance: number;
+		}[];
 	}[];
 }
 export type LayoutText = (text: string, size: number, maxWidth: number, font: number) => TextRun;
 
 // CSS initial text color and the default border and ring colors of Tailwind
-// (gray-200, blue-500 at 50%).
+// (gray-200, blue-500 at 50%). Tailwind leaves the selection to the browser.
 const defaultText = 0x000000ff;
 const defaultBorder = 0xe5e7ebff;
 const defaultRing = 0x3b82f680;
+const selection = 0x3b82f680;
 
 function fade(color: Color, opacity: number): Color {
 	return ((color & 0xffffff00) | Math.round((color & 255) * opacity)) >>> 0;
@@ -63,6 +70,21 @@ function placeText(source: string, run: TextRun, area: Rect, s: Style) {
 			({ glyph:g.id, x:start+g.x+g.offsetX, y:y+g.y+g.offsetY }));
 	});
 	return { glyphs, bounds:{ x,y,width:Math.max(width,run.width),height:run.height } };
+}
+
+// The text of a field and its top left corner on the screen, for paint and hit testing.
+// As in HTML, the line stays in the middle of a taller field.
+export function fieldLine(source: string, { rect,scroll }: LayoutBox, s: Style, { faces }: CompiledStyles,
+	text: LayoutText): Point & { run: TextRun } {
+	const area = contentRect(rect,s);
+	const run = text(source,s.fontSize ?? 16,Infinity,s.font ?? faces.regular);
+	const x = area.x-scroll.x+shift(s.textAlign,Math.max(0,area.width-run.width));
+	return { run, x, y:area.y+(area.height-run.height)/2 };
+}
+
+// Where the caret stands before the character at the offset, from the start of the line.
+export function caretX({ lines,width }: TextRun, offset: number): number {
+	return lines[0]?.items.find(g => g.start >= offset)?.x ?? width;
 }
 
 // Pass the tree and options that produced the boxes. Opacity multiplies down
@@ -119,6 +141,30 @@ export function paint(tree: CompiledLayout, boxes: readonly LayoutBox[], text: L
 			// Overhangs and stacked accents may leave the line boxes a little.
 			if (glyphs.length && visible(bounds,contentClip,size/2))
 				list.push({ kind:"text", clip:contentClip, style:{ font,size,color:textColor }, glyphs });
+		} else if (node.kind === "field") {
+			if (!visible(area,contentClip)) continue;
+			const edit = options.edit?.id === node.id ? options.edit : undefined;
+			const source = edit?.text ?? node.text;
+			const textColor = fade(s.textColor ?? defaultText,opacity);
+			const line = fieldLine(source,box,s,tree.compiled,text);
+			const bar = (x: number, width: number, fill: Color) => list.push({
+				kind:"rect", clip:contentClip, fill:fade(fill,opacity), radii:[0,0,0,0],
+				rect:{ x,y:line.y,width,height:line.run.height },
+			});
+			const from = edit ? line.x+caretX(line.run,Math.min(edit.anchor,edit.caret)) : 0;
+			const to = edit ? line.x+caretX(line.run,Math.max(edit.anchor,edit.caret)) : 0;
+			if (from < to) bar(from,to-from,selection);
+
+			const hint = source === "" && node.placeholder !== "";
+			const shown = hint ? fieldLine(node.placeholder,box,s,tree.compiled,text) : line;
+			const glyphs = (shown.run.lines[0]?.items ?? []).map((g): PositionedGlyph =>
+				({ glyph:g.id, x:shown.x+g.x+g.offsetX, y:shown.y+g.y+g.offsetY }));
+			const color = hint ? fade(textColor,0.5) : textColor;
+			const style = { font:s.font ?? tree.compiled.faces.regular, size:s.fontSize ?? 16, color };
+			if (glyphs.length && (color & 255)) list.push({ kind:"text", clip:contentClip, style, glyphs });
+			// The caret after the last character would stand just outside of a full field.
+			if (edit && from === to)
+				bar(Math.max(area.x,Math.min(Math.round(from),area.x+area.width-1)),1,s.textColor ?? defaultText);
 		} else if (opacity > 0 && area.width > 0 && area.height > 0 && visible(area,contentClip)) {
 			const base = { clip:contentClip, rect:area, opacity };
 			list.push(node.kind === "image"

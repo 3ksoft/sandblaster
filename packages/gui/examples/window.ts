@@ -12,18 +12,20 @@ import { styles } from "./styles.js";
 
 const state = initialState();
 const size = new Float32Array(4);
-const input = new Float32Array(3);
+const input = new Float32Array(4);
+let open = true;
 
-// The keys this demo uses, by SDL scancode.
+// The keys this demo uses, by SDL scancode. Characters come from the keyboard layout.
 const codes: Record<number,string> = {
-	23:"KeyT", 40:"Enter", 41:"Escape", 43:"Tab", 44:"Space",
+	4:"KeyA", 23:"KeyT", 40:"Enter", 41:"Escape", 42:"Backspace", 43:"Tab", 44:"Space",
+	74:"Home", 76:"Delete", 77:"End",
 	79:"ArrowRight", 80:"ArrowLeft", 81:"ArrowDown", 82:"ArrowUp", 88:"NumpadEnter",
 };
 function keyInput(): KeyInput {
-	const [scancode,mod,repeat] = input as unknown as [number,number,number];
+	const [scancode,mod,repeat,char] = input as unknown as [number,number,number,number];
 	const code = codes[scancode] ?? "";
 	return {
-		code, key:code, repeat:repeat > 0,
+		code, key:char ? String.fromCodePoint(char) : code, repeat:repeat > 0,
 		shiftKey:(mod & 0x3) > 0, ctrlKey:(mod & 0xc0) > 0, altKey:(mod & 0x300) > 0, metaKey:(mod & 0xc00) > 0,
 	};
 }
@@ -65,7 +67,7 @@ async function renderer() {
 		styles,
 		text: (str,em,max,face) => fonts[face]!.engine.layout(str,em,max),
 		theme: () => state.theme,
-		shortcuts: { KeyT:toggleTheme },
+		shortcuts: { KeyT:toggleTheme, Escape:() => { open = false; } },
 	});
 	return { ui, render: () => replay(ui.frame({ width:size[0]!,height:size[1]! })) };
 }
@@ -75,7 +77,7 @@ async function run(smoke: boolean) {
 	const { ui,render } = await renderer();
 	let dirty = true, frames = 0;
 	const start = performance.now();
-	while (true) {
+	while (open) {
 		if (smoke && performance.now()-start > 5000) throw Error("Window smoke test timed out");
 		if (dirty) {
 			const result = host.window_begin(size,state.theme ? 0.92 : 0.09);
@@ -109,11 +111,8 @@ async function run(smoke: boolean) {
 			dirty = true;
 			continue;
 		}
-		if (event === 6) {
-			const key = keyInput();
-			if (key.code === "Escape") return;
-			ui.key(key);
-		} else ui.pointer((["move","down","up","cancel"] as const)[event-2]!,{ x:input[0]!,y:input[1]! });
+		if (event === 6) ui.key(keyInput());
+		else ui.pointer((["move","down","up","cancel"] as const)[event-2]!,{ x:input[0]!,y:input[1]! });
 		dirty ||= ui.dirty;
 	}
 }

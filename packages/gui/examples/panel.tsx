@@ -30,6 +30,18 @@ function Slider({ value, max, onChange }: { value: number; max: number; onChange
 	</div>;
 }
 
+function format(value: number) { return String(Number(value.toPrecision(5))); }
+
+// Text that is not a number brings the old value back.
+function NumberField({ value, onChange }: { value: number; onChange: (value: number) => void }) {
+	return <input value={format(value)}
+		class="w-20 h-7 px-2 rounded-md border border-muted bg-track text-sm text-right text-primary hover:border-accent focus:ring-2 ring-primary"
+		onCommit={text => {
+			const number = Number(text.replace(",", "."));
+			if (text.trim() !== "" && Number.isFinite(number)) onChange(number);
+		}} />;
+}
+
 export function Panel({ state }: { state: PanelState }) {
 	return <div class="flex items-center justify-center p-8">
 		<div class="flex-col w-full max-w-96 p-4 gap-4 rounded-xl border border-muted bg-surface">
@@ -43,7 +55,7 @@ export function Panel({ state }: { state: PanelState }) {
 			<div class="flex-col gap-1">
 				<div class={row}>
 					<span class="text-sm text-primary">Gravity</span>
-					<span class="text-sm text-primary">{state.draft.toFixed(1)}</span>
+					<NumberField key="number" value={state.draft} onChange={value => { state.draft = Math.min(20, Math.max(0, value)); }} />
 				</div>
 				<Slider key="gravity" value={state.draft} max={20} onChange={value => { state.draft = value; }} />
 				<div class={row}>
@@ -53,7 +65,7 @@ export function Panel({ state }: { state: PanelState }) {
 			</div>
 			<div class="h-px bg-track" />
 			<div class="flex items-center gap-2">
-				<span class="grow text-xs text-secondary">Applied {state.applied.toFixed(1)}</span>
+				<span class="grow text-xs text-secondary">Applied {format(state.applied)}</span>
 				<button key="reset" class={button} onPress={() => { state.draft = 9.8; }}>Reset</button>
 				<button key="apply" class={button} onPress={() => { state.applied = state.draft; }}>Apply</button>
 			</div>

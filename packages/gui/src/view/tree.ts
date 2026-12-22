@@ -18,7 +18,7 @@ export function createTreeBuilder({ classes, compiled }: StyleSheet) {
 		const nodes = new Map<number, ViewNode>();
 
 		function add(element: Element, old: Slot | undefined, parent: number | null): Slot {
-			const { class: name = "", style: place, children } = element.props;
+			const { class: name = "", style: place, children, value, placeholder = "" } = element.props;
 			const style = styles.get(name);
 			if (style === undefined) throw new Error(`The class "${name}" was not compiled`);
 			const slot: Slot = { id: old?.id ?? nextId++, children: new Map() };
@@ -42,11 +42,14 @@ export function createTreeBuilder({ classes, compiled }: StyleSheet) {
 			}
 			visit(children, "");
 			if (text !== null && ids.length) throw new Error(`Put the text "${text}" in an element of its own`);
+			if (value !== undefined && (text !== null || ids.length)) throw new Error(`The field "${value}" cannot have children`);
 
 			const base = { id: slot.id, style, ...(place && { place }) };
-			const node: LayoutNode = text === null
-				? { ...base, kind: "box", children: ids }
-				: { ...base, kind: "text", text };
+			const node: LayoutNode = value !== undefined
+				? { ...base, kind: "field", text: value, placeholder }
+				: text === null
+					? { ...base, kind: "box", children: ids }
+					: { ...base, kind: "text", text };
 			nodes.set(slot.id, { node, element, parent });
 			return slot;
 		}
