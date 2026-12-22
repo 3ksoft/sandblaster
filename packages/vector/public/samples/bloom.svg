@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+  <path fill="#df2864" transform="rotate(0 100 100)" d="M100 100Q55 50 100 6Q145 50 100 100Z"/>
+  <path fill="#ff6257" transform="rotate(30 100 100)" d="M100 100Q55 50 100 6Q145 50 100 100Z"/>
+  <path fill="#ff963b" transform="rotate(60 100 100)" d="M100 100Q55 50 100 6Q145 50 100 100Z"/>
+  <path fill="#df2864" transform="rotate(90 100 100)" d="M100 100Q55 50 100 6Q145 50 100 100Z"/>
+  <path fill="#ff6257" transform="rotate(120 100 100)" d="M100 100Q55 50 100 6Q145 50 100 100Z"/>
+  <path fill="#ff963b" transform="rotate(150 100 100)" d="M100 100Q55 50 100 6Q145 50 100 100Z"/>
+  <path fill="#df2864" transform="rotate(180 100 100)" d="M100 100Q55 50 100 6Q145 50 100 100Z"/>
+  <path fill="#ff6257" transform="rotate(210 100 100)" d="M100 100Q55 50 100 6Q145 50 100 100Z"/>
+  <path fill="#ff963b" transform="rotate(240 100 100)" d="M100 100Q55 50 100 6Q145 50 100 100Z"/>
+  <path fill="#df2864" transform="rotate(270 100 100)" d="M100 100Q55 50 100 6Q145 50 100 100Z"/>
+  <path fill="#ff6257" transform="rotate(300 100 100)" d="M100 100Q55 50 100 6Q145 50 100 100Z"/>
+  <path fill="#ff963b" transform="rotate(330 100 100)" d="M100 100Q55 50 100 6Q145 50 100 100Z"/>
+  <path fill="#4a2149" d="M100 68Q132 68 132 100T100 132T68 100T100 68Z"/>
+  <path fill="#ffcf56" d="M100 83Q117 83 117 100T100 117T83 100T100 83Z"/>
+</svg>

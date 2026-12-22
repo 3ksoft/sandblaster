@@ -137,6 +137,25 @@ describe("sandometer", () => {
 		expect(report.skipped).toBe(0);
 	});
 
+	test("benchmarks can retain equal nonzero timestamps without counting invalid pairs", async () => {
+		const { device: gpu } = device({
+			features: ["timestamp-query"],
+			timestamps: [100_000n, 100_000n, 100_000n, 200_000n, 0n, 0n, 400_000n, 300_000n],
+		});
+		const engine = await engineOn(gpu);
+		const probe = engine.attachSandometer({ capacity: 4 })!;
+		const submit = () => engine.submit(encoder => {
+			for (let i = 0; i < 4; i++) encoder.compute({}, () => {});
+		});
+		submit();
+		expect((await probe.read()).passes.map(p => p.index)).toEqual([1]);
+		submit();
+		const report = await probe.read({ keepEqualTimestamps: true });
+		expect(report.passes.map(p => [p.index,p.durationNs])).toEqual([[0,0],[1,100_000]]);
+		expect(report.resolutionNs).toBe(100_000);
+		expect(report.gpuNs).toBe(100_000);
+	});
+
 	test("passes beyond capacity run untimed and are counted", async () => {
 		const { device: gpu, log } = device({
 			features: ["timestamp-query"],

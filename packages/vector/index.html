@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vector Lab · Sandblaster</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<header><div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+<path fill="currentColor" d="M8 2h24l-5 8H3zm-5 10h24l-5 8H-2zm2 10h24l-5 8H0z"/></svg>Sandblaster <span>/</span> <b>Vector Lab</b></div>
+<nav><a href="/">Text</a><a href="/?pixels">Pixels</a><a href="/?svg">SVG</a><a href="/?bench">Benchmark</a></nav>
+<div id="faces">
+<select id="typeface" aria-label="Typeface"><option value="dejavu">DejaVu Serif</option><option value="intel">Intel One Mono</option></select>
+<select id="variant" aria-label="Font style"><option value="regular">Regular</option><option value="bold">Bold</option><option value="italic">Italic</option><option value="bolditalic">Bold Italic</option></select>
+</div>
+<small id="status" role="status">Loading font…</small></header>
+<main>
+<section>
+<div class="intro"><h1 id="title">Glyph comparison</h1><label class="toggle"><input id="guides" type="checkbox" checked>Guides</label></div>
+<article>
+<div class="caption"><strong id="reference">Canvas 2D</strong><small>Browser reference</small></div>
+<div class="stage"><canvas id="cpu" aria-label="Canvas reference"></canvas></div>
+</article>
+<article>
+<div class="caption"><strong>Slug <em>WebGPU</em></strong><small id="timing">Analytic curves</small></div>
+<div class="stage"><canvas id="gpu" aria-label="Slug rendering"></canvas></div>
+</article>
+</section>
+<aside>
+<div class="row"><h2>Controls</h2><button id="reset">↺ Reset</button></div>
+<div id="gallery" hidden><div id="samples"></div><p id="feature"></p></div>
+<div id="typography">
+<label for="text">Sample text</label>
+<textarea id="text" rows="2" maxlength="1024" spellcheck="false">Zażółć gęślą jaźń.</textarea>
+<div id="error" role="alert"></div>
+<div class="choices"><button>AV To WA</button><button>Ąęź</button><button id="paragraph">Paragraph</button></div>
+<div class="row switches"><label class="toggle"><input id="kern" type="checkbox" checked>Kerning</label><label class="toggle"><input id="wrap" type="checkbox">Wrap</label></div>
+<small id="metrics"></small>
+<hr>
+<label for="size">Font size <output id="sizeVal"></output></label>
+<input id="size" type="range" min="6" max="160" value="68">
+</div>
+<label for="zoom">Zoom <output id="zoomVal"></output></label>
+<input id="zoom" type="range" min="0.25" max="8" step="0.05" value="1">
+<label for="angle">Rotation <output id="angleVal"></output></label>
+<input id="angle" type="range" min="-180" max="180" value="0">
+<hr>
+<dl>
+<dt id="kind">Typeface</dt><dd id="detail">DejaVu Serif</dd>
+<dt id="unit">Glyphs</dt><dd id="total"></dd>
+<dt>Pixel ratio</dt><dd id="ratio"></dd>
+</dl>
+</aside>
+</main>
+<footer><span>@sandblaster/vector</span><span>Slug algorithm by <a href="https://github.com/EricLengyel/Slug">Eric Lengyel</a></span></footer>
+<script type="module" src="/src/main.ts"></script>
+</body></html>

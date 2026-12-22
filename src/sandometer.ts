@@ -214,7 +214,7 @@ export class Sandometer {
 	 * Awaits queue completion, so the wall time reported here is the honest
 	 * cost of the submission including any queueing.
 	 */
-	async read(): Promise<SandometerReport> {
+	async read({ keepEqualTimestamps = false }: { keepEqualTimestamps?: boolean } = {}): Promise<SandometerReport> {
 		const skipped = this.skipped;
 		if (this.destroyed || this.used === 0) {
 			return { passes: [], gpuNs: 0, spanNs: 0, wallMs: 0, skipped, resolutionNs: 0 };
@@ -239,10 +239,15 @@ export class Sandometer {
 		// numbers regardless of the backend's timestamp epoch.
 		let firstBegin: bigint | undefined;
 		let lastEnd: bigint | undefined;
+		// A short pass can begin and end in the same timer tick. Benchmarks
+		// need those samples to avoid biasing the mean toward longer passes.
+		// A pair of zeroes may also be an unwritten query, so never count it.
+		const valid = (begin: bigint, end: bigint) =>
+			end > begin || (keepEqualTimestamps && begin !== 0n && end === begin);
 		for (let index = 0; index < used; index++) {
 			const begin = stamps[index * 2]!;
 			const end = stamps[index * 2 + 1]!;
-			if (end <= begin) continue;
+			if (!valid(begin, end)) continue;
 			if (firstBegin === undefined || begin < firstBegin) firstBegin = begin;
 			if (lastEnd === undefined || end > lastEnd) lastEnd = end;
 		}
@@ -253,9 +258,7 @@ export class Sandometer {
 		for (let index = 0; index < used; index++) {
 			const begin = stamps[index * 2]!;
 			const end = stamps[index * 2 + 1]!;
-			// A backend may report zero for a pass it could not stamp; treating
-			// that as a duration would silently understate the total.
-			if (end <= begin) continue;
+			if (!valid(begin, end)) continue;
 			const durationNs = Number(end - begin);
 			passes.push({
 				index,
@@ -265,7 +268,7 @@ export class Sandometer {
 				offsetNs: Number(begin - firstBegin!),
 			});
 			gpuNs += durationNs;
-			if (durationNs < resolutionNs) resolutionNs = durationNs;
+			if (durationNs > 0 && durationNs < resolutionNs) resolutionNs = durationNs;
 		}
 		return {
 			passes,
