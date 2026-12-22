@@ -6,12 +6,30 @@ import { packFonts } from "../src/render/fonts.js";
 import { rectShader, textShader } from "../src/render/shaders.generated.js";
 import type { DisplayList } from "../src/schema/index.js";
 import { Ui } from "../src/view/index.js";
+import type { KeyInput } from "../src/view/input.js";
 import { initialState, Panel } from "./panel.js";
 import { styles } from "./styles.js";
 
 const state = initialState();
 const size = new Float32Array(4);
-const mouse = new Float32Array(2);
+const input = new Float32Array(3);
+
+// The keys this demo uses, by SDL scancode.
+const codes: Record<number,string> = {
+	23:"KeyT", 40:"Enter", 41:"Escape", 43:"Tab", 44:"Space",
+	79:"ArrowRight", 80:"ArrowLeft", 81:"ArrowDown", 82:"ArrowUp", 88:"NumpadEnter",
+};
+function keyInput(): KeyInput {
+	const [scancode,mod,repeat] = input as unknown as [number,number,number];
+	const code = codes[scancode] ?? "";
+	return {
+		code, key:code, repeat:repeat > 0,
+		shiftKey:(mod & 0x3) > 0, ctrlKey:(mod & 0xc0) > 0, altKey:(mod & 0x300) > 0, metaKey:(mod & 0xc00) > 0,
+	};
+}
+function toggleTheme() {
+	state.theme = state.theme ? 0 : 1;
+}
 
 async function loadFont(path: string) {
 	const dir = import.meta.dir + "/../../vector/public/generated/intel/" + path;
@@ -47,6 +65,7 @@ async function renderer() {
 		styles,
 		text: (str,em,max,face) => fonts[face]!.engine.layout(str,em,max),
 		theme: () => state.theme,
+		shortcuts: { KeyT:toggleTheme },
 	});
 	return { ui, render: () => replay(ui.frame({ width:size[0]!,height:size[1]! })) };
 }
@@ -80,22 +99,22 @@ async function run(smoke: boolean) {
 				}
 			}
 		}
-		const event = host.window_event(mouse,dirty ? 32 : 250);
+		const event = host.window_event(input,dirty ? 32 : 250);
 		if (event < 0) {
 			if (smoke) throw Error("Window closed during smoke test");
 			return;
 		}
 		if (!event) continue;
-		if (event >= 2 && event <= 5) {
-			ui.pointer((["move","down","up","cancel"] as const)[event-2]!,{ x:mouse[0]!,y:mouse[1]! });
-			dirty ||= ui.dirty;
+		if (event === 1) {
+			dirty = true;
 			continue;
 		}
 		if (event === 6) {
-			state.theme = state.theme ? 0 : 1;
-			ui.update();
-		}
-		dirty = true;
+			const key = keyInput();
+			if (key.code === "Escape") return;
+			ui.key(key);
+		} else ui.pointer((["move","down","up","cancel"] as const)[event-2]!,{ x:input[0]!,y:input[1]! });
+		dirty ||= ui.dirty;
 	}
 }
 

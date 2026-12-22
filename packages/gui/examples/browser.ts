@@ -1,4 +1,5 @@
-// The panel from the SDL3 demo in a browser. ?scene=list shows clipping and stacking.
+// The panel from the SDL3 demo in a browser. ?scene=list shows clipping and stacking,
+// ?input=overlay leaves the keyboard to the page, as over a game.
 import { TextEngine } from "../../vector/src/text.js";
 import type { FontInfo } from "../../vector/src/font.js";
 import { createGuiRenderer } from "../src/render/webgpu.js";
@@ -26,13 +27,16 @@ const fonts = await Promise.all(urls.map(async ([json,bin]) => {
 }));
 const renderer = await createGuiRenderer(device,{ format,fonts });
 
-const isList = new URLSearchParams(location.search).get("scene") === "list";
+const query = new URLSearchParams(location.search);
+const isList = query.get("scene") === "list";
 const state = initialState();
 const ui = new Ui({
 	view: () => isList ? List() : Panel({ state }),
 	styles,
 	text: (text,size,max,font) => fonts[font]!.engine.layout(text,size,max),
 	theme: () => state.theme,
+	input: query.get("input") === "overlay" ? "overlay" : "modal",
+	shortcuts: { KeyT:() => { state.theme = state.theme ? 0 : 1; } },
 });
 let draws = 0, queued = false;
 
@@ -70,6 +74,11 @@ canvas.addEventListener("wheel",e => {
 	ui.wheel({ x:e.offsetX,y:e.offsetY },{ x:e.deltaX,y:e.deltaY });
 	if (ui.dirty) redraw();
 },{ passive:true });
+window.addEventListener("keydown",e => {
+	// The browser keeps its own shortcuts, such as F5 and Ctrl+R.
+	if (ui.key(e) && !e.ctrlKey && !e.metaKey && !/^F\d+$/.test(e.code)) e.preventDefault();
+	if (ui.dirty) redraw();
+});
 new ResizeObserver(redraw).observe(canvas);
 draw();
 // tools/frames.ts captures in its own animation frame, so it asks for a repaint.

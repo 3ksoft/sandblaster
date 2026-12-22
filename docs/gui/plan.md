@@ -43,7 +43,7 @@ the same glyph metrics ([ADR-0003](decisions/0003-text-metrics-from-font-data.md
 | [0008](decisions/0008-tailwind-subset-compiled.md) | Tailwind subset compiled at build time | proposed |
 | [0009](decisions/0009-user-api-and-reactivity.md) | `view(state)` in TSX, rebuilt in full on change | accepted |
 | [0010](decisions/0010-platform-host-and-native-window.md) | Platform host and native window | open |
-| [0011](decisions/0011-focus-and-input-for-game-overlays.md) | Focus and input for UI layered over a game | proposed |
+| [0011](decisions/0011-focus-and-input-for-game-overlays.md) | Focus and input for UI layered over a game | accepted |
 | [0012](decisions/0012-accessibility.md) | Accessibility through a semantic tree, AccessKit later | deferred |
 | [0013](decisions/0013-first-target-tuning-panel.md) | The tuning panel is the first real target | proposed |
 
@@ -119,10 +119,12 @@ and wide viewport widths.
 
 ### Stage 4: interaction
 
-Status: **in progress**. Step 1 is done and step 2 lacks focus, which comes with step 3.
-`Ui` in `packages/gui/src/view` runs the view, keeps hover, press and scroll by element ID,
-and hit tests the layout boxes. Class strings are collected from the TSX source at build time.
-Both demos and the CSS comparison use the same panel in TSX, and scriptc compiles it.
+Status: **in progress**. Steps 1 to 3 are done. `Ui` in `packages/gui/src/view` runs the view,
+keeps hover, press, focus and scroll by element ID, and hit tests the layout boxes. Each `Ui`
+has an input policy and accepts pointer, wheel, key and navigation events. Class strings are
+collected from the TSX source at build time. Both demos and the CSS comparison use the same
+panel in TSX, and scriptc compiles it. Nothing reads gamepads yet: `ui.nav()` is tested, but
+the events will come from the host (step 5) or from kit's input layer.
 
 1. Elements in TSX from `view(state)`, with engine state kept by element identity ([ADR-0009](decisions/0009-user-api-and-reactivity.md)).
 2. Hit testing from the same `LayoutBox[]` as paint. Hover, active, focus, disabled states.

@@ -306,6 +306,15 @@ export const border: Readonly<Record<string, number>> = {
 	"DEFAULT": 1,
 };
 
+export const ring: Readonly<Record<string, number>> = {
+	"0": 0,
+	"1": 1,
+	"2": 2,
+	"4": 4,
+	"8": 8,
+	"DEFAULT": 3,
+};
+
 export const fontSize: Readonly<Record<string, number>> = {
 	"xs": 12,
 	"sm": 14,

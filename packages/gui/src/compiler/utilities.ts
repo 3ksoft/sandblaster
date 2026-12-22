@@ -1,5 +1,5 @@
 import type { StyleDeclaration, ThemeColor } from "../schema/style.js";
-import { border, fontSize, opacity, radius, spacing } from "./scales.js";
+import { border, fontSize, opacity, radius, ring, spacing } from "./scales.js";
 
 const utilities = new Map<string, StyleDeclaration>([
 	["flex", { display: "flex" }], ["hidden", { display: "none" }],
@@ -38,6 +38,8 @@ for (const [key, value] of Object.entries(radius))
 	utilities.set(key === "DEFAULT" ? "rounded" : "rounded-" + key, { radii: [value, value, value, value] });
 for (const [key, value] of Object.entries(border))
 	utilities.set(key === "DEFAULT" ? "border" : "border-" + key, { borderWidth: value });
+for (const [key, value] of Object.entries(ring))
+	utilities.set(key === "DEFAULT" ? "ring" : "ring-" + key, { ringWidth: value });
 for (const [key, value] of Object.entries(fontSize)) utilities.set("text-" + key, { fontSize: value });
 for (const [key, value] of Object.entries(opacity)) utilities.set("opacity-" + key, { opacity: value });
 
@@ -64,5 +66,6 @@ export function applyUtility(target: StyleDeclaration, name: string, color: (key
 	if (prefix === "bg") target.background = color(key);
 	else if (prefix === "text") target.textColor = color(key);
 	else if (prefix === "border") target.borderColor = color(key);
+	else if (prefix === "ring") target.ringColor = color(key);
 	else throw new Error("Unsupported utility");
 }

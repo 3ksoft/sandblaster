@@ -44,6 +44,8 @@ export const $style = scope({
 		"left?": "number",
 		"overflow?": "'visible' | 'hidden' | 'scroll'",
 		"borderWidth?": "Length",
+		// Drawn around the box. It takes no space, so it can mark focus without moving anything.
+		"ringWidth?": "Length",
 		"radii?": "Radii",
 		"opacity?": "Opacity",
 		"font?": "Index",
@@ -58,6 +60,7 @@ export const $style = scope({
 		"padding?": ["Length | null", "Length | null", "Length | null", "Length | null"],
 		"background?": "ThemeColor",
 		"borderColor?": "ThemeColor",
+		"ringColor?": "ThemeColor",
 		"textColor?": "ThemeColor",
 		"bold?": "boolean",
 		"italic?": "boolean",
@@ -70,6 +73,7 @@ export const $style = scope({
 		"padding?": "Insets",
 		"background?": "Color",
 		"borderColor?": "Color",
+		"ringColor?": "Color",
 		"textColor?": "Color",
 	}, ":", validBounds],
 
@@ -107,7 +111,7 @@ export const $style = scope({
 		for (const entry of data.styles) {
 			for (const layer of Object.values(entry)) {
 				// scriptc checks programs with JSX without exactOptionalPropertyTypes.
-				for (const color of [layer?.background, layer?.textColor, layer?.borderColor]) {
+				for (const color of [layer?.background, layer?.textColor, layer?.borderColor, layer?.ringColor]) {
 					if (typeof color === "object" && color.token >= count)
 						return ctx.mustBe("a table with valid color token indices");
 				}

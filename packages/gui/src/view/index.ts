@@ -5,7 +5,18 @@ import type {
 	DisplayList, LayoutBox, LayoutOptions, Point, Radii, Rect, Size, StyleSheet, StyleState,
 } from "../schema/index.js";
 import { resolveStyle } from "../style/resolve.js";
+import { nearest } from "./focus.js";
+import { hasModifier, navOf, type KeyInput, type Nav } from "./input.js";
 import { createTreeBuilder, type ViewTree } from "./tree.js";
+
+/**
+ * What the UI takes away from the game under it:
+ * - "modal": all input, like a pause menu or an application window;
+ * - "overlay": the pointer over what it paints, and the keyboard only while an element with `onKey`
+ *   has focus, so a click on a button leaves the keyboard to the game;
+ * - "passive": nothing.
+ */
+export type InputPolicy = "modal" | "overlay" | "passive";
 
 export interface UiOptions {
 	/** Returns the elements for the current state of the application. */
@@ -14,6 +25,10 @@ export interface UiOptions {
 	text: LayoutText;
 	/** Index of the current theme in the style sheet. */
 	theme?: () => number;
+	/** "modal" when left out. */
+	input?: InputPolicy;
+	/** Actions by `KeyInput.code`, for keys without modifiers. They work under every policy. */
+	shortcuts?: Record<string, () => void>;
 }
 
 export type PointerAction = "move" | "down" | "up" | "cancel";
@@ -28,11 +43,19 @@ function contains({ x, y, width, height }: Rect, radii: Radii | undefined, point
 	return cx <= 0 || cy <= 0 || cx * cx + cy * cy <= r * r;
 }
 
-// Runs the view after a change and keeps what must outlive it: hover, press and scroll,
-// by element ID. All positions are in logical pixels.
+// How far to scroll to show a span in a view. A longer span shows its start.
+function overshoot(start: number, size: number, viewStart: number, viewSize: number) {
+	if (start < viewStart) return start - viewStart;
+	return Math.max(0, Math.min(start + size - viewStart - viewSize, start - viewStart));
+}
+
+// Runs the view after a change and keeps what must outlive it: hover, press, focus and scroll,
+// by element ID. All positions are in logical pixels. The input methods return whether the UI
+// took the event. The game must ignore the ones it took.
 export class Ui {
 	private build: (view: Element) => ViewTree;
 	private tree: ViewTree;
+	private policy: InputPolicy;
 	private options: LayoutOptions = {};
 	private size: Size = { width: 0, height: 0 };
 	private layoutBoxes: LayoutBox[] = [];
@@ -40,16 +63,20 @@ export class Ui {
 	private unpainted = true;
 
 	private pointerAt: Point | null = null;
+	// A press that began beside an overlay belongs to the game until release.
+	private outside = false;
 	// Elements under the pointer and the ones pressed, from the innermost to the root.
 	private hovered: number[] = [];
 	private active: number[] = [];
 	// The element that gets the press and the drag.
 	private pressed: number | null = null;
+	private focused: number | null = null;
 	private scroll = new Map<number, Point>();
 
 	constructor(private config: UiOptions) {
 		this.build = createTreeBuilder(config.styles);
 		this.tree = { layout: { root: 0, compiled: config.styles.compiled, nodes: [] }, nodes: new Map() };
+		this.policy = config.input ?? "modal";
 	}
 
 	/** Whether the last frame is out of date. */
@@ -77,28 +104,44 @@ export class Ui {
 		return paint(this.tree.layout, this.layoutBoxes, this.config.text, this.options);
 	}
 
-	/** Send "cancel" when the pointer leaves or the system takes it over. */
-	pointer(action: PointerAction, point: Point) {
+	/** Send "cancel" when the pointer leaves or the system takes it over. The game needs it too. */
+	pointer(action: PointerAction, point: Point): boolean {
+		if (this.policy === "passive") return false;
 		this.refresh();
 		if (action === "cancel") {
+			this.outside = false;
 			this.pointerAt = null;
 			if (this.pressed !== null) this.release();
 			if (this.hover([])) this.update();
-			return;
+			return false;
 		}
+
+		const taken = this.pressed !== null || this.covers(point);
+		if (action === "down") this.outside = !taken;
+		if (this.outside) {
+			if (action === "down") this.focus(null);
+			if (action === "up") this.outside = false;
+			this.pointerAt = null;
+			if (this.hover([])) this.update();
+			return false;
+		}
+
 		this.pointerAt = point;
 		const path = this.path(point);
 		if (action === "down") {
+			if (this.pressed !== null) this.release();
 			const target = path.find(id => {
 				const { onPress, onDrag } = this.props(id);
 				return onPress !== undefined || onDrag !== undefined;
 			});
-			if (this.pressed !== null) this.release();
 			if (target !== undefined && !this.props(target).disabled) {
 				this.pressed = target;
 				this.active = path;
 				this.update();
 			}
+			// A press beside the controls ends typing, but a menu keeps its selection.
+			const next = path.find(id => this.focusable(id)) ?? null;
+			if (next !== null || (this.focused !== null && this.props(this.focused).onKey)) this.focus(next);
 		}
 		if (this.pressed !== null) {
 			const id = this.pressed;
@@ -114,37 +157,123 @@ export class Ui {
 			}
 		}
 		if (this.hover(path)) this.update();
+		return taken;
 	}
 
 	/** Scrolls the innermost element under the point that can still move in that direction. */
-	wheel(point: Point, delta: Point) {
+	wheel(point: Point, delta: Point): boolean {
+		if (this.policy === "passive") return false;
 		this.refresh();
+		if (!this.covers(point)) return false;
 		for (const id of this.path(point)) {
 			if (this.style(id).overflow !== "scroll") continue;
-			const { rect, contentSize, scroll } = this.box(id);
-			const x = Math.max(0, Math.min(scroll.x + delta.x, contentSize.width - rect.width));
-			const y = Math.max(0, Math.min(scroll.y + delta.y, contentSize.height - rect.height));
-			if (x === scroll.x && y === scroll.y) continue;
-			this.scroll.set(id, { x, y });
-			this.update();
-			return;
+			const moved = this.scrollBy(id, delta);
+			if (moved.x !== 0 || moved.y !== 0) break;
 		}
+		return true;
+	}
+
+	/** Send key presses and repetitions. Releases always belong to the game. */
+	key(key: KeyInput): boolean {
+		this.refresh();
+		if (this.focused !== null) {
+			const { onKey } = this.props(this.focused);
+			if (onKey) {
+				const used = onKey(key);
+				this.update();
+				if (used) return true;
+			}
+		}
+		const shortcut = hasModifier(key) ? undefined : this.config.shortcuts?.[key.code];
+		if (shortcut) {
+			if (!key.repeat) {
+				shortcut();
+				this.update();
+			}
+			return true;
+		}
+		const taken = this.policy === "modal" || this.focused !== null;
+		const nav = navOf(key);
+		if (taken && nav !== null && !(nav === "confirm" && key.repeat)) this.navigate(nav, 0);
+		return taken;
+	}
+
+	/**
+	 * Navigates a modal UI on behalf of a player. Returns whether something reacted, so that the
+	 * caller can close the screen on a "back" that nothing used.
+	 */
+	nav(nav: Nav, player = 0): boolean {
+		return this.policy === "modal" && this.navigate(nav, player);
+	}
+
+	private navigate(nav: Nav, player: number): boolean {
+		this.refresh();
+		const { focused } = this;
+		for (let id: number | null = focused ?? this.tree.layout.root; id !== null; id = this.parent(id)) {
+			const { onNav, onPress } = this.props(id);
+			if (onNav) {
+				const used = onNav(nav, player);
+				this.update();
+				if (used) return true;
+			}
+			if (id === focused && nav === "confirm" && onPress) {
+				onPress();
+				this.update();
+				return true;
+			}
+		}
+
+		this.refresh();
+		const targets = this.layoutBoxes.filter(({ id }) => this.focusable(id));
+		if (!targets.length) return false;
+		const at = targets.findIndex(({ id }) => id === this.focused);
+		let next: number | null = null;
+		switch (nav) {
+			case "next": next = targets[(at + 1) % targets.length]?.id ?? null; break;
+			case "previous": next = targets.at(at < 0 ? -1 : at - 1)?.id ?? null; break;
+			case "up": case "down": case "left": case "right":
+				next = at < 0 ? targets[0]?.id ?? null : nearest(targets[at]!.rect, targets, nav);
+				break;
+			case "confirm": case "back":
+				// The keyboard goes back to the game.
+				if (this.policy !== "overlay") return false;
+				this.focus(null);
+				return true;
+		}
+		if (next === null) return false;
+		this.focus(next);
+		this.reveal(next);
+		return true;
 	}
 
 	// Input must see the boxes of the current state, even between two frames.
 	private refresh() {
 		if (!this.stale) return;
+		const { nodes: before } = this.tree;
 		this.tree = this.build(this.config.view());
 		const { nodes } = this.tree;
 		for (const id of Array.from(this.scroll.keys())) if (!nodes.has(id)) this.scroll.delete(id);
-		if (this.pressed !== null && !nodes.has(this.pressed)) {
-			this.pressed = null;
-			this.active = [];
-		}
 		this.layout();
-		// Another element may have moved under a resting pointer. Repeated only once, because
-		// a hover style that moves its element away would never settle.
-		if (this.pointerAt !== null && this.hover(this.path(this.pointerAt))) this.layout();
+		const shown = new Set(this.layoutBoxes.map(box => box.id));
+
+		let changed = false;
+		if (this.pressed !== null && !shown.has(this.pressed)) {
+			this.release();
+			changed = true;
+		}
+		let focus = this.focused;
+		if (focus !== null && (!shown.has(focus) || !this.focusable(focus))) focus = null;
+		for (const id of shown)
+			if (this.props(id).autofocus && !before.has(id) && this.focusable(id)) focus = id;
+		if (focus !== this.focused) {
+			this.focused = focus;
+			if (focus !== null) this.reveal(focus);
+			changed = true;
+		}
+		// Another element may have moved under a resting pointer.
+		if (this.pointerAt !== null && this.hover(this.path(this.pointerAt))) changed = true;
+		// Repeated only once, because a hover style that moves its element away would never settle.
+		if (changed) this.layout();
 		this.stale = false;
 	}
 
@@ -152,8 +281,8 @@ export class Ui {
 		const states: Record<string, StyleState> = {};
 		for (const [id, { element }] of this.tree.nodes) {
 			const hover = this.hovered.includes(id), active = this.active.includes(id);
-			const disabled = element.props.disabled === true;
-			if (hover || active || disabled) states[id] = { hover, active, disabled };
+			const focus = id === this.focused, disabled = element.props.disabled === true;
+			if (hover || active || focus || disabled) states[id] = { hover, focus, active, disabled };
 		}
 		const scroll: Record<string, Point> = {};
 		for (const [id, at] of this.scroll) scroll[id] = at;
@@ -179,20 +308,74 @@ export class Ui {
 		this.update();
 	}
 
+	private focus(id: number | null) {
+		if (id === this.focused) return;
+		this.focused = id;
+		this.update();
+	}
+
+	private focusable(id: number) {
+		const { onPress, onDrag, onNav, onKey, disabled } = this.props(id);
+		if (disabled || this.policy === "passive") return false;
+		if (onKey) return true;
+		// A drag alone, such as moving a window by its title, cannot be done with keys.
+		return this.policy === "modal" && (onPress !== undefined || (onDrag !== undefined && onNav !== undefined));
+	}
+
+	// Whether the UI takes the pointer at this point. An overlay lets it through where it paints
+	// no background, so its root may span the whole window.
+	private covers(point: Point) {
+		if (this.policy === "modal") return true;
+		return this.layoutBoxes.some(box => {
+			if (!this.at(box, point)) return false;
+			const { onPress, onDrag } = this.props(box.id);
+			const { background = 0, borderWidth = 0 } = this.style(box.id);
+			return onPress !== undefined || onDrag !== undefined || (background & 255) > 0 || borderWidth > 0;
+		});
+	}
+
+	private at({ id, rect, clip }: LayoutBox, point: Point) {
+		return contains(clip.rect, clip.radii, point) && contains(rect, this.style(id).radii, point);
+	}
+
 	// The topmost element at the point and its ancestors, as painted.
 	private path(point: Point): number[] {
 		const result: number[] = [];
-		for (let i = this.layoutBoxes.length - 1; i >= 0; i--) {
-			const { id, rect, clip } = this.layoutBoxes[i]!;
-			if (!contains(clip.rect, clip.radii, point) || !contains(rect, this.style(id).radii, point)) continue;
-			for (let at: number | null = id; at !== null; at = this.tree.nodes.get(at)!.parent) result.push(at);
-			break;
-		}
+		const top = this.layoutBoxes.findLast(box => this.at(box, point));
+		for (let id = top?.id ?? null; id !== null; id = this.parent(id)) result.push(id);
 		return result;
+	}
+
+	// Returns how far the content moved.
+	private scrollBy(id: number, delta: Point): Point {
+		const { rect, contentSize, scroll } = this.box(id);
+		const x = Math.max(0, Math.min(scroll.x + delta.x, contentSize.width - rect.width));
+		const y = Math.max(0, Math.min(scroll.y + delta.y, contentSize.height - rect.height));
+		if (x !== scroll.x || y !== scroll.y) {
+			this.scroll.set(id, { x, y });
+			this.update();
+		}
+		return { x: x - scroll.x, y: y - scroll.y };
+	}
+
+	// Scrolls every ancestor as far as needed to show the element.
+	private reveal(id: number) {
+		let { x, y, width, height } = this.box(id).rect;
+		for (let at = this.parent(id); at !== null; at = this.parent(at)) {
+			const style = this.style(at);
+			if (style.overflow !== "scroll") continue;
+			const view = contentRect(this.box(at).rect, style);
+			const moved = this.scrollBy(at, {
+				x: overshoot(x, width, view.x, view.width), y: overshoot(y, height, view.y, view.height),
+			});
+			x -= moved.x;
+			y -= moved.y;
+		}
 	}
 
 	private box(id: number) { return this.layoutBoxes.find(box => box.id === id)!; }
 	private props(id: number) { return this.tree.nodes.get(id)!.element.props; }
+	private parent(id: number) { return this.tree.nodes.get(id)!.parent; }
 
 	private style(id: number) {
 		const { compiled } = this.tree.layout;

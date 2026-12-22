@@ -32,7 +32,10 @@ function pointAt(ui: Ui, key: string, across: number): Point {
 
 for (const width of [320, 400, 760.5]) {
 	const state = initialState();
-	const ui = new Ui({ view: () => Panel({ state }), styles, text, theme: () => state.theme });
+	const ui = new Ui({
+		view: () => Panel({ state }), styles, text, theme: () => state.theme,
+		shortcuts: { KeyT: () => { state.theme = state.theme ? 0 : 1; } },
+	});
 	const size = { width, height: 500 };
 	console.log(JSON.stringify(ui.frame(size)));
 	function pointer(action: PointerAction, key: string, across = 0.5) {
@@ -50,6 +53,11 @@ for (const width of [320, 400, 760.5]) {
 	pointer("down", "apply");
 	pointer("up", "apply");
 	pointer("cancel", "apply");
+	for (const code of ["ArrowUp", "ArrowLeft", "ArrowUp", "Space", "ArrowUp", "ArrowUp", "Tab", "KeyT"]) {
+		const modifiers = { shiftKey: code === "Tab", ctrlKey: false, altKey: false, metaKey: false };
+		const taken = ui.key({ code, key: code, repeat: false, ...modifiers });
+		console.log(code, taken, JSON.stringify(state), JSON.stringify(ui.frame(size)));
+	}
 }
 
 const list = new Ui({ view: () => List(), styles, text });

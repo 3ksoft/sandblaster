@@ -24,7 +24,7 @@ export function resolveStyle(
 	}
 
 	function apply(declaration: StyleDeclaration) {
-		const { padding, background, borderColor, textColor, bold: b, italic: i, ...fields } = declaration;
+		const { padding, background, borderColor, ringColor, textColor, bold: b, italic: i, ...fields } = declaration;
 		Object.assign(result, fields);
 		if (padding) {
 			const [top, right, bottom, left] = result.padding ?? [0, 0, 0, 0];
@@ -32,6 +32,7 @@ export function resolveStyle(
 		}
 		if (background !== undefined) result.background = color(background);
 		if (borderColor !== undefined) result.borderColor = color(borderColor);
+		if (ringColor !== undefined) result.ringColor = color(ringColor);
 		if (textColor !== undefined) result.textColor = color(textColor);
 		bold = b ?? bold;
 		italic = i ?? italic;

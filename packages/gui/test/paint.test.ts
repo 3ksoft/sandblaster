@@ -42,6 +42,18 @@ test("commands follow tree order: background, own text, then children and siblin
 	expect(list[2]).toMatchObject({ style:{ size:12, font:0, color:0xff } });
 });
 
+test("a ring surrounds the box, follows its corners and goes under its background", () => {
+	const box = "relative left-4 top-4 shrink-0 size-10 ";
+	const list = commands(["items-start",box+"rounded-lg bg-black ring-2 ring-white",box+"ring opacity-50",box+"ring-0",
+		box+"ring-2 ring-transparent"],[[1,2,3,4],[],[],[],[]]);
+	expect(list).toHaveLength(3);
+	expect(list[0]).toMatchObject({
+		rect:{ x:14,y:14,width:44,height:44 }, radii:[10,10,10,10], fill:0, border:{ width:2,color:0xffffffff },
+	});
+	expect(list[1]).toMatchObject({ rect:{ x:16,y:16,width:40,height:40 }, fill:0xff });
+	expect(list[2]).toMatchObject({ radii:[0,0,0,0], border:{ width:3,color:0x3b82f640 } });
+});
+
 test("text placement follows flex alignment, text alignment and the padding box", () => {
 	expect(origins("","ab")).toEqual([[0,9],[12,9]]);
 	expect(origins("items-center justify-center","ab")).toEqual([[52,35],[64,35]]);

@@ -15,9 +15,11 @@ export interface TextRun {
 }
 export type LayoutText = (text: string, size: number, maxWidth: number, font: number) => TextRun;
 
-// CSS initial text color and the default border color of Tailwind (gray-200).
+// CSS initial text color and the default border and ring colors of Tailwind
+// (gray-200, blue-500 at 50%).
 const defaultText = 0x000000ff;
 const defaultBorder = 0xe5e7ebff;
+const defaultRing = 0x3b82f680;
 
 function fade(color: Color, opacity: number): Color {
 	return ((color & 0xffffff00) | Math.round((color & 255) * opacity)) >>> 0;
@@ -79,6 +81,19 @@ export function paint(tree: CompiledLayout, boxes: readonly LayoutBox[], text: L
 		if (node.kind === "box") for (const child of node.children) inherited.set(child,opacity);
 
 		const { rect,clip,contentClip } = box;
+		const ring = s.ringWidth ?? 0;
+		const ringColor = fade(s.ringColor ?? defaultRing,opacity);
+		if (ring > 0 && (ringColor & 255) && visible(rect,clip,ring)) {
+			const round = (i: number) => {
+				const radius = s.radii?.[i] ?? 0;
+				return radius > 0 ? radius+ring : 0;
+			};
+			list.push({
+				kind:"rect", clip, fill:0, radii:[round(0),round(1),round(2),round(3)],
+				rect:{ x:rect.x-ring, y:rect.y-ring, width:rect.width+2*ring, height:rect.height+2*ring },
+				border:{ width:ring,color:ringColor },
+			});
+		}
 		const fill = fade(s.background ?? 0,opacity);
 		const width = s.borderWidth ?? 0;
 		const color = fade(s.borderColor ?? defaultBorder,opacity);

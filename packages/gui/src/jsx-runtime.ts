@@ -1,4 +1,5 @@
 import type { Placement } from "./schema/tree.js";
+import type { KeyInput, Nav } from "./view/input.js";
 
 /** Position of the pointer in the content area of the element, and the size of that area. */
 export interface DragPoint { x: number; y: number; width: number; height: number }
@@ -15,6 +16,15 @@ export interface Props {
 	onPress?: (() => void) | undefined;
 	/** Called on press, on each move until release, also outside the element, and on release. */
 	onDrag?: ((at: DragPoint) => void) | undefined;
+	/** Gets navigation events of the focused element and its descendants. Return true to stop there. */
+	onNav?: ((nav: Nav, player: number) => boolean) | undefined;
+	/**
+	 * Makes the element hold the keyboard while it has focus, like a text field. Return true for
+	 * the keys it used. The others still navigate.
+	 */
+	onKey?: ((key: KeyInput) => boolean) | undefined;
+	/** Takes focus when the element is added to the view. */
+	autofocus?: boolean | undefined;
 	children?: Child;
 }
 

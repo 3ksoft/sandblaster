@@ -1,6 +1,6 @@
 # ADR-0011 — Focus and input for UI layered over a game
 
-Status: **proposed**
+Status: **accepted** (2026-12-22, with the details in the last section)
 Date: 2026-12-21
 
 ## Context
@@ -33,3 +33,24 @@ Desktop toolkits assume the UI owns the keyboard and focus moves with Tab only.
   ([ADR-0010](0010-platform-host-and-native-window.md)); there is no DOM focus to fight with.
 - Spatial navigation needs the `LayoutBox[]` of focusable elements, which layout already provides.
 - Kit's screens port to the engine without changing how games drive them.
+
+## Details settled by the implementation
+
+- One `Ui` is one root with one policy. Its input methods return whether it took the event. With
+  several roots the host asks from the top down, and the game gets what nobody took. Key releases
+  and pointer cancellations always reach the game, or a held key would stick.
+- The area of an overlay is what it paints: a background, a border or a control. Its transparent
+  containers and bare labels let the pointer through. A press belongs until release to the side
+  where it began.
+- An element with `onKey` holds the keyboard, like a text field or a prompt for a new key binding.
+  While it has focus the game sees no key, also those that the element does not use. In an overlay
+  Enter, Escape or a press elsewhere gives the keyboard back.
+- In a modal root focus also stops at elements with `onPress` and at sliders (`onDrag` with
+  `onNav`). A press moves focus there. A press beside them ends typing but keeps the selection of
+  a menu.
+- `nav()` returns whether something reacted. The caller closes a screen on an unused "back", as
+  `ScreenStack` does today. Events go to `onNav` from the focused element up to the root, and only
+  then to the engine. All players share one focus.
+- Directions take the closest control ahead. A sideways gap counts double, and up and down wrap.
+- Shortcuts belong to a root and work under every policy, but an element that holds the keyboard
+  gets the key first. Typing a letter does not trigger a shortcut on it.

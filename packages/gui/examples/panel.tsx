@@ -6,12 +6,17 @@ export function initialState(): PanelState {
 }
 
 const row = "flex items-center justify-between gap-2";
-const button = "items-center justify-center text-sm min-w-16 px-3 h-9 rounded-md bg-accent text-white hover:bg-blue-600 active:bg-blue-700";
+const button = "items-center justify-center text-sm min-w-16 px-3 h-9 rounded-md bg-accent text-white hover:bg-blue-600 active:bg-blue-700 focus:ring-2 ring-primary";
 
 // The thumb is centered on the end of the filled part, so the track is inset by half of its width.
 function Slider({ value, max, onChange }: { value: number; max: number; onChange: (value: number) => void }) {
-	return <div class="h-8 px-2" onDrag={at =>
-		onChange(Math.round(10 * max * Math.min(1, Math.max(0, at.x / at.width))) / 10)}>
+	const change = (to: number) => onChange(Math.round(10 * Math.min(max, Math.max(0, to))) / 10);
+	return <div class="h-8 px-2 rounded-md focus:ring-2 ring-primary" onDrag={at => change(max * at.x / at.width)}
+		onNav={nav => {
+			if (nav !== "left" && nav !== "right") return false;
+			change(value + (nav === "left" ? -0.1 : 0.1));
+			return true;
+		}}>
 		<div class="relative grow">
 			<div class="absolute inset-0 items-center"><div class="w-full h-1.5 rounded-full bg-track" /></div>
 			<div class="relative items-center" style={{ grow: value }}>
@@ -31,7 +36,7 @@ export function Panel({ state }: { state: PanelState }) {
 			<div class={row}>
 				<span class="text-lg font-bold text-primary">Simulation</span>
 				<button key="theme" onPress={() => { state.theme = state.theme ? 0 : 1; }}
-					class="items-center justify-center w-16 h-7 rounded-full text-xs bg-track text-primary hover:bg-accent hover:text-white">
+					class="items-center justify-center w-16 h-7 rounded-full text-xs bg-track text-primary hover:bg-accent hover:text-white focus:ring-2 ring-primary">
 					{state.theme ? "Dark" : "Light"}
 				</button>
 			</div>

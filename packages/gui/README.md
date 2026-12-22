@@ -40,17 +40,47 @@ changes made elsewhere call `ui.update()`. `ui.dirty` says that a new frame is d
 | `style` | Numbers computed at run time: `grow`, `width`, `height`, `top`, `right`, `bottom`, `left` |
 | `onPress` | Pressed and released on the element |
 | `onDrag` | Called on press, each move and release with the position in the content area, also outside the element |
-| `disabled` | No press or drag, and the `disabled:` classes |
+| `onNav` | Navigation event of the focused element or one inside it, with the player. Return `true` to stop there |
+| `onKey` | Key press while focused. The element holds the keyboard, like a text field. Return `true` if used |
+| `autofocus` | Takes focus when added to the view |
+| `disabled` | No press, drag or focus, and the `disabled:` classes |
 | `key` | Identity among siblings, for items that can be reordered |
 
 `div`, `span` and `button` behave alike for now. An element holds either text or other
 elements. Images and shaders have no element yet.
 
-`Ui` keeps hover, press and scroll offsets by the place of an element in the tree, or by its
-`key`. A condition that shows or hides an element does not move its siblings. `hover:` and
+`Ui` keeps hover, press, focus and scroll offsets by the place of an element in the tree, or by
+its `key`. A condition that shows or hides an element does not move its siblings. `hover:` and
 `active:` apply to the topmost element under the pointer and its ancestors, as in CSS, and
-during a press only to the pressed ones. Send `"cancel"` when the pointer leaves the surface.
-There is one pointer, and no keyboard or focus yet.
+during a press only to the pressed ones. `focus:` applies to the focused element alone; nothing
+marks focus by default, so give controls something like `focus:ring-2 ring-primary`. There is
+one pointer. Text fields do not exist yet.
+
+### Input over a game
+
+The `input` option says what a `Ui` takes from the game under it
+([ADR-0011](../../docs/gui/decisions/0011-focus-and-input-for-game-overlays.md)):
+
+| `input` | Pointer | Keyboard and gamepad |
+|---|---|---|
+| `"modal"` (default) | All | All. Focus stops at `onPress`, `onKey`, and `onDrag` together with `onNav` |
+| `"overlay"` | Over what it paints and during its own press | Keys only while an element with `onKey` has focus |
+| `"passive"` | None | None |
+
+```ts
+const ui = new Ui({ view, styles, text, input: "overlay", shortcuts: { F2: togglePanel } });
+
+const taken = ui.pointer("down", { x, y }); // move, down, up, cancel
+ui.wheel({ x, y }, { x: 0, y: deltaY });
+ui.key(event);        // presses and repetitions; a DOM KeyboardEvent fits
+ui.nav("down", 1);    // from the gamepad of player 1, for modal UIs
+```
+
+`pointer`, `wheel` and `key` return whether the UI took the event. Do not pass such an event to
+the game, but always pass key releases and `"cancel"`, which is due when the pointer leaves the
+surface. `nav` returns whether something reacted, so an unused `"back"` can close the screen.
+Arrows, Tab, Enter, Space and Escape navigate. Shortcuts are listed by `KeyboardEvent.code`,
+for keys without modifiers, and work under every policy.
 
 The styles come from the source of the view:
 
@@ -77,7 +107,9 @@ nix shell nixpkgs#clang -c bun run --cwd packages/gui demo
 
 Drag Gravity to edit the draft. Apply copies it to the displayed applied value.
 Reset restores the draft to 9.8. Click Light or Dark or press T to switch
-themes. Escape closes the window. No game or physics engine is attached.
+themes. Arrows or Tab move the focus, left and right change the focused slider, and
+Enter or Space presses a button. Escape closes the window. No game or physics
+engine is attached.
 
 Use `smoke` in place of `demo` to present two frames, resize, switch themes
 and save `dist/panel-0.png` and `dist/panel-1.png` under this package.
@@ -94,7 +126,8 @@ A platform host API and a standalone scriptc build remain open.
 
 Run `bun run dev` for the same panel in a browser. `/?scene=list` shows a scrolled
 list with rounded clipping and an overlapping popup, `/list.html` the same screen
-in plain CSS. Mouse wheel scrolls the list.
+in plain CSS. Mouse wheel scrolls the list. `/?input=overlay` opens the panel as over
+a game: it reacts to the pointer and to T, and leaves the other keys to the page.
 
 ## Native check
 
@@ -103,7 +136,7 @@ nix shell nixpkgs#clang nixpkgs#binutils -c bun run native
 ```
 
 This compiles the demo views, `Ui`, layout, text layout and paint with scriptc, sends
-them pointer and wheel events, and compares 42 display lists with Bun's, byte for
+them pointer, wheel and key events, and compares 66 display lists with Bun's, byte for
 byte. It needs the dependencies of `packages/native`, but no GPU or window. Code
 that [native/core.ts](native/core.ts) reaches must not import ArkType or the style
 compiler at run time. Compiled styles are read from our own build output and are
@@ -212,7 +245,7 @@ The subset uses [Tailwind CSS 3.4.17 scales](TAILWIND-LICENSE.txt) at 16 logical
 pixels per rem. Supported utilities include flex direction, grow and shrink,
 items, justify, hidden, relative and absolute positioning, edge offsets, inset,
 padding, gap, width, height, size, min/max dimensions, overflow, background,
-border color and width, rounded corners, opacity, text color, size and alignment,
+border color and width, rings, rounded corners, opacity, text color, size and alignment,
 normal and bold weight and italic. See [utilities.ts](src/compiler/utilities.ts)
 for exact spellings. Later classes override earlier fields in the same layer.
 Layers apply in order from base through hover, focus, active and disabled.
