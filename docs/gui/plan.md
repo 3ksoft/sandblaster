@@ -45,7 +45,7 @@ the same glyph metrics ([ADR-0003](decisions/0003-text-metrics-from-font-data.md
 | [0010](decisions/0010-platform-host-and-native-window.md) | The host drives the engine; hidden input for text in browsers, SDL3 natively | accepted |
 | [0011](decisions/0011-focus-and-input-for-game-overlays.md) | Focus and input for UI layered over a game | accepted |
 | [0012](decisions/0012-accessibility.md) | Accessibility through a semantic tree, AccessKit later | deferred |
-| [0013](decisions/0013-first-target-tuning-panel.md) | The tuning panel is the first real target | proposed |
+| [0013](decisions/0013-first-target-tuning-panel.md) | The tuning panel is the first real target | accepted |
 
 Statuses: **accepted** (build on it), **proposed** (default unless the stage that needs it shows
 otherwise; accept it there), **open** (decide before the stage that needs it), **deferred**
@@ -142,14 +142,15 @@ Done when: every widget works by mouse and keyboard in a demo page, checked with
 
 ### Stage 5: tuning panel
 
-The model half can start any time, in parallel with stages 1 to 4 ([ADR-0013](decisions/0013-first-target-tuning-panel.md)).
+Status: **in progress**. Step 1 is done. Eight of the ten copies are one program with other tables, and
+[ADR-0013](decisions/0013-first-target-tuning-panel.md) lists the differences, the faults and the model.
 
 1. Compare the ten copies and separate shared logic from per-game tables and hooks.
-2. Extract the model into kit: leaves, store with base values, diff and copy, apply scheduling,
-   doc comments, typed paths for apply/range/options metadata. Keep the current DOM view.
+2. Extract the model into `packages/kit`: leaves, store with base values, diff and copy, apply
+   scheduling, doc comments, typed paths for apply/range/options metadata. Move the DOM view of mniam there.
 3. Migrate mniam and one other game to the extracted model.
-4. Render the same panel with the GUI engine over the game canvas. Keep the DOM view until the
-   GUI view is equal in frames and in use.
+4. Render the same panel with the GUI engine on its own canvas over the game. Build only the visible
+   rows. Keep the DOM view until the GUI view is equal in frames and in use.
 5. Migrate the remaining games.
 
 Done when: no game keeps its own `tuningPanel.ts` or `tuningStore.ts`.
