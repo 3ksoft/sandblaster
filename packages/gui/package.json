@@ -1,0 +1,25 @@
+{
+	"name": "@sandblaster/gui",
+	"private": true,
+	"type": "module",
+	"exports": {
+		".": "./dist/index.js",
+		"./compiler": "./dist/compiler/index.js",
+		"./style": "./dist/style/resolve.js",
+		"./layout": "./dist/layout/index.js",
+		"./schema": "./dist/schema/index.js",
+		"./schema/gpu": "./dist/schema/gpu.js"
+	},
+	"scripts": {
+		"check": "tsgo --noEmit && bun test",
+		"build": "tsgo -p tsconfig.build.json && bun examples/styles.ts",
+		"build:window": "bun run build && bun run --cwd ../vector font && bun run --cwd ../native build:window",
+		"demo": "bun run build:window && bun examples/window.ts",
+		"compare": "bun run --cwd ../vector font && bun examples/compare.ts",
+		"smoke": "bun run build:window && bun examples/window.ts --smoke"
+	},
+	"dependencies": {
+		"arktype": "3.0.11",
+		"@schema-pop/schema": "link:@schema-pop/schema"
+	}
+}

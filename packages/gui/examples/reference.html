@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>Simulation panel · CSS reference</title>
+<style>
+@font-face { font-family: Intel; src: url(/regular.ttf); }
+@font-face { font-family: Intel; font-weight: bold; src: url(/bold.ttf); }
+* { box-sizing: border-box; }
+body {
+	margin: 0; height: 100vh; display: flex; padding: 32px;
+	align-items: center; justify-content: center;
+	background: #17171c; color: #f4f4f5; font: 14px/1.38 Intel;
+	font-variant-ligatures: none; font-kerning: normal;
+}
+#panel {
+	display: flex; flex-direction: column; width: 100%; max-width: 384px;
+	padding: 16px; gap: 16px; background: #09090b; border: 1px solid #71717a; border-radius: 12px;
+}
+#header, #row, #range, #footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#heading { font-size: 18px; font-weight: bold; }
+#theme, #reset, #apply { display: flex; align-items: center; justify-content: center; }
+#theme { font-size: 12px; width: 64px; height: 28px; background: #27272a; border-radius: 14px; }
+#body { display: flex; flex-direction: column; gap: 4px; }
+#slider { height: 32px; display: flex; align-items: center; padding: 0 8px; }
+.track { width: 100%; height: 6px; border-radius: 3px; background: #27272a; }
+.fill { position: relative; width: 49%; height: 100%; border-radius: 3px; background: #3b82f6; }
+.fill::after {
+	content: ""; position: absolute; top: -5px; right: -8px; width: 6px; height: 6px;
+	border-radius: 50%; border: 5px solid #3b82f6; background: white;
+}
+#range, #applied { font-size: 12px; color: #a1a1aa; }
+#divider { height: 1px; background: #27272a; }
+#applied { flex-grow: 1; }
+#reset, #apply { height: 36px; min-width: 64px; padding: 0 12px; background: #3b82f6; color: white; border-radius: 6px; }
+#probe { position: absolute; visibility: hidden; width: calc(100vw - 200px); }
+</style>
+<body id="root">
+	<main id="panel">
+		<header id="header"><span id="heading">Simulation</span><span id="theme">Light</span></header>
+		<section id="body">
+			<div id="row"><span id="gravity">Gravity</span><span id="value">9.8</span></div>
+			<div id="slider"><div class="track"><div class="fill"></div></div></div>
+			<div id="range"><span id="low">0</span><span id="high">20</span></div>
+		</section>
+		<div id="divider"></div>
+		<footer id="footer"><span id="applied">Applied 9.8</span><span id="reset">Reset</span><span id="apply">Apply</span></footer>
+	</main>
+	<div id="probe">Change gravity to preview the simulation before applying changes.</div>
+</body>
+</html>
