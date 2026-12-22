@@ -1,0 +1,21 @@
+{
+	"name": "@sandblaster/kit",
+	"private": true,
+	"type": "module",
+	"sideEffects": false,
+	"exports": {
+		"./tuning": "./dist/tuning/index.js",
+		"./tuning/dom": "./dist/tuning/dom.js",
+		"./schema/tuning": "./dist/schema/tuning.js"
+	},
+	"scripts": {
+		"check": "tsgo --noEmit && bun test",
+		"build": "tsgo -p tsconfig.build.json",
+		"dev": "vite",
+		"dom": "bun test/dom/run.ts"
+	},
+	"dependencies": {
+		"arktype": "3.0.11",
+		"@schema-pop/schema": "link:@schema-pop/schema"
+	}
+}

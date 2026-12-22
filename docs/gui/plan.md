@@ -142,8 +142,10 @@ Done when: every widget works by mouse and keyboard in a demo page, checked with
 
 ### Stage 5: tuning panel
 
-Status: **in progress**. Step 1 is done. Eight of the ten copies are one program with other tables, and
-[ADR-0013](decisions/0013-first-target-tuning-panel.md) lists the differences, the faults and the model.
+Status: **in progress**. Steps 1 and 2 are done. Eight of the ten copies are one program with other tables, and
+[ADR-0013](decisions/0013-first-target-tuning-panel.md) lists the differences, the faults and the model. The model
+and the DOM view are in [`packages/kit`](../../packages/kit/README.md), and no game uses them yet. With the data of
+bosho-rush the view shows the same as the panel of that game.
 
 1. Compare the ten copies and separate shared logic from per-game tables and hooks.
 2. Extract the model into `packages/kit`: leaves, store with base values, diff and copy, apply
@@ -151,7 +153,8 @@ Status: **in progress**. Step 1 is done. Eight of the ten copies are one program
 3. Migrate mniam and one other game to the extracted model.
 4. Render the same panel with the GUI engine on its own canvas over the game. Build only the visible
    rows. Keep the DOM view until the GUI view is equal in frames and in use.
-5. Migrate the remaining games.
+5. Migrate the remaining games. What only one of them needs comes with it: comments under the rows
+   (powidok), limits and renamed paths (bosho-trash), other code values for each map (cloud-compute).
 
 Done when: no game keeps its own `tuningPanel.ts` or `tuningStore.ts`.
 
@@ -186,6 +189,7 @@ AccessKit fed from the semantic tree ([ADR-0012](decisions/0012-accessibility.md
 |---|---|
 | `packages/vector/` | Slug port, font compiler, comparison demo (stage 1) |
 | `packages/gui/` | the engine, from stage 2 on |
+| `packages/kit/` | shared parts of games: the tuning panel (stage 5), then the rest of kit (stage 6) |
 | `packages/native/` | scriptc + Dawn bindings (stage 7) |
 | `~/Projects/salina/packages/kit/` | kit today (stage 6) |
 | `~/Projects/games/*/src/tuningPanel.ts` | the ten tuning panel copies (stage 5) |

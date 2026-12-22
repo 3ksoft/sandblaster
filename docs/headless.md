@@ -128,7 +128,8 @@ in an async function, so `await` works and the value comes back:
   await __input("dispatchMouseEvent", { type: "mousePressed", x: 40, y: 60, button: "left", buttons: 1, clickCount: 1 });
   ```
 
-  `packages/gui/test/host/input.js` has helpers for keys, clicks and compositions.
+  `tools/pageCheck.ts` runs a script of checks on a page of a package, with helpers for keys, clicks and
+  compositions from `tools/pageInput.js`. See `packages/gui/test/host/` for an example.
 
 ### Output and exit codes
 

@@ -66,11 +66,11 @@ It has no DOM and no GUI engine in it.
 ```ts
 // tuning.ts: overrides apply before the rest of the game reads the values
 export const TUNING = { … };
-export const TUNING_DEFAULTS = restoreTuning("mniam", TUNING);
+export const TUNING_INITIAL = restoreTuning("mniam", TUNING);
 
 // in development only
-const tuning = createTuning({
-	name: "mniam", values: TUNING, defaults: TUNING_DEFAULTS, comments: source,
+const tuning = new Tuning({
+	name: "mniam", values: TUNING, initial: TUNING_INITIAL, source,
 	kinds: {
 		respawn: { badge: "↻", hint: "Respawns both players", delay: 350, run: () => game.requestRespawn() },
 		engine: { delay: 80, run: () => game.requestEngineTuning() },
@@ -79,7 +79,7 @@ const tuning = createTuning({
 	apply: { "player.radius": "respawn", "world.seed": "restart" },
 	ranges: { "world.seed": [0, 999, 1] },
 	options: { "player.controller": ["wheel", "foot"] },
-	actions: [{ label: "Restart world (F9)", kind: "restart", run: () => game.requestRestart() }],
+	actions: [{ label: "Restart world (F9)", hint: "…", kind: "restart", run: () => game.requestRestart() }],
 });
 game.onRestart = () => tuning.applied("restart");
 ```
@@ -90,7 +90,7 @@ game.onRestart = () => tuning.applied("restart");
   and options for a number are compile errors. In a prototype this caught the leftovers in theminer
   and mniam, and checking both objects (507 and 804 values) took 0.1 s.
 - **A list of settings can replace the walk over the object**, for zyzio and cloud-compute.
-  `tuning.rebase(name, defaults)` switches the code values and the storage with the map.
+  `tuning.rebase(name, initial)` switches the code values and the storage with the map.
 - The filter and the open sections are in the model, so both views behave the same.
 - Settings and saved overrides are described in one ArkType scope, used only for types.
   `restoreTuning` is in the released game too, and must not bring ArkType into its bundle. A saved
