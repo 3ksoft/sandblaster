@@ -36,16 +36,17 @@ function clipContent(parent: Clip, box: Rect, style: Style): Clip {
 	// A single clip cannot represent two intersecting arcs. Keep intact corners.
 	// Edges are recomputed from sums, so allow for rounding at fractional positions.
 	const same = (a: number, b: number) => Math.abs(a-b) < 1e-6;
-	const radii: Clip["radii"] = [0,0,0,0];
-	for (const source of [parent, { rect, radii: inner }]) {
-		const r = source.rect;
-		for (const i of [0,1,2,3]) {
+	const corner = (i: number) => {
+		let radius = 0;
+		for (const source of [parent, { rect, radii: inner }]) {
+			const r = source.rect;
 			const sameX = i === 1 || i === 2 ? same(x+width,r.x+r.width) : same(x,r.x);
 			const sameY = i >= 2 ? same(y+height,r.y+r.height) : same(y,r.y);
-			if (sameX && sameY) radii[i] = Math.max(radii[i]!, source.radii?.[i] ?? 0);
+			if (sameX && sameY) radius = Math.max(radius, source.radii?.[i] ?? 0);
 		}
-	}
-	return { rect: { x,y,width,height }, radii };
+		return radius;
+	};
+	return { rect: { x,y,width,height }, radii: [corner(0),corner(1),corner(2),corner(3)] };
 }
 
 // Choose grow/shrink from constrained sizes, but compute shares from the
@@ -180,7 +181,7 @@ export function computeLayout(tree: CompiledLayout, viewport: Size, text: Measur
 			let extent = inset(item.style,a)+item.measured[axis];
 			for (const c of children.get(item)!) {
 				const clips = c.style.overflow === "hidden" || c.style.overflow === "scroll";
-				extent = Math.max(extent,c.rect[offset]+(clips ? c.rect : c.content)[axis]);
+				extent = Math.max(extent,c.rect[offset]+(clips ? c.rect[axis] : c.content[axis]));
 			}
 			item.content[axis] = Math.max(item.rect[axis],extent+inset(item.style,b));
 		}

@@ -41,7 +41,7 @@ the same glyph metrics ([ADR-0003](decisions/0003-text-metrics-from-font-data.md
 | [0006](decisions/0006-display-list-and-renderer.md) | WebGPU renderer, independent HTML/CSS comparisons | proposed |
 | [0007](decisions/0007-layout-restricted-flex.md) | Own restricted flex layout | proposed |
 | [0008](decisions/0008-tailwind-subset-compiled.md) | Tailwind subset compiled at build time | proposed |
-| [0009](decisions/0009-user-api-and-reactivity.md) | User API and reactivity model | open |
+| [0009](decisions/0009-user-api-and-reactivity.md) | `view(state)` in TSX, rebuilt in full on change | accepted |
 | [0010](decisions/0010-platform-host-and-native-window.md) | Platform host and native window | open |
 | [0011](decisions/0011-focus-and-input-for-game-overlays.md) | Focus and input for UI layered over a game | proposed |
 | [0012](decisions/0012-accessibility.md) | Accessibility through a semantic tree, AccessKit later | deferred |
@@ -119,7 +119,7 @@ and wide viewport widths.
 
 ### Stage 4: interaction
 
-1. Decide [ADR-0009](decisions/0009-user-api-and-reactivity.md) (user API and reactivity) before writing this stage.
+1. Elements in TSX from `view(state)`, with engine state kept by element identity ([ADR-0009](decisions/0009-user-api-and-reactivity.md)).
 2. Hit testing from the same `LayoutBox[]` as paint. Hover, active, focus, disabled states.
 3. Focus policy for overlays and gamepad navigation ([ADR-0011](decisions/0011-focus-and-input-for-game-overlays.md)).
 4. Widgets the tuning panel needs: button, checkbox, select (popup above everything), slider with
@@ -158,8 +158,8 @@ bindings and the full host interface remain open.
 
 1. Render pipelines, render passes and surface presentation in `packages/native`.
 2. Native platform host: window, events, clipboard, IME, cursor ([ADR-0010](decisions/0010-platform-host-and-native-window.md)).
-3. Early check that can run any time after stage 3: compile the core with scriptc and compare its
-   display list with the one Bun produces for the same input.
+3. Done early: style, layout, text and paint compile with scriptc and give the same display lists
+   as Bun. `bun run native` in `packages/gui` repeats the comparison.
 
 Done when: a native Linux executable shows and operates the tuning panel demo.
 

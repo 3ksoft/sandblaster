@@ -25,7 +25,7 @@ const faded = add("absolute left-10 top-44 w-72 h-10 items-center justify-center
 const root = add("items-start gap-6 p-6",[listId,note,faded]);
 const compiled = compileStyles(classes);
 for (const node of nodes) node.style = compiled.indices[node.style]!;
-const tree = CompiledLayout.assert({ root,compiled,nodes });
+export const tree = CompiledLayout.assert({ root,compiled,nodes });
 
 export function listScreen(width: number, height: number, text: LayoutText, y: number) {
 	const options = { scroll:{ [listId]:{ x:0,y } } };

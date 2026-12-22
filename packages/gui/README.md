@@ -43,6 +43,19 @@ Run `bun run dev` for the same panel in a browser. `/?scene=list` shows a scroll
 list with rounded clipping and an overlapping popup, `/list.html` the same screen
 in plain CSS. Mouse wheel scrolls the list.
 
+## Native check
+
+```sh
+nix shell nixpkgs#clang nixpkgs#binutils -c bun run native
+```
+
+This compiles style resolution, layout, text layout and paint with scriptc and
+compares 15 display lists of the panel and the scrolled list with Bun's, byte for
+byte. It needs the dependencies of `packages/native`, but no GPU or window. Code
+that [native/core.ts](native/core.ts) reaches must not import ArkType or the style
+compiler at run time. Compiled layouts are read from our own build output and are
+not validated again.
+
 ## Layout
 
 ```ts
@@ -187,5 +200,5 @@ Use `@sandblaster/gui/schema/gpu` for the GPU records. Pass `$gpu` to
 `$gpu.import()`: it makes the record names private, so WGSL cannot refer to the structs.
 The linker test checks byte offsets and array strides without a GPU.
 
-The layout tree is internal data. The user API, callbacks and reactivity are
-still open in [ADR-0009](../../docs/gui/decisions/0009-user-api-and-reactivity.md).
+The layout tree is internal data. Applications will describe the UI in TSX
+([ADR-0009](../../docs/gui/decisions/0009-user-api-and-reactivity.md)).

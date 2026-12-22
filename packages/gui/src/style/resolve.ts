@@ -27,11 +27,8 @@ export function resolveStyle(
 		const { padding, background, borderColor, textColor, bold: b, italic: i, ...fields } = declaration;
 		Object.assign(result, fields);
 		if (padding) {
-			const sides = result.padding ??= [0, 0, 0, 0];
-			for (let n = 0; n < 4; n++) {
-				const value = padding[n];
-				if (value != null) sides[n] = value;
-			}
+			const [top, right, bottom, left] = result.padding ?? [0, 0, 0, 0];
+			result.padding = [padding[0] ?? top, padding[1] ?? right, padding[2] ?? bottom, padding[3] ?? left];
 		}
 		if (background !== undefined) result.background = color(background);
 		if (borderColor !== undefined) result.borderColor = color(borderColor);
