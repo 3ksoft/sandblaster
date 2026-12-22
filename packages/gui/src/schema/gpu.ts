@@ -3,8 +3,7 @@ import { scope, wgsl } from "@schema-pop/schema";
 // Records as they lie in GPU buffers. Rect vectors are (x, y, width, height).
 //
 // To add them to another engine scope, spread $gpu.export() next to wgsl.import().
-// $gpu.import() makes the names private, and an anonymous record is laid out
-// alphabetically instead of in the declared order.
+// $gpu.import() makes the names private, so WGSL could not refer to the structs.
 export const $gpu = scope({
 	...wgsl.import(),
 

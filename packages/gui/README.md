@@ -184,9 +184,7 @@ Two rules when you add a type:
 
 Use `@sandblaster/gui/schema/gpu` for the GPU records. Pass `$gpu` to
 `Sandblaster.create` or spread `$gpu.export()` into the application scope. Do not use
-`$gpu.import()`: it makes the record names private, and schema-pop needs the name to
-find the declared field order. The layout then follows ArkType's alphabetical order,
-even with `autoSort` off.
+`$gpu.import()`: it makes the record names private, so WGSL cannot refer to the structs.
 The linker test checks byte offsets and array strides without a GPU.
 
 The layout tree is internal data. The user API, callbacks and reactivity are
