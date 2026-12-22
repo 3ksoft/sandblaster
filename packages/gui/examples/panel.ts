@@ -1,15 +1,22 @@
 import { computeLayout, type MeasureText } from "../src/layout/index.js";
 import { paint, type LayoutText } from "../src/paint/index.js";
-import { type } from "arktype";
-import { type CompiledLayout, type Point } from "../src/schema/index.js";
+import { scope } from "@schema-pop/schema";
+import type { CompiledLayout, Point } from "../src/schema/index.js";
 import { resolveStyle } from "../src/style/resolve.js";
 
-const Control = type("'slider' | 'reset' | 'apply' | 'theme'");
-type Control = typeof Control.infer;
-export const PanelState = type({
-	draft: "0 <= number <= 20", applied: "0 <= number <= 20",
-	theme: "0 | 1", hover: Control.or("null"), pressed: Control.or("null"),
+const $panel = scope({
+	Control: "'slider' | 'reset' | 'apply' | 'theme'",
+	Gravity: "0 <= number <= 20",
+	PanelState: {
+		draft: "Gravity",
+		applied: "Gravity",
+		theme: "0 | 1",
+		hover: "Control | null",
+		pressed: "Control | null",
+	},
 });
+export const { Control, PanelState } = $panel.export();
+export type Control = typeof Control.infer;
 export type PanelState = typeof PanelState.infer;
 
 export function initialState(): PanelState {

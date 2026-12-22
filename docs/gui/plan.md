@@ -79,8 +79,8 @@ the caret lands on the clicked character, and 12 px text is readable at normal s
 
 ### Stage 2: display list and rect renderer
 
-Status: **in progress**. `packages/gui/src/schema` defines the CPU data contracts
-in ArkType and a separate schema-pop scope for WebGPU instances. The SDL3 demo
+Status: **in progress**. `packages/gui/src/schema` defines the data contracts as one
+scope per domain, with a separate one for the WebGPU records. The SDL3 demo
 draws SDF rectangles and Slug text in one pass with flex geometry.
 `packages/gui/src/paint` turns layout into the display list. `packages/gui/src/render`
 draws it in the browser and in Dawn with the same shaders, linked from the scope,

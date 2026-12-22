@@ -1,17 +1,19 @@
 import { scope, wgsl } from "@schema-pop/schema";
-import { Uint32 } from "./geometry.js";
 
-// Rect vectors are (x, y, width, height). Clip data is resolved per instance.
-const clip = { clipRect: "vec4f", clipRadii: "vec4f" } as const;
+// Records as they lie in GPU buffers. Rect vectors are (x, y, width, height).
+//
+// To add them to another engine scope, spread $gpu.export() next to wgsl.import().
+// $gpu.import() makes the names private, and an anonymous record is laid out
+// alphabetically instead of in the declared order.
+export const $gpu = scope({
+	...wgsl.import(),
 
-// Spread these definitions into an application scope together with wgsl.import().
-// guiGpu.import() would lose the names and the declared field order, and with it
-// the memory layout.
-export const guiRecords = {
+	// Clip data is resolved per instance.
 	GuiRectInstance: {
 		rect: "vec4f",
 		radii: "vec4f",
-		...clip,
+		clipRect: "vec4f",
+		clipRadii: "vec4f",
 		fill: "u32",
 		borderColor: "u32",
 		borderWidth: "f32",
@@ -21,7 +23,8 @@ export const guiRecords = {
 		origin: "vec2f",
 		size: "f32",
 		color: "u32",
-		...clip,
+		clipRect: "vec4f",
+		clipRadii: "vec4f",
 		glyph: "u32",
 	},
 	// Outline of one glyph. The bases rebase the font's own indices, because the
@@ -36,17 +39,12 @@ export const guiRecords = {
 	GuiCurve: { ab: "vec4f", c: "vec2f" },
 	// Logical size and size in device pixels of the area being drawn.
 	GuiView: { size: "vec2f", pixels: "vec2f" },
-} as const;
-export const guiGpu = scope({ ...wgsl.import(), ...guiRecords });
+});
 
-// Keep binary metadata on the scope's WGSL aliases. The standalone validators
-// also enforce integer values, since wgsl.u32 itself checks only the range.
-const records = guiGpu.export();
-export const GuiRectInstance = records.GuiRectInstance.narrow(r =>
-	Uint32.allows(r.fill) && Uint32.allows(r.borderColor)
-);
-export const GuiGlyphInstance = records.GuiGlyphInstance.narrow(g =>
-	Uint32.allows(g.color) && Uint32.allows(g.glyph)
-);
+export const { GuiRectInstance, GuiGlyphInstance, GuiGlyph, GuiCurve, GuiView } = $gpu.export();
+
 export type GuiRectInstance = typeof GuiRectInstance.infer;
 export type GuiGlyphInstance = typeof GuiGlyphInstance.infer;
+export type GuiGlyph = typeof GuiGlyph.infer;
+export type GuiCurve = typeof GuiCurve.infer;
+export type GuiView = typeof GuiView.infer;

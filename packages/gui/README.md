@@ -166,17 +166,27 @@ const commands: DisplayList = DisplayList.assert([
 ]);
 ```
 
-| Module | Contract |
-|---|---|
-| `src/schema/geometry.ts` | Logical pixels, nonnegative sizes, insets, corner radii and resolved clips |
-| `src/schema/style.ts` | Sparse style declarations, state overrides, RGBA colors and text style |
-| `src/schema/tree.ts` | Flat layout input with stable IDs, indexed styles and layout output |
-| `src/schema/display.ts` | Ordered rect, positioned text, image and shader commands |
-| `src/schema/gpu.ts` | Sandblaster scope for instances, glyph table and curves, with instance validators |
+Each module defines one scope and exports its types. A scope refers to types by name and
+takes the ones from other scopes with `.import()`:
 
-Use `@sandblaster/gui/schema/gpu` for the GPU records. Pass `guiGpu` to
-`Sandblaster.create` or spread `guiRecords` into the application scope. Do not use
-`guiGpu.import()`: it sorts the fields by name, which changes the memory layout.
+| Module | Scope | Contract |
+|---|---|---|
+| `src/schema/geometry.ts` | `$geometry` | Logical pixels, nonnegative sizes, insets, corner radii and resolved clips |
+| `src/schema/style.ts` | `$style` | Sparse style declarations, state overrides, RGBA colors and text style |
+| `src/schema/tree.ts` | `$tree` | Flat layout input with stable IDs, indexed styles and layout output |
+| `src/schema/display.ts` | `$display` | Ordered rect, positioned text, image and shader commands |
+| `src/schema/gpu.ts` | `$gpu` | GPU records: instances, glyph table, curves and view |
+
+Two rules when you add a type:
+
+- Write `"+": "reject"` in every object. A spread (`"...": "Base"`) does not inherit it.
+- Put a rule across fields (`[{ ... }, ":", check]`) on the final type. A spread drops it.
+
+Use `@sandblaster/gui/schema/gpu` for the GPU records. Pass `$gpu` to
+`Sandblaster.create` or spread `$gpu.export()` into the application scope. Do not use
+`$gpu.import()`: it makes the record names private, and schema-pop needs the name to
+find the declared field order. The layout then follows ArkType's alphabetical order,
+even with `autoSort` off.
 The linker test checks byte offsets and array strides without a GPU.
 
 The layout tree is internal data. The user API, callbacks and reactivity are

@@ -1,76 +1,98 @@
-import { type } from "arktype";
-import { Clip, Index, Point, Rect, Size } from "./geometry.js";
-import { CompiledStyles, StyleState, StyleTable } from "./style.js";
+import { scope } from "@schema-pop/schema";
+import { $geometry } from "./geometry.js";
+import { $style } from "./style.js";
 
-export const NodeId = Index;
-export type NodeId = typeof NodeId.infer;
+type NodeLinks = { id: number; style: number; children?: readonly number[] };
 
-// Internal layout inputs. Widget semantics and event handlers stay outside this data.
-const node = { "+": "reject", id: NodeId, style: Index } as const;
-export const LayoutNode = type.or(
-	{ ...node, kind: "'box'", children: NodeId.array() },
-	{ ...node, kind: "'text'", text: "string" },
-	{ ...node, kind: "'image'", image: Index },
-	{ ...node, kind: "'shader'", slot: Index },
-);
-export type LayoutNode = typeof LayoutNode.infer;
-
-// IDs remain stable when the array is reordered. Validate references once at
-// the data boundary, before layout follows child IDs.
-export const LayoutTree = type({
-	"+": "reject",
-	root: NodeId,
-	nodes: LayoutNode.array(),
-	styles: StyleTable,
-}).narrow((tree, ctx) => {
-	const byId = new Map<NodeId, LayoutNode>();
-	for (const node of tree.nodes) {
-		if (byId.has(node.id)) return ctx.mustBe("a tree with unique node IDs");
-		if (node.style >= tree.styles.length) return ctx.mustBe("a tree with valid style indices");
+// What a tree must be when its references are broken, or null when it is sound.
+function brokenTree(root: number, nodes: readonly NodeLinks[], styleCount: number): string | null {
+	const byId = new Map<number, NodeLinks>();
+	for (const node of nodes) {
+		if (byId.has(node.id)) return "a tree with unique node IDs";
+		if (node.style >= styleCount) return "a tree with valid style indices";
 		byId.set(node.id, node);
 	}
-	const pending = [tree.root];
+	const pending = [root];
 	while (pending.length) {
 		const id = pending.pop()!;
 		const node = byId.get(id);
-		if (!node) return ctx.mustBe("a tree with each referenced node present exactly once");
+		if (!node) return "a tree with each referenced node present exactly once";
 		byId.delete(id);
-		if (node.kind === "box") {
-			for (const child of node.children) pending.push(child);
-		}
+		for (const child of node.children ?? []) pending.push(child);
 	}
-	return byId.size === 0 || ctx.mustBe("a tree with every node reachable from the root");
+	return byId.size === 0 ? null : "a tree with every node reachable from the root";
+}
+
+export const $tree = scope({
+	...$geometry.import(),
+	...$style.import(),
+
+	// IDs remain stable when the node array is reordered.
+	NodeId: "Index",
+
+	// Internal layout inputs. Widget semantics and event handlers stay outside this data.
+	"#Node": { id: "NodeId", style: "Index" },
+	BoxNode: { "...": "Node", "+": "reject", kind: "'box'", children: "NodeId[]" },
+	TextNode: { "...": "Node", "+": "reject", kind: "'text'", text: "string" },
+	ImageNode: { "...": "Node", "+": "reject", kind: "'image'", image: "Index" },
+	ShaderNode: { "...": "Node", "+": "reject", kind: "'shader'", slot: "Index" },
+	LayoutNode: "BoxNode | TextNode | ImageNode | ShaderNode",
+
+	// References are validated once at the data boundary, before layout follows child IDs.
+	LayoutTree: [{
+		"+": "reject",
+		root: "NodeId",
+		nodes: "LayoutNode[]",
+		styles: "StyleTable",
+	}, ":", ({ root, nodes, styles }, ctx) => {
+		const expected = brokenTree(root, nodes, styles.length);
+		return expected === null || ctx.mustBe(expected);
+	}],
+
+	// Persist the style table only once, alongside the node data that refers to it.
+	CompiledLayout: [{
+		"+": "reject",
+		root: "NodeId",
+		nodes: "LayoutNode[]",
+		compiled: "CompiledStyles",
+	}, ":", ({ root, nodes, compiled }, ctx) => {
+		const expected = brokenTree(root, nodes, compiled.styles.length);
+		return expected === null || ctx.mustBe(expected);
+	}],
+
+	// States and scroll offsets are keyed by node ID.
+	LayoutOptions: {
+		"+": "reject",
+		"theme?": "Index",
+		"states?": "Record<string, StyleState>",
+		"scroll?": "Record<string, Point>",
+	},
+
+	// Both paint and hit testing use the same screen-space clips and box. The clip
+	// from the ancestors applies to the box itself, contentClip to what is inside.
+	LayoutBox: {
+		"+": "reject",
+		id: "NodeId",
+		rect: "Rect",
+		clip: "Clip",
+		contentClip: "Clip",
+		contentSize: "Size",
+		scroll: "Point",
+	},
 });
+
+export const {
+	NodeId, BoxNode, TextNode, ImageNode, ShaderNode, LayoutNode, LayoutTree, CompiledLayout,
+	LayoutOptions, LayoutBox,
+} = $tree.export();
+
+export type NodeId = typeof NodeId.infer;
+export type BoxNode = typeof BoxNode.infer;
+export type TextNode = typeof TextNode.infer;
+export type ImageNode = typeof ImageNode.infer;
+export type ShaderNode = typeof ShaderNode.infer;
+export type LayoutNode = typeof LayoutNode.infer;
 export type LayoutTree = typeof LayoutTree.infer;
-
-// Persist the style table only once, alongside the node data that refers to it.
-export const CompiledLayout = type({
-	"+": "reject",
-	root: NodeId,
-	nodes: LayoutNode.array(),
-	compiled: CompiledStyles,
-}).narrow(({ root, nodes, compiled }, ctx) =>
-	LayoutTree.allows({ root, nodes, styles: compiled.styles }) || ctx.mustBe("a valid layout tree")
-);
 export type CompiledLayout = typeof CompiledLayout.infer;
-
-export const LayoutOptions = type({
-	"+": "reject",
-	"theme?": Index,
-	"states?": type({ "[string]": StyleState }),
-	"scroll?": type({ "[string]": Point }),
-});
 export type LayoutOptions = typeof LayoutOptions.infer;
-
-// Both paint and hit testing use the same screen-space clips and box. The clip
-// from the ancestors applies to the box itself, contentClip to what is inside.
-export const LayoutBox = type({
-	"+": "reject",
-	id: NodeId,
-	rect: Rect,
-	clip: Clip,
-	contentClip: Clip,
-	contentSize: Size,
-	scroll: Point,
-});
 export type LayoutBox = typeof LayoutBox.infer;

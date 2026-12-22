@@ -3,7 +3,7 @@
 // neither the linker nor ArkType is needed at run time.
 import { scope, wgsl } from "@schema-pop/schema";
 import { location, locations, Sandblaster } from "../../../src";
-import { guiRecords } from "../src/schema/gpu.js";
+import { $gpu } from "../src/schema/gpu.js";
 
 const common = /* wgsl */ `
 fn distanceToBox(p: vec2f, box: vec4f, radii: vec4f) -> f32 {
@@ -78,7 +78,7 @@ const blend: GPUBlendState = {
 export function linkShaders() {
 	const engine = Sandblaster.create(scope({
 		...wgsl.import(),
-		...guiRecords,
+		...$gpu.export(),
 		...locations(["vec2f", "vec4f"], [0, 1]),
 		flatIndex: location(2, "u32", { interpolate: "flat" }),
 	}));
