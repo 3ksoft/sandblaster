@@ -9,8 +9,10 @@ import { Ui } from "../src/view/index.js";
 import type { KeyInput } from "../src/view/input.js";
 import { initialState, Panel } from "./panel.js";
 import { styles } from "./styles.js";
+import { Tuning, tuningState } from "./tuning.js";
 
-const state = initialState();
+const state = initialState(), tuning = tuningState();
+const all = Bun.argv.includes("--tuning");
 const size = new Float32Array(4);
 const input = new Float32Array(4);
 let open = true;
@@ -63,7 +65,7 @@ async function renderer() {
 	}
 
 	const ui = new Ui({
-		view: () => Panel({ state }),
+		view: () => all ? Tuning({ state:tuning }) : Panel({ state }),
 		styles,
 		text: (str,em,max,face) => fonts[face]!.engine.layout(str,em,max),
 		theme: () => state.theme,
@@ -101,7 +103,9 @@ async function run(smoke: boolean) {
 				}
 			}
 		}
-		const event = host.window_event(input,dirty ? 32 : 250);
+		const wait = Math.ceil(ui.tick(performance.now()) ?? 250);
+		dirty ||= ui.dirty;
+		const event = host.window_event(input,dirty ? 32 : Math.min(wait,250));
 		if (event < 0) {
 			if (smoke) throw Error("Window closed during smoke test");
 			return;
@@ -112,6 +116,8 @@ async function run(smoke: boolean) {
 			continue;
 		}
 		if (event === 6) ui.key(keyInput());
+		// SDL counts notches of the wheel, positive away from the user.
+		else if (event === 7) ui.wheel({ x:input[0]!,y:input[1]! },{ x:40*input[2]!,y:-40*input[3]! });
 		else ui.pointer((["move","down","up","cancel"] as const)[event-2]!,{ x:input[0]!,y:input[1]! });
 		dirty ||= ui.dirty;
 	}

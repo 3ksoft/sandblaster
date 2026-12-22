@@ -42,6 +42,11 @@ export interface Props {
 	 * outside or Escape closes them. A popup cannot open another one.
 	 */
 	popup?: (() => Element) | undefined;
+	/**
+	 * A hint that shows next to this element after the pointer or focus has rested on it for half
+	 * a second. It takes no input. The host must call `Ui.tick`.
+	 */
+	tooltip?: (() => Element) | undefined;
 	children?: Child;
 }
 

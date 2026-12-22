@@ -51,6 +51,8 @@ Desktop toolkits assume the UI owns the keyboard and focus moves with Tab only.
   policy until it closes. Otherwise Escape would pause the game instead of closing the list, and a
   press beside the list would shoot. That press only closes the popup. Gamepads stay with the game
   in an overlay, as always.
+- A tooltip takes no input under any policy: the pointer reaches what is under it. A press or a
+  key hides it. The host passes the time to `tick()`, so the engine needs no clock or timer.
 - In a modal root focus also stops at elements with `onPress` and at sliders (`onDrag` with
   `onNav`). A press moves focus there. A press beside them ends typing but keeps the selection of
   a menu.

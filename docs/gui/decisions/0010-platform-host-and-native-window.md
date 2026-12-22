@@ -14,7 +14,7 @@ surface presentation are still missing from the scriptc bindings.
 
 The [SDL3 experiment](../../../packages/gui/README.md#sdl3-demo) uses a separate
 Bun FFI bridge in `packages/native/native/window.cpp`. It presents directly to
-Wayland and X11 surfaces with Dawn, handles resize, pointer and key events and
+Wayland and X11 surfaces with Dawn, handles resize, pointer, wheel and key events and
 waits between redraws. It tests the native path before the shared host API.
 
 ## Decision (interface)

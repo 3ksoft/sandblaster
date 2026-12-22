@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { collectClasses } from "../src/compiler/collect.js";
 import { compileSheet, defaultTheme } from "../src/compiler/index.js";
 
-export const sources = ["panel.tsx", "list.tsx"].map(name => import.meta.dirname + "/" + name);
+export const sources = ["controls.tsx", "panel.tsx", "tuning.tsx", "list.tsx"].map(name => import.meta.dirname + "/" + name);
 
 const themes = [
 	{ ...defaultTheme, secondary: "zinc-400", track: "zinc-800" },

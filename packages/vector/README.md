@@ -41,7 +41,7 @@ uses the default DejaVu Serif.
   Sampling stops after each batch. Timestamp quantization can dominate small samples.
   This measures neither layout nor Canvas time.
 
-The compiler covers available characters from U+0020 through U+017F excluding controls.
+The compiler covers available characters from U+0020 through U+017F excluding controls, and "✓".
 The Latin LTR shaper uses NFC, cmap and horizontal pair kerning. The compiler
 flattens GPOS PairPos (format 1 or 2, first glyph xAdvance) or legacy kern into
 sorted rows indexed by original glyph ID. Extension lookups are unsupported.

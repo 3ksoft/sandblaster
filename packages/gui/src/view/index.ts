@@ -34,6 +34,8 @@ export interface UiOptions {
 
 export type PointerAction = "move" | "down" | "up" | "cancel";
 
+const tooltipDelay = 500;
+
 function contains({ x, y, width, height }: Rect, radii: Radii | undefined, point: Point) {
 	const dx = point.x - x, dy = point.y - y;
 	if (dx < 0 || dy < 0 || dx >= width || dy >= height) return false;
@@ -54,7 +56,7 @@ function overshoot(start: number, size: number, viewStart: number, viewSize: num
 // the text being edited, by element ID. All positions are in logical pixels. The input methods
 // return whether the UI took the event. The game must ignore the ones it took.
 export class Ui {
-	private build: (view: Element, opened: number | null) => ViewTree;
+	private build: (view: Element, opened: number | null, hinted: number | null) => ViewTree;
 	private tree: ViewTree;
 	private policy: InputPolicy;
 	private options: LayoutOptions = {};
@@ -80,6 +82,9 @@ export class Ui {
 	private opened: number | null = null;
 	// A press that closes a popup does nothing else, and the game does not see its release.
 	private dismissing = false;
+	// The element with the tooltip to show and since when the pointer or focus has been on it:
+	// null before the first tick, Infinity after a press or a key has hidden the tooltip.
+	private hint: { id: number; since: number | null; shown: boolean } | null = null;
 	private scroll = new Map<number, Point>();
 
 	constructor(private config: UiOptions) {
@@ -113,6 +118,22 @@ export class Ui {
 		return paint(this.tree.layout, this.layoutBoxes, this.config.text, this.options);
 	}
 
+	/**
+	 * Shows tooltips. Call it with the time in milliseconds, on each frame or after input. When
+	 * nothing else would, call it again after the returned number of milliseconds.
+	 */
+	tick(now: number): number | null {
+		this.refresh();
+		const { hint } = this;
+		if (!hint || hint.shown || hint.since === Infinity) return null;
+		hint.since ??= now;
+		const left = hint.since + tooltipDelay - now;
+		if (left > 0) return left;
+		hint.shown = true;
+		this.update();
+		return null;
+	}
+
 	/** Send "cancel" when the pointer leaves or the system takes it over. The game needs it too. */
 	pointer(action: PointerAction, point: Point): boolean {
 		if (this.policy === "passive") return false;
@@ -121,6 +142,7 @@ export class Ui {
 			this.outside = false;
 			this.dismissing = false;
 			this.pointerAt = null;
+			this.aim([]);
 			if (this.pressed !== null) this.release();
 			if (this.hover([])) this.update();
 			return false;
@@ -133,12 +155,15 @@ export class Ui {
 			if (action === "down") this.focus(null);
 			if (action === "up") this.outside = false;
 			this.pointerAt = null;
+			this.aim([]);
 			if (this.hover([])) this.update();
 			return false;
 		}
 
 		this.pointerAt = point;
 		const path = this.path(point);
+		if (action === "down") this.silence();
+		if (action === "move" && this.pressed === null) this.aim(path);
 		if (action === "down" && this.opened !== null && !path.length) {
 			this.dismissing = true;
 			this.close();
@@ -196,6 +221,7 @@ export class Ui {
 
 	/** Send key presses and repetitions. Releases always belong to the game. */
 	key(key: KeyInput): boolean {
+		this.silence();
 		this.refresh();
 		if (this.focused !== null) {
 			const { onKey } = this.props(this.focused);
@@ -327,16 +353,28 @@ export class Ui {
 		return (this.opened === null ? undefined : nodes.get(this.opened)?.node.popup) ?? layout.root;
 	}
 
-	private reachable(id: number) {
-		let top = id;
-		for (let at = this.parent(id); at !== null; at = this.parent(at)) top = at;
-		return top === this.top;
+	private reachable(id: number) { return this.lineage(id).at(-1) === this.top; }
+
+	// Waits to show the tooltip of the innermost element that has one.
+	private aim(path: number[]) {
+		const id = path.find(id => this.props(id).tooltip !== undefined);
+		if (id === this.hint?.id) return;
+		if (this.hint?.shown) this.update();
+		this.hint = id === undefined ? null : { id, since: null, shown: false };
+	}
+
+	// Hides the tooltip until the pointer or focus moves to another one.
+	private silence() {
+		if (!this.hint) return;
+		if (this.hint.shown) this.update();
+		this.hint = { id: this.hint.id, since: Infinity, shown: false };
 	}
 
 	private navigate(nav: Nav, player: number): boolean {
+		this.silence();
 		this.refresh();
 		const { focused } = this;
-		for (let id: number | null = focused ?? this.top; id !== null; id = this.parent(id)) {
+		for (const id of this.lineage(focused ?? this.top)) {
 			const { onNav, onPress, popup } = this.props(id);
 			if (onNav) {
 				const used = onNav(nav, player);
@@ -373,6 +411,8 @@ export class Ui {
 		if (next === null) return false;
 		this.focus(next);
 		this.reveal(next);
+		this.hint = null;
+		this.aim(this.lineage(next));
 		return true;
 	}
 
@@ -380,7 +420,8 @@ export class Ui {
 	private refresh() {
 		if (!this.stale) return;
 		const { nodes: before } = this.tree;
-		this.tree = this.build(this.config.view(), this.opened);
+		const hinted = this.hint?.shown ? this.hint.id : null;
+		this.tree = this.build(this.config.view(), this.opened, hinted);
 		const { nodes } = this.tree;
 		// Only an edited field stays scrolled.
 		for (const id of Array.from(this.scroll.keys())) {
@@ -422,10 +463,11 @@ export class Ui {
 		if (this.pointerAt !== null && this.hover(this.path(this.pointerAt))) changed = true;
 		// Repeated only once, because a hover style that moves its element away would never settle.
 		if (changed) this.layout();
-		this.stale = committed;
-		if (!committed) return;
+		if (this.hint && !this.hovered.includes(this.hint.id) && !this.lineage(this.focused).includes(this.hint.id))
+			this.hint = null;
+		this.stale = committed || (hinted !== null && this.hint === null);
 		// The view must know the committed text, also where the new edit begins.
-		this.edit = null;
+		if (committed) this.edit = null;
 		this.refresh();
 	}
 
@@ -522,7 +564,7 @@ export class Ui {
 	private covers(point: Point) {
 		if (this.modal) return true;
 		return this.layoutBoxes.some(box => {
-			if (!this.at(box, point)) return false;
+			if (!this.at(box, point) || !this.reachable(box.id)) return false;
 			const { background = 0, borderWidth = 0 } = this.style(box.id);
 			return this.pressable(box.id) || (background & 255) > 0 || borderWidth > 0;
 		});
@@ -532,12 +574,16 @@ export class Ui {
 		return contains(clip.rect, clip.radii, point) && contains(rect, this.style(id).radii, point);
 	}
 
-	// The topmost element at the point and its ancestors, as painted. Empty beside an open popup.
+	// The topmost element at the point and its ancestors, as painted. Tooltips do not count, and
+	// next to an open popup there is nothing.
 	private path(point: Point): number[] {
+		return this.lineage(this.layoutBoxes.findLast(box => this.at(box, point) && this.reachable(box.id))?.id ?? null);
+	}
+
+	// An element and its ancestors.
+	private lineage(id: number | null): number[] {
 		const result: number[] = [];
-		const top = this.layoutBoxes.findLast(box => this.at(box, point));
-		if (!top || !this.reachable(top.id)) return result;
-		for (let id: number | null = top.id; id !== null; id = this.parent(id)) result.push(id);
+		for (let at = id; at !== null; at = this.parent(at)) result.push(at);
 		return result;
 	}
 

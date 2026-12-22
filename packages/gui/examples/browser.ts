@@ -1,5 +1,5 @@
-// The panel from the SDL3 demo in a browser. ?scene=list shows clipping and stacking,
-// ?input=overlay leaves the keyboard to the page, as over a game.
+// The panel from the SDL3 demo in a browser. ?scene=tuning shows all the controls,
+// ?scene=list clipping and stacking. ?input=overlay leaves the keyboard to the page, as over a game.
 import { TextEngine } from "../../vector/src/text.js";
 import type { FontInfo } from "../../vector/src/font.js";
 import { createGuiRenderer } from "../src/render/webgpu.js";
@@ -7,6 +7,7 @@ import { Ui } from "../src/view/index.js";
 import { List } from "./list.js";
 import { initialState, Panel } from "./panel.js";
 import { styles } from "./styles.js";
+import { Tuning, tuningState } from "./tuning.js";
 
 const canvas = document.querySelector("canvas")!;
 const adapter = await navigator.gpu?.requestAdapter();
@@ -28,17 +29,17 @@ const fonts = await Promise.all(urls.map(async ([json,bin]) => {
 const renderer = await createGuiRenderer(device,{ format,fonts });
 
 const query = new URLSearchParams(location.search);
-const isList = query.get("scene") === "list";
-const state = initialState();
+const scene = query.get("scene");
+const state = initialState(), tuning = tuningState();
 const ui = new Ui({
-	view: () => isList ? List() : Panel({ state }),
+	view: () => scene === "list" ? List() : scene === "tuning" ? Tuning({ state:tuning }) : Panel({ state }),
 	styles,
 	text: (text,size,max,font) => fonts[font]!.engine.layout(text,size,max),
 	theme: () => state.theme,
 	input: query.get("input") === "overlay" ? "overlay" : "modal",
 	shortcuts: { KeyT:() => { state.theme = state.theme ? 0 : 1; } },
 });
-let draws = 0, queued = false;
+let draws = 0, queued = false, timer = 0;
 
 function draw() {
 	queued = false;
@@ -60,6 +61,13 @@ function redraw() {
 	if (!queued) requestAnimationFrame(draw);
 	queued = true;
 }
+// After each event. A game would call ui.tick() in every frame instead of setting a timer.
+function react() {
+	clearTimeout(timer);
+	const wait = ui.tick(performance.now());
+	if (wait !== null) timer = window.setTimeout(react,wait);
+	if (ui.dirty) redraw();
+}
 
 for (const [name,action] of [
 	["pointermove","move"],["pointerdown","down"],["pointerup","up"],["pointercancel","cancel"],["pointerleave","cancel"],
@@ -67,19 +75,19 @@ for (const [name,action] of [
 	canvas.addEventListener(name,e => {
 		if (action === "down") canvas.setPointerCapture(e.pointerId);
 		ui.pointer(action,{ x:e.offsetX,y:e.offsetY });
-		if (ui.dirty) redraw();
+		react();
 	});
 }
 canvas.addEventListener("wheel",e => {
 	ui.wheel({ x:e.offsetX,y:e.offsetY },{ x:e.deltaX,y:e.deltaY });
-	if (ui.dirty) redraw();
+	react();
 },{ passive:true });
 window.addEventListener("keydown",e => {
 	// The browser keeps its own shortcuts, such as F5 and Ctrl+R.
 	if (ui.key(e) && !e.ctrlKey && !e.metaKey && !/^F\d+$/.test(e.code)) e.preventDefault();
-	if (ui.dirty) redraw();
+	react();
 });
 new ResizeObserver(redraw).observe(canvas);
 draw();
 // tools/frames.ts captures in its own animation frame, so it asks for a repaint.
-Object.assign(window,{ gui:{ draw, state, ui, get draws() { return draws; } } });
+Object.assign(window,{ gui:{ draw, state, tuning, ui, get draws() { return draws; } } });

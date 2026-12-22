@@ -1,66 +1,15 @@
 /** @jsxImportSource #gui */
-// The tuning panel of the demos. This file and list.tsx also compile with scriptc.
+// The panel that the demos share with reference.html. The examples also compile with scriptc.
+import { format, NumberField, Select, Slider } from "./controls.js";
+
 export interface PanelState { draft: number; applied: number; solver: string; theme: number }
 export function initialState(): PanelState {
 	return { draft: 9.8, applied: 9.8, solver: "Verlet", theme: 0 };
 }
-const solvers = ["Euler", "Verlet", "Runge-Kutta 4", "XPBD"];
+export const solvers = ["Euler", "Verlet", "Runge-Kutta 4", "XPBD"];
 
 const row = "flex items-center justify-between gap-2";
 const button = "items-center justify-center text-sm min-w-16 px-3 h-9 rounded-md bg-accent text-white hover:bg-blue-600 active:bg-blue-700 focus:ring-2 ring-primary";
-
-// The thumb is centered on the end of the filled part, so the track is inset by half of its width.
-function Slider({ value, max, onChange }: { value: number; max: number; onChange: (value: number) => void }) {
-	const change = (to: number) => onChange(Math.round(10 * Math.min(max, Math.max(0, to))) / 10);
-	return <div class="h-8 px-2 rounded-md focus:ring-2 ring-primary" onDrag={at => change(max * at.x / at.width)}
-		onNav={nav => {
-			if (nav !== "left" && nav !== "right") return false;
-			change(value + (nav === "left" ? -0.1 : 0.1));
-			return true;
-		}}>
-		<div class="relative grow">
-			<div class="absolute inset-0 items-center"><div class="w-full h-1.5 rounded-full bg-track" /></div>
-			<div class="relative items-center" style={{ grow: value }}>
-				<div class="w-full h-1.5 rounded-full bg-accent" />
-				<div class="absolute -right-2 top-2 size-4 items-center justify-center rounded-full bg-accent">
-					<div class="size-1.5 rounded-full bg-white" />
-				</div>
-			</div>
-			<div style={{ grow: max - value }} />
-		</div>
-	</div>;
-}
-
-function format(value: number) { return String(Number(value.toPrecision(5))); }
-
-// Text that is not a number brings the old value back.
-function NumberField({ value, onChange }: { value: number; onChange: (value: number) => void }) {
-	return <input value={format(value)}
-		class="w-20 h-7 px-2 rounded-md border border-muted bg-track text-sm text-right text-primary hover:border-accent focus:ring-2 ring-primary"
-		onCommit={text => {
-			const number = Number(text.replace(",", "."));
-			if (text.trim() !== "" && Number.isFinite(number)) onChange(number);
-		}} />;
-}
-
-// The open list belongs to the engine. The current option takes focus, and with it the list
-// scrolls to that option.
-function Select({ value, options, onChange }: { value: string; options: string[]; onChange: (value: string) => void }) {
-	return <button popup={() =>
-		<div class="flex-col top-1 max-h-48 p-1 rounded-md border border-muted bg-surface overflow-scroll">
-			{options.map(option => <button key={option} autofocus={option === value} onPress={() => onChange(option)}
-				class="shrink-0 items-center h-7 px-2 rounded text-sm text-primary focus:bg-accent focus:text-white">{option}</button>)}
-		</div>}
-		class="items-center justify-between gap-2 w-40 h-7 px-2 rounded-md border border-muted bg-track hover:border-accent focus:ring-2 ring-primary">
-		<span class="text-sm text-primary whitespace-nowrap overflow-hidden">{value}</span>
-		<div class="shrink-0 flex-col items-center">
-			<div class="w-2 h-px bg-secondary" />
-			<div class="w-1.5 h-px bg-secondary" />
-			<div class="w-1 h-px bg-secondary" />
-			<div class="w-0.5 h-px bg-secondary" />
-		</div>
-	</button>;
-}
 
 export function Panel({ state }: { state: PanelState }) {
 	return <div class="flex items-center justify-center p-8">

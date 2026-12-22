@@ -105,8 +105,7 @@ may differ.
 
 Status: **implemented for the SDL3 panel**. The compiler and restricted flex
 layout are in `packages/gui/src/compiler` and `packages/gui/src/layout`.
-Layout computes scroll ranges and resolved clips. Native wheel input and
-rendering clipped text are pending. Run `bun run --cwd packages/gui compare`
+Layout computes scroll ranges and resolved clips. Run `bun run --cwd packages/gui compare`
 for independent CSS bounds and line break checks at two widths and DPRs.
 
 1. Tailwind subset parser and theme with semantic tokens; build-time compilation to style tables ([ADR-0008](decisions/0008-tailwind-subset-compiled.md)).
@@ -120,16 +119,16 @@ and wide viewport widths.
 
 ### Stage 4: interaction
 
-Status: **in progress**. Steps 1 to 3 are done, and step 4 has the button, slider, number field
-and select. `Ui` in `packages/gui/src/view` runs the view, keeps hover, press, focus, scroll, the
-edited text and the open popup by element ID, and hit tests the layout boxes. Each `Ui`
-has an input policy and accepts pointer, wheel, key and navigation events. Class strings are
-collected from the TSX source at build time. Both demos and the CSS comparison use the same
-panel in TSX, and scriptc compiles it. Nothing reads gamepads yet: `ui.nav()` is tested, but
-the events will come from the host (step 5) or from kit's input layer. Fields take characters
-from key events until the host delivers text input, input methods and the clipboard. The engine
-provides the text field and popups. The slider, the number field and the select are components
-of the example panel.
+Status: **in progress**. Steps 1 to 4 are done. `Ui` in `packages/gui/src/view` runs the view,
+keeps hover, press, focus, scroll, the edited text, the open popup and the tooltip by element ID,
+and hit tests the layout boxes. Each `Ui` has an input policy and accepts pointer, wheel, key and
+navigation events, and the time for tooltips. Class strings are collected from the TSX source at
+build time. Both demos and the CSS comparison use the same panel in TSX, and scriptc compiles it.
+Nothing reads gamepads yet: `ui.nav()` is tested, but the events will come from the host (step 5)
+or from kit's input layer. Fields take characters from key events until the host delivers text
+input, input methods and the clipboard. The engine provides the text field, popups and tooltips.
+The other widgets are components in `packages/gui/examples/controls.tsx`, and the scene
+`?scene=tuning` uses all of them. They get a permanent place with their first consumer (stage 5).
 
 1. Elements in TSX from `view(state)`, with engine state kept by element identity ([ADR-0009](decisions/0009-user-api-and-reactivity.md)).
 2. Hit testing from the same `LayoutBox[]` as paint. Hover, active, focus, disabled states.

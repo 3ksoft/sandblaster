@@ -5,6 +5,7 @@ import type { FontInfo } from "../../vector/src/font.js";
 import { TextEngine } from "../../vector/src/text.js";
 import { List } from "../examples/list.js";
 import { initialState, Panel } from "../examples/panel.js";
+import { Tuning, tuningState } from "../examples/tuning.js";
 import type { TextRun } from "../src/paint/index.js";
 import type { Point, StyleSheet } from "../src/schema/index.js";
 import { Ui, type PointerAction } from "../src/view/index.js";
@@ -27,9 +28,9 @@ function text(source: string, size: number, max: number, face: number): TextRun 
 	})) };
 }
 
-function pointAt(ui: Ui, key: string, across: number): Point {
+function pointAt(ui: Ui, key: string, across: number, down = 0.5): Point {
 	const { x, y, width, height } = ui.boxes.find(box => ui.element(box.id)?.key === key)!.rect;
-	return { x: x + width * across, y: y + height / 2 };
+	return { x: x + width * across, y: y + height * down };
 }
 
 for (const width of [320, 400, 760.5]) {
@@ -80,6 +81,38 @@ for (const width of [320, 400, 760.5]) {
 	// This press only closes the list.
 	pointer("down", "theme");
 	pointer("up", "theme");
+}
+
+{
+	const state = tuningState();
+	const ui = new Ui({ view: () => Tuning({ state }), styles, text, input: "overlay" });
+	const size = { width: 640, height: 360 };
+	const show = (what: string) => console.log(what, JSON.stringify(state), JSON.stringify(ui.frame(size)));
+	const key = (code: string, name = code) =>
+		ui.key({ code, key: name, repeat: false, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false });
+	ui.frame(size);
+	function click(name: string, across = 0.5, down = 0.5) {
+		const at = pointAt(ui, name, across, down);
+		ui.pointer("move", at);
+		console.log(ui.tick(0), ui.tick(200), ui.tick(600));
+		show("hover " + name);
+		for (const action of ["down", "up"] as const) ui.pointer(action, at);
+		show("click " + name);
+	}
+	click("paused control");
+	click("gravity control", 0.8);
+	// The header is at the top of an open section.
+	click("world", 0.5, 0.05);
+	click("camera");
+	click("filter");
+	for (const letter of "jump") key("Letter", letter);
+	show("filter");
+	for (let i = 0; i < 2; i++) {
+		key("Escape");
+		show("Escape");
+	}
+	ui.wheel(pointAt(ui, "settings", 0.5), { x: 0, y: 40 });
+	show("wheel");
 }
 
 const list = new Ui({ view: () => List(), styles, text });

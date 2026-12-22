@@ -46,6 +46,7 @@ changes made elsewhere call `ui.update()`. `ui.dirty` says that a new frame is d
 | `disabled` | No press, drag or focus, and the `disabled:` classes |
 | `key` | Identity among siblings, for items that can be reordered |
 | `popup` | Function returning elements that a press opens above everything, see [below](#popups) |
+| `tooltip` | Function returning a hint that shows when the pointer or focus rests here, see [below](#tooltips) |
 | `value`, `placeholder`, `onChange`, `onCommit` | Text field, see [below](#text-fields) |
 
 `div`, `span` and `button` behave alike for now. An element holds either text or other
@@ -58,6 +59,11 @@ during a press only to the pressed ones. `focus:` applies to the focused element
 marks focus by default, so give controls something like `focus:ring-2 ring-primary`. There is
 one pointer.
 
+The engine has text fields, popups and tooltips. Other controls are made of plain elements, and
+the application holds their state. [controls.tsx](examples/controls.tsx) has a slider, number
+field, select, checkbox, search field and collapsible section to copy from, and
+[tuning.tsx](examples/tuning.tsx) uses all of them.
+
 ### Popups
 
 ```tsx
@@ -68,8 +74,8 @@ one pointer.
 ```
 
 A press on an element with `popup`, or Enter on it, opens the elements that the function returns.
-The engine remembers what is open, so the application needs no state for it. The example panel
-has a complete [Select](examples/panel.tsx).
+The engine remembers what is open, so the application needs no state for it. The example
+controls include a complete [Select](examples/controls.tsx).
 
 - **Place:** under the opener and at least as wide, unless a class gives the width. Nothing
   around the opener clips it. Without room below it opens upwards, and when neither side has
@@ -82,6 +88,32 @@ has a complete [Select](examples/panel.tsx).
   press outside does nothing else. Fields and sliders inside keep the popup open.
 
 One popup can be open at a time, so a popup cannot open another one.
+
+### Tooltips
+
+```tsx
+<div class="items-center h-9" tooltip={() => <span class="top-1 w-72 p-2 text-xs text-primary bg-surface">
+    Pull towards the ground, in m/s².
+</span>}>…</div>
+```
+
+A tooltip shows after the pointer has been on the element for half a second, or focus that was
+moved there with keys, also when it is on something inside. Of nested tooltips the innermost one
+shows. A press or a key hides it until the pointer or focus comes to another element. It is
+placed like a popup, but input goes through it to what is below.
+
+The engine has no clock, so the host calls `ui.tick(now)` with the time in milliseconds. A game
+does it before each frame. A host that sleeps between events calls it after each event, and again
+after the number of milliseconds that it returned:
+
+```ts
+function react() {
+    clearTimeout(timer);
+    const wait = ui.tick(performance.now());
+    if (wait !== null) timer = setTimeout(react, wait);
+    if (ui.dirty) requestFrame();
+}
+```
 
 ### Text fields
 
@@ -130,6 +162,7 @@ const taken = ui.pointer("down", { x, y }); // move, down, up, cancel
 ui.wheel({ x, y }, { x: 0, y: deltaY });
 ui.key(event);        // presses and repetitions; a DOM KeyboardEvent fits
 ui.nav("down", 1);    // from the gamepad of player 1, for modal UIs
+ui.tick(performance.now()); // each frame, for tooltips
 ```
 
 `pointer`, `wheel` and `key` return whether the UI took the event. Do not pass such an event to
@@ -170,7 +203,8 @@ keypad types nothing here yet. No game or physics engine is attached.
 Use `smoke` in place of `demo` to present two frames, resize, switch themes
 and save `dist/panel-0.png` and `dist/panel-1.png` under this package.
 This needs a surface supporting CopySrc and SDL 3.4+ for PNG output.
-After a build, rerun with `bun examples/window.ts` from this directory.
+After a build, rerun with `bun examples/window.ts` from this directory. Add `--tuning` for the
+panel with all the controls.
 Set `SDL_VIDEO_DRIVER=x11` to exercise X11 explicitly.
 
 The demo shows [panel.tsx](examples/panel.tsx) with Intel One Mono data from Vector Lab.
@@ -180,11 +214,11 @@ A platform host API and a standalone scriptc build remain open.
 
 ## Browser demo
 
-Run `bun run dev` for the same panel in a browser. `/?scene=list` shows a scrolled
-list with rounded clipping and an overlapping popup, `/list.html` the same screen
-in plain CSS. Mouse wheel scrolls the list. `/?input=overlay` opens the panel as over
-a game: it reacts to the pointer and to T, and leaves the other keys to the page unless the
-number field has focus.
+Run `bun run dev` for the same panel in a browser. `/?scene=tuning` shows a tuning panel with
+all the controls. `/?scene=list` shows a scrolled list with rounded clipping and an overlapping
+popup, `/list.html` the same screen in plain CSS. Mouse wheel scrolls. With `input=overlay`,
+as in `/?scene=tuning&input=overlay`, the UI behaves as over a game: it reacts to the pointer and
+to T, and leaves the other keys to the page unless a text field has focus.
 
 ## Native check
 
@@ -193,7 +227,7 @@ nix shell nixpkgs#clang nixpkgs#binutils -c bun run native
 ```
 
 This compiles the demo views, `Ui`, layout, text layout and paint with scriptc, sends
-them pointer, wheel and key events, and compares 183 display lists with Bun's, byte for
+them pointer, wheel and key events, and compares 202 display lists with Bun's, byte for
 byte. It needs the dependencies of `packages/native`, but no GPU or window. Code
 that [native/core.ts](native/core.ts) reaches must not import ArkType or the style
 compiler at run time. Compiled styles are read from our own build output and are

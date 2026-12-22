@@ -51,9 +51,10 @@ export function bakeFont(bytes: ArrayBuffer) {
 	const glyphs: FontInfo["glyphs"] = {};
 	const cmap: FontInfo["cmap"] = {};
 	const paths: Record<string,string> = {};
-	for (let code = 32; code <= 0x17f; code++) {
-		if (code >= 127 && code < 160) continue;
-		const char = String.fromCharCode(code);
+	const chars = Array.from({ length:0x180-32 },(_,i) => i+32).filter(code => code < 127 || code >= 160)
+		.map(code => String.fromCharCode(code));
+	// The check mark is for the GUI.
+	for (const char of [...chars,"✓"]) {
 		const glyph = font.charToGlyph(char);
 		if (!glyph.index) continue;
 		cmap[char] = glyph.index;
