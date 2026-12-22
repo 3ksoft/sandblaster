@@ -30,7 +30,7 @@ function visible(r: Rect, { rect: c }: Clip, margin = 0) {
 }
 
 // Content area inside padding and borders, before scrolling.
-function contentRect(r: Rect, s: Style): Rect {
+export function contentRect(r: Rect, s: Style): Rect {
 	const [top,right,bottom,left] = s.padding ?? [0,0,0,0];
 	const border = s.borderWidth ?? 0;
 	return {

@@ -2,9 +2,16 @@
 	"name": "@sandblaster/gui",
 	"private": true,
 	"type": "module",
+	"imports": {
+		"#gui/jsx-runtime": "./src/jsx-runtime.ts",
+		"#gui/jsx-dev-runtime": "./src/jsx-dev-runtime.ts"
+	},
 	"exports": {
 		".": "./dist/index.js",
+		"./jsx-runtime": "./dist/jsx-runtime.js",
+		"./jsx-dev-runtime": "./dist/jsx-dev-runtime.js",
 		"./compiler": "./dist/compiler/index.js",
+		"./compiler/collect": "./dist/compiler/collect.js",
 		"./style": "./dist/style/resolve.js",
 		"./layout": "./dist/layout/index.js",
 		"./paint": "./dist/paint/index.js",
@@ -15,7 +22,7 @@
 	},
 	"scripts": {
 		"check": "tsgo --noEmit && bun test",
-		"build": "tsgo -p tsconfig.build.json && bun examples/styles.ts",
+		"build": "tsgo -p tsconfig.build.json",
 		"shaders": "bun shaders/link.ts",
 		"dev": "bun run --cwd ../vector font && vite",
 		"build:window": "bun run build && bun run --cwd ../vector font && bun run --cwd ../native build:window",
@@ -26,6 +33,7 @@
 	},
 	"dependencies": {
 		"arktype": "3.0.11",
-		"@schema-pop/schema": "link:@schema-pop/schema"
+		"@schema-pop/schema": "link:@schema-pop/schema",
+		"rolldown": "~1.2.1"
 	}
 }

@@ -30,8 +30,21 @@ export const $tree = scope({
 	// IDs remain stable when the node array is reordered.
 	NodeId: "Index",
 
+	// Values computed by the application, such as the filled part of a slider.
+	// They replace the same fields of the style in every state.
+	Placement: {
+		"+": "reject",
+		"grow?": "number >= 0",
+		"width?": "Length",
+		"height?": "Length",
+		"top?": "number",
+		"right?": "number",
+		"bottom?": "number",
+		"left?": "number",
+	},
+
 	// Internal layout inputs. Widget semantics and event handlers stay outside this data.
-	"#Node": { id: "NodeId", style: "Index" },
+	"#Node": { id: "NodeId", style: "Index", "place?": "Placement" },
 	BoxNode: { "...": "Node", "+": "reject", kind: "'box'", children: "NodeId[]" },
 	TextNode: { "...": "Node", "+": "reject", kind: "'text'", text: "string" },
 	ImageNode: { "...": "Node", "+": "reject", kind: "'image'", image: "Index" },
@@ -82,11 +95,12 @@ export const $tree = scope({
 });
 
 export const {
-	NodeId, BoxNode, TextNode, ImageNode, ShaderNode, LayoutNode, LayoutTree, CompiledLayout,
+	NodeId, Placement, BoxNode, TextNode, ImageNode, ShaderNode, LayoutNode, LayoutTree, CompiledLayout,
 	LayoutOptions, LayoutBox,
 } = $tree.export();
 
 export type NodeId = typeof NodeId.infer;
+export type Placement = typeof Placement.infer;
 export type BoxNode = typeof BoxNode.infer;
 export type TextNode = typeof TextNode.infer;
 export type ImageNode = typeof ImageNode.infer;

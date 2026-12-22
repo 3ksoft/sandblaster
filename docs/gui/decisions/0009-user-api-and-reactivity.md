@@ -42,7 +42,7 @@ A full rebuild of style, layout and paint, with nothing cached, one core of a de
 | 341 | 1.6 ms | 2.0 ms |
 | 1021 | 4.9 ms | 5.6 ms |
 
-The cost of building the tree in `view` is not included.
+Running `view` and turning its elements into layout nodes adds about 1 ms at 1021 nodes, in both.
 
 ## Decision
 
@@ -62,6 +62,8 @@ Option 2, written in TSX.
 
 - There is no dependency tracking to get wrong. Mutating a plain object is enough, which fits
   tuning panels that edit the game's own objects.
+- A handler called by the engine counts as a request for an update. The application asks for one
+  itself only after changes made elsewhere, such as a panel that shows values the game changes.
 - A changed label does re-lay out the whole root. At a few hundred nodes this costs 1 to 2 ms on
   a change, which the measurements above say we can afford on a desktop. Phones are not measured.
 - Continuous animation or thousands of nodes would pay that on each frame. The first remedies are

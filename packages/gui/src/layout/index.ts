@@ -85,6 +85,7 @@ export function computeLayout(tree: CompiledLayout, viewport: Size, text: Measur
 	options: LayoutOptions = {}): LayoutBox[] {
 	const items = new Map(tree.nodes.map(node => {
 		const style = resolveStyle(tree.compiled, node.style, options.states?.[node.id], options.theme);
+		if (node.place) Object.assign(style, node.place);
 		return [node.id, {
 			node, style, basis:0, rect: { x:0, y:0, width:0, height:0 },
 			content: { width:0, height:0 }, measured: { width:0, height:0 },

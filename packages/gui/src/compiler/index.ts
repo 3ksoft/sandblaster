@@ -1,5 +1,5 @@
 import {
-	CompiledStyles, FontFaces, Style, StyleEntry, Theme, type ThemeColor,
+	CompiledStyles, FontFaces, Style, StyleEntry, Theme, type StyleSheet, type ThemeColor,
 } from "../schema/style.js";
 import { resolveStyle } from "../style/resolve.js";
 import { palette } from "./scales.js";
@@ -91,4 +91,10 @@ export function compileStyles(
 		}
 	});
 	return CompiledStyles.assert(result);
+}
+
+// Styles of a UI, looked up by class string. The empty string serves elements without a class.
+export function compileSheet(classes: readonly string[], themes?: readonly Theme[], faces?: FontFaces): StyleSheet {
+	const unique = Array.from(new Set(["", ...classes]));
+	return { classes: unique, compiled: compileStyles(unique, themes, faces) };
 }

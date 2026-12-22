@@ -4,10 +4,11 @@ import type { FontInfo } from "../../vector/src/font.js";
 import { encode } from "../src/render/encode.js";
 import { packFonts } from "../src/render/fonts.js";
 import { rectShader, textShader } from "../src/render/shaders.generated.js";
-import { CompiledLayout, type DisplayList } from "../src/schema/index.js";
-import { initialState, panelBoxes, panelCommands, pointer } from "./panel.js";
+import type { DisplayList } from "../src/schema/index.js";
+import { Ui } from "../src/view/index.js";
+import { initialState, Panel } from "./panel.js";
+import { styles } from "./styles.js";
 
-const panel = CompiledLayout.assert(await Bun.file(import.meta.dir + "/../dist/panel.json").json());
 const state = initialState();
 const size = new Float32Array(4);
 const mouse = new Float32Array(2);
@@ -41,18 +42,18 @@ async function renderer() {
 		}
 	}
 
-	return function render() {
-		const boxes = panelBoxes(panel,size[0]!,size[1]!,(str,em,max,face) =>
-			fonts[face]!.engine.measure(str,em,max),state);
-		replay(panelCommands(boxes,(str,em,max,face) => fonts[face]!.engine.layout(str,em,max),state));
-		return boxes;
-	};
+	const ui = new Ui({
+		view: () => Panel({ state }),
+		styles,
+		text: (str,em,max,face) => fonts[face]!.engine.layout(str,em,max),
+		theme: () => state.theme,
+	});
+	return { ui, render: () => replay(ui.frame({ width:size[0]!,height:size[1]! })) };
 }
 
 async function run(smoke: boolean) {
 	if (!host.window_open()) throw Error("Cannot open SDL3 / Dawn window");
-	const render = await renderer();
-	let boxes: ReturnType<typeof panelBoxes> | undefined;
+	const { ui,render } = await renderer();
 	let dirty = true, frames = 0;
 	const start = performance.now();
 	while (true) {
@@ -61,7 +62,7 @@ async function run(smoke: boolean) {
 			const result = host.window_begin(size,state.theme ? 0.92 : 0.09);
 			if (result < 0) throw Error("Surface acquisition failed");
 			if (result > 0) {
-				boxes = render();
+				render();
 				const path = import.meta.dir + "/../dist/panel-" + frames + ".png";
 				if (!host.window_present(smoke ? Buffer.from(path+"\0") : null)) throw Error("Presentation failed");
 				dirty = false;
@@ -72,6 +73,7 @@ async function run(smoke: boolean) {
 						return;
 					}
 					state.theme = 1;
+					ui.update();
 					if (!host.window_resize(400,400)) throw Error("Resize failed");
 					dirty = true;
 					continue;
@@ -84,11 +86,14 @@ async function run(smoke: boolean) {
 			return;
 		}
 		if (!event) continue;
-		if (event === 6) state.theme = state.theme ? 0 : 1;
-		if (boxes && event >= 2 && event <= 5) {
-			const { hover, draft } = state;
-			pointer(state,boxes,(["move","down","up","cancel"] as const)[event-2]!,{x:mouse[0]!,y:mouse[1]!});
-			if (event === 2 && hover === state.hover && draft === state.draft) continue;
+		if (event >= 2 && event <= 5) {
+			ui.pointer((["move","down","up","cancel"] as const)[event-2]!,{ x:mouse[0]!,y:mouse[1]! });
+			dirty ||= ui.dirty;
+			continue;
+		}
+		if (event === 6) {
+			state.theme = state.theme ? 0 : 1;
+			ui.update();
 		}
 		dirty = true;
 	}

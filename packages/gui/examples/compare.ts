@@ -1,10 +1,11 @@
 import { TextEngine } from "../../vector/src/text.js";
-import { initialState, panelBoxes, panelCommands, ids } from "./panel.js";
-import { panelData } from "./styles.js";
+import { initialState, Panel } from "./panel.js";
+import { styles } from "./styles.js";
 import { compileStyles } from "../src/compiler/index.js";
 import { computeLayout } from "../src/layout/index.js";
 import { paint, type LayoutText } from "../src/paint/index.js";
 import { CompiledLayout, Point, Rect, type DisplayList } from "../src/schema/index.js";
+import { Ui } from "../src/view/index.js";
 
 const dir = import.meta.dir;
 const fonts = dir + "/../../vector/public/generated/intel/";
@@ -22,11 +23,10 @@ const server = Bun.serve({
 // Read DOM geometry and line ends only after the actual fonts have loaded.
 const inspect = `(async () => {
 	await document.fonts.ready;
-	const boxes = {};
-	for (const element of document.querySelectorAll("[id]")) {
+	const boxes = Array.from(document.querySelectorAll("body, #panel, #panel *"),element => {
 		const { x,y,width,height } = element.getBoundingClientRect();
-		boxes[element.id] = { x,y,width,height };
-	}
+		return { name:element.id || element.parentElement.id + " " + element.localName, rect:{ x,y,width,height } };
+	});
 	const text = document.querySelector("#probe").firstChild;
 	const range = document.createRange();
 	const lines = [];
@@ -39,11 +39,12 @@ const inspect = `(async () => {
 		top = y;
 	}
 	// Left edge of the first character and vertical center of each rendered line.
-	const runs = {};
-	for (const element of document.querySelectorAll("[id]")) {
+	const runs = [];
+	for (const element of document.querySelectorAll("#panel *, #centered")) {
 		const node = element.firstChild;
-		if (node?.nodeType !== Node.TEXT_NODE || !node.data.trim() || element.id === "probe") continue;
-		const rows = runs[element.id] = [];
+		if (node?.nodeType !== Node.TEXT_NODE || !node.data.trim()) continue;
+		const rows = [];
+		runs.push({ name:node.data, rows });
 		for (let i=0; i<node.length; i++) {
 			range.setStart(node,i);
 			range.setEnd(node,i+1);
@@ -77,19 +78,23 @@ function paintedLines(list: DisplayList) {
 
 try {
 	for (const [width,height] of [[400,400],[760,500]] as const) {
-		const panel = panelBoxes(panelData,width,height,(str,size,max,face) =>
-			engines[face]!.measure(str,size,max),initialState());
+		const state = initialState();
+		const ui = new Ui({ view:() => Panel({ state }), styles, text:layoutText });
+		const commands = ui.frame({ width,height });
 		for (const scale of [1,2]) {
 			const out = dir + "/../dist/reference-" + width + "-" + scale;
 			const child = Bun.spawn(["bun",dir+"/../../../tools/frames.ts",server.url.href,
 				"--out",out,"--size",width+"x"+height,"--scale",String(scale),
 				"--wait","document.fonts.status === 'loaded'","--eval",inspect], { stdout:"ignore",stderr:"inherit" });
 			if (await child.exited) throw Error("Reference capture failed");
-			const { boxes,lines,runs,text } = await Bun.file(out+"/result.json").json();
+			const { boxes,lines,runs,text } = await Bun.file(out+"/result.json").json() as {
+				boxes: { name: string; rect: unknown }[]; runs: { name: string; rows: unknown }[]; lines: number[]; text: string;
+			};
 			let worst = 0;
-			for (const [name,id] of Object.entries(ids)) {
-				const actual = panel.list.find(b => b.id === id)!.rect;
-				const expected = Rect.assert(boxes[name]);
+			if (boxes.length !== ui.boxes.length) throw Error("Elements "+ui.boxes.length+" vs CSS "+boxes.length);
+			for (const [i,{ name,rect }] of boxes.entries()) {
+				const actual = ui.boxes[i]!.rect;
+				const expected = Rect.assert(rect);
 				for (const field of ["x","y","width","height"] as const) {
 					const delta = Math.abs(actual[field]-expected[field]);
 					if (delta > 0.25) throw Error(name+"."+field+" "+actual[field]+" vs CSS "+expected[field]);
@@ -98,15 +103,14 @@ try {
 			}
 			const noteBoxes = computeLayout(noteTree,{ width,height },layoutText);
 			const painted = [
-				...paintedLines(panelCommands(panel,layoutText,initialState())),
+				...paintedLines(commands),
 				...paintedLines(paint(noteTree,noteBoxes,layoutText)),
 			];
 			// Both sides list the text in document order.
-			const names = Object.keys(runs);
-			if (names.length !== painted.length) throw Error("Text runs "+painted.length+" vs CSS "+names);
+			if (runs.length !== painted.length) throw Error("Text runs "+painted.length+" vs CSS "+runs.length);
 			let shiftX = 0, shiftY = 0;
-			names.forEach((name,i) => {
-				const expected = Point.array().assert(runs[name]), actual = painted[i]!;
+			runs.forEach(({ name,rows },i) => {
+				const expected = Point.array().assert(rows), actual = painted[i]!;
 				if (expected.length !== actual.length)
 					throw Error(name+" has "+actual.length+" lines vs CSS "+expected.length);
 				expected.forEach((row,n) => {

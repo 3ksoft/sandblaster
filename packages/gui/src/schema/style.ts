@@ -106,7 +106,8 @@ export const $style = scope({
 			return ctx.mustBe("one or more themes with matching token counts");
 		for (const entry of data.styles) {
 			for (const layer of Object.values(entry)) {
-				for (const color of [layer.background, layer.textColor, layer.borderColor]) {
+				// scriptc checks programs with JSX without exactOptionalPropertyTypes.
+				for (const color of [layer?.background, layer?.textColor, layer?.borderColor]) {
 					if (typeof color === "object" && color.token >= count)
 						return ctx.mustBe("a table with valid color token indices");
 				}
@@ -114,11 +115,16 @@ export const $style = scope({
 		}
 		return true;
 	}],
+
+	// The styles of an application. classes[i] is the source of compiled.indices[i].
+	StyleSheet: [{ "+": "reject", classes: "string[]", compiled: "CompiledStyles" }, ":",
+		({ classes, compiled }, ctx) => classes.length === compiled.indices.length ||
+			ctx.mustBe("a sheet with one index per class string")],
 });
 
 export const {
 	Color, ThemeColor, ColorToken, Opacity, Dimension, Border, TextStyle, StyleDeclaration, Style,
-	StyleEntry, StyleTable, StyleState, Theme, FontFaces, CompiledStyles,
+	StyleEntry, StyleTable, StyleState, Theme, FontFaces, CompiledStyles, StyleSheet,
 } = $style.export();
 
 export type Color = typeof Color.infer;
@@ -136,3 +142,4 @@ export type StyleState = typeof StyleState.infer;
 export type Theme = typeof Theme.infer;
 export type FontFaces = typeof FontFaces.infer;
 export type CompiledStyles = typeof CompiledStyles.infer;
+export type StyleSheet = typeof StyleSheet.infer;

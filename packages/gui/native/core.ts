@@ -1,39 +1,61 @@
-// Entry for scriptc: compiled layouts and fonts in, display lists out, one JSON line each.
+// Entry for scriptc: compiled styles and fonts in, display lists out, one JSON line each.
 // It must stay free of runtime imports from ArkType and the style compiler.
 import { readFileSync } from "node:fs";
 import type { FontInfo } from "../../vector/src/font.js";
 import { TextEngine } from "../../vector/src/text.js";
-import { computeLayout } from "../src/layout/index.js";
-import { paint, type TextRun } from "../src/paint/index.js";
-import type { CompiledLayout, LayoutOptions } from "../src/schema/index.js";
+import { List } from "../examples/list.js";
+import { initialState, Panel } from "../examples/panel.js";
+import type { TextRun } from "../src/paint/index.js";
+import type { Point, StyleSheet } from "../src/schema/index.js";
+import { Ui, type PointerAction } from "../src/view/index.js";
 
 const packages = process.argv[2]!;
 const read = (path: string) => readFileSync(packages + "/" + path, "utf8");
 const font = (path: string) =>
 	new TextEngine(JSON.parse(read("vector/public/generated/intel/" + path)) as FontInfo);
 const fonts = [font("font.json"), font("bold/font.json")];
+const styles = JSON.parse(read("gui/dist/styles.json")) as StyleSheet;
 
 // scriptc does not convert a returned object to a type with fewer nested fields.
-function run(text: string, size: number, max: number, face: number): TextRun {
-	const { width, height, lines } = fonts[face]!.layout(text, size, max);
+function text(source: string, size: number, max: number, face: number): TextRun {
+	const { width, height, lines } = fonts[face]!.layout(source, size, max);
 	return { width, height, lines: lines.map(line => ({
 		width: line.width,
 		items: line.items.map(g => ({ id: g.id, x: g.x, y: g.y, offsetX: g.offsetX, offsetY: g.offsetY })),
 	})) };
 }
 
-function print(tree: CompiledLayout, width: number, height: number, options: LayoutOptions) {
-	const boxes = computeLayout(tree, { width, height },
-		(text, size, max, face) => fonts[face]!.measure(text, size, max), options);
-	console.log(JSON.stringify(paint(tree, boxes, run, options)));
+function pointAt(ui: Ui, key: string, across: number): Point {
+	const { x, y, width, height } = ui.boxes.find(box => ui.element(box.id)?.key === key)!.rect;
+	return { x: x + width * across, y: y + height / 2 };
 }
 
-const panel = JSON.parse(read("gui/dist/panel.json")) as CompiledLayout;
 for (const width of [320, 400, 760.5]) {
-	for (const theme of [0, 1]) {
-		for (const hover of [false, true])
-			print(panel, width, 500, { theme, states: { "17": { hover, active: false } } });
+	const state = initialState();
+	const ui = new Ui({ view: () => Panel({ state }), styles, text, theme: () => state.theme });
+	const size = { width, height: 500 };
+	console.log(JSON.stringify(ui.frame(size)));
+	function pointer(action: PointerAction, key: string, across = 0.5) {
+		ui.pointer(action, pointAt(ui, key, across));
+		console.log(action, key, ui.dirty, JSON.stringify(state), JSON.stringify(ui.frame(size)));
 	}
+	for (const key of ["theme", "reset"]) {
+		pointer("move", key);
+		pointer("down", key);
+		pointer("up", key);
+	}
+	pointer("down", "gravity", 0.3);
+	pointer("move", "gravity", 3);
+	pointer("up", "gravity", 0.7);
+	pointer("down", "apply");
+	pointer("up", "apply");
+	pointer("cancel", "apply");
 }
-const list = JSON.parse(read("gui/dist/list.json")) as CompiledLayout;
-for (const y of [0, 33.3, 1000]) print(list, 700, 300, { scroll: { "12": { x: 0, y } } });
+
+const list = new Ui({ view: () => List(), styles, text });
+const size = { width: 700, height: 300 };
+list.frame(size);
+for (const y of [0, 33.3, 1000]) {
+	list.wheel(pointAt(list, "list", 0.5), { x: 0, y });
+	console.log(JSON.stringify(list.frame(size)));
+}

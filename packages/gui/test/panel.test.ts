@@ -1,56 +1,65 @@
 import { expect, test } from "bun:test";
-import { initialState, panelBoxes, pointer, PanelState } from "../examples/panel.js";
-import { panelData } from "../examples/styles.js";
+import { initialState, Panel } from "../examples/panel.js";
+import { styles } from "../examples/styles.js";
+import type { Point } from "../src/schema/index.js";
+import { Ui, type PointerAction } from "../src/view/index.js";
 
-const measure = (str: string, size: number) => ({ width:str.length*size*0.6, height:size });
-const boxes = panelBoxes(panelData,760,500,measure,initialState());
-const middle = (r: typeof boxes.panel) => ({ x: r.x+r.width/2, y: r.y+r.height/2 });
-
-test("the fixture recenters its hit regions in logical pixels", () => {
-	const small = panelBoxes(panelData,560,400,measure,initialState());
-	expect(middle(small.panel)).toEqual({ x:280, y:200 });
-	for (const r of ["apply","reset","theme","slider"] as const) {
-		expect(small[r].x).toBe(boxes[r].x-100);
-		expect(small[r].y).toBe(boxes[r].y-50);
-	}
-});
+function open(width = 760, height = 500) {
+	const state = initialState();
+	const ui = new Ui({
+		view: () => Panel({ state }),
+		styles,
+		text: (str, size) => ({ width: str.length * size * 0.6, height: size, lines: [] }),
+		theme: () => state.theme,
+	});
+	ui.frame({ width, height });
+	const rect = (key: string) => ui.boxes.find(box => ui.element(box.id)!.key === key)!.rect;
+	const middle = (key: string): Point => {
+		const { x, y, width, height } = rect(key);
+		return { x: x + width / 2, y: y + height / 2 };
+	};
+	const send = (action: PointerAction, at: string | Point) =>
+		ui.pointer(action, typeof at === "string" ? middle(at) : at);
+	return { state, ui, rect, send };
+}
 
 test("the slider and buttons follow the card when space gets tight", () => {
-	const narrow = panelBoxes(panelData,400,400,measure,initialState());
-	expect(narrow.panel.width).toBe(336);
-	expect(narrow.slider.width).toBe(boxes.slider.width-48);
-	expect(narrow.apply.x+narrow.apply.width).toBe(narrow.slider.x+narrow.slider.width);
-	const state = initialState();
-	pointer(state,narrow,"down",middle(narrow.slider));
-	expect(state.draft).toBe(10);
+	const wide = open(), narrow = open(400, 400);
+	expect(narrow.ui.boxes[1]!.rect.width).toBe(336);
+	const slider = narrow.rect("gravity"), apply = narrow.rect("apply");
+	expect(slider.width).toBe(wide.rect("gravity").width - 48);
+	expect(apply.x + apply.width).toBe(slider.x + slider.width);
+	narrow.send("down", "gravity");
+	expect(narrow.state.draft).toBe(10);
 });
 
 test("dragging clamps the draft, apply commits it and reset edits the draft", () => {
-	const state = initialState();
-	pointer(state,boxes,"down",middle(boxes.slider));
+	const { state, send } = open();
+	send("down", "gravity");
 	expect(state.draft).toBe(10);
-	pointer(state,boxes,"move",{ x:0, y:0 });
+	send("move", { x: 0, y: 0 });
 	expect(state.draft).toBe(0);
-	pointer(state,boxes,"up",{ x:750, y:0 });
+	send("up", { x: 750, y: 0 });
 	expect(state.draft).toBe(20);
-	expect(state.applied).toBe(9.8);
-	for (const r of [boxes.apply,boxes.reset]) {
-		pointer(state,boxes,"down",middle(r));
-		pointer(state,boxes,"up",middle(r));
+	send("move", "gravity");
+	expect(state).toEqual({ draft: 20, applied: 9.8, theme: 0 });
+	for (const key of ["apply", "reset"]) {
+		send("down", key);
+		send("up", key);
 	}
-	expect(PanelState.assert(state)).toMatchObject({ draft:9.8, applied:20, pressed:null });
+	expect(state).toEqual({ draft: 9.8, applied: 20, theme: 0 });
 });
 
 test("a button requires press and release on the same target without cancellation", () => {
-	const state = initialState();
-	pointer(state,boxes,"down",middle(boxes.reset));
-	pointer(state,boxes,"up",middle(boxes.theme));
+	const { state, send } = open();
+	send("down", "reset");
+	send("up", "theme");
 	expect(state.theme).toBe(0);
-	pointer(state,boxes,"down",middle(boxes.theme));
-	pointer(state,boxes,"cancel",middle(boxes.theme));
-	pointer(state,boxes,"up",middle(boxes.theme));
+	send("down", "theme");
+	send("cancel", "theme");
+	send("up", "theme");
 	expect(state.theme).toBe(0);
-	pointer(state,boxes,"down",middle(boxes.theme));
-	pointer(state,boxes,"up",middle(boxes.theme));
+	send("down", "theme");
+	send("up", "theme");
 	expect(state.theme).toBe(1);
 });

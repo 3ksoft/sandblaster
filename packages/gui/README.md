@@ -1,6 +1,7 @@
 # @sandblaster/gui
 
-ArkType data contracts, a build-time style compiler, CPU flex layout and a native SDL3 panel experiment.
+A GUI for WebGPU without a DOM: views in TSX with Tailwind classes compiled at build time,
+CPU flex layout and one renderer for the browser and a native SDL3 window.
 See the [GUI plan](../../docs/gui/plan.md) for stages and decisions.
 
 ```sh
@@ -8,6 +9,60 @@ cd packages/gui
 bun run check
 bun run build
 ```
+
+## View
+
+```tsx
+import { Ui } from "@sandblaster/gui";
+
+const state = { gravity: 9.8 };
+const View = () => <div class="flex-col gap-2 p-4 bg-surface">
+    <span class="text-sm text-primary">Gravity {state.gravity.toFixed(1)}</span>
+    <button class="px-3 h-9 bg-accent hover:bg-blue-600" onPress={() => { state.gravity = 9.8; }}>Reset</button>
+</div>;
+
+const ui = new Ui({ view: View, styles, text: (text, size, maxWidth, face) => fonts[face]!.layout(text, size, maxWidth) });
+ui.pointer("move", { x: 40, y: 60 });
+if (ui.dirty) gui.render(pass, ui.frame({ width, height }), viewport);
+```
+
+Set `"jsx": "react-jsx"` and `"jsxImportSource": "@sandblaster/gui"` in `tsconfig.json`.
+Bun takes these settings from the directory it is started in, not from the one with the file,
+so files that Bun runs from elsewhere need `/** @jsxImportSource @sandblaster/gui */`.
+
+`view` returns the elements for the current state. A component is a function from props to
+elements and has no hooks. Change the state in a handler and the engine updates the view. After
+changes made elsewhere call `ui.update()`. `ui.dirty` says that a new frame is due.
+
+| Prop | Meaning |
+|---|---|
+| `class` | String literal, a condition between literals, or a constant of the same module |
+| `style` | Numbers computed at run time: `grow`, `width`, `height`, `top`, `right`, `bottom`, `left` |
+| `onPress` | Pressed and released on the element |
+| `onDrag` | Called on press, each move and release with the position in the content area, also outside the element |
+| `disabled` | No press or drag, and the `disabled:` classes |
+| `key` | Identity among siblings, for items that can be reordered |
+
+`div`, `span` and `button` behave alike for now. An element holds either text or other
+elements. Images and shaders have no element yet.
+
+`Ui` keeps hover, press and scroll offsets by the place of an element in the tree, or by its
+`key`. A condition that shows or hides an element does not move its siblings. `hover:` and
+`active:` apply to the topmost element under the pointer and its ancestors, as in CSS, and
+during a press only to the pressed ones. Send `"cancel"` when the pointer leaves the surface.
+There is one pointer, and no keyboard or focus yet.
+
+The styles come from the source of the view:
+
+```ts
+import { compileSheet } from "@sandblaster/gui/compiler";
+import { collectClasses } from "@sandblaster/gui/compiler/collect";
+
+const styles = compileSheet(files.flatMap(file => collectClasses(readFileSync(file, "utf8"), file)), themes);
+```
+
+`collectClasses` fails on a class that it cannot read from the source. [vite.config.ts](vite.config.ts)
+runs this in the build and gives the browser only the result.
 
 ## SDL3 demo
 
@@ -30,12 +85,10 @@ This needs a surface supporting CopySrc and SDL 3.4+ for PNG output.
 After a build, rerun with `bun examples/window.ts` from this directory.
 Set `SDL_VIDEO_DRIVER=x11` to exercise X11 explicitly.
 
-The demo loads `dist/panel.json` and Intel One Mono data from Vector Lab.
-It shares flex boxes between painting and hit testing and replays the display list
-in one render pass, with the same shaders and instance data as the browser.
-Only the slider is drawn by the demo itself, by appending commands. It runs in Bun
-with a small Dawn bridge in `packages/native`. A platform host API and a standalone
-scriptc build remain open.
+The demo shows [panel.tsx](examples/panel.tsx) with Intel One Mono data from Vector Lab.
+It replays the display list in one render pass, with the same shaders and instance
+data as the browser. It runs in Bun with a small Dawn bridge in `packages/native`.
+A platform host API and a standalone scriptc build remain open.
 
 ## Browser demo
 
@@ -49,12 +102,14 @@ in plain CSS. Mouse wheel scrolls the list.
 nix shell nixpkgs#clang nixpkgs#binutils -c bun run native
 ```
 
-This compiles style resolution, layout, text layout and paint with scriptc and
-compares 15 display lists of the panel and the scrolled list with Bun's, byte for
+This compiles the demo views, `Ui`, layout, text layout and paint with scriptc, sends
+them pointer and wheel events, and compares 42 display lists with Bun's, byte for
 byte. It needs the dependencies of `packages/native`, but no GPU or window. Code
 that [native/core.ts](native/core.ts) reaches must not import ArkType or the style
-compiler at run time. Compiled layouts are read from our own build output and are
-not validated again.
+compiler at run time. Compiled styles are read from our own build output and are
+not validated again. The warnings about copied props are expected: nothing changes
+props after they are created. With JSX in the program scriptc ignores
+`exactOptionalPropertyTypes`.
 
 ## Layout
 
@@ -83,7 +138,8 @@ in a scrollable list. Scroll input and painting clipped glyphs remain separate
 from computing geometry. No wrapping of flex items, margins, grid or baseline alignment.
 
 Run `bun run compare` here to check the panel against independent HTML/CSS
-in Chromium via `tools/frames.ts`. It checks the bounds of all nodes within
+in Chromium via `tools/frames.ts`. The page has the same elements in the same order
+as [panel.tsx](examples/panel.tsx). It checks the bounds of all of them within
 0.25 logical pixels and compares line starts in a separate wrapping fixture at
 400 and 760 px wide, DPR 1 and 2. Painted text lines, including a centered
 paragraph, must start within 0.25 px of the browser's and sit within 1 px
@@ -200,5 +256,5 @@ Use `@sandblaster/gui/schema/gpu` for the GPU records. Pass `$gpu` to
 `$gpu.import()`: it makes the record names private, so WGSL cannot refer to the structs.
 The linker test checks byte offsets and array strides without a GPU.
 
-The layout tree is internal data. Applications will describe the UI in TSX
-([ADR-0009](../../docs/gui/decisions/0009-user-api-and-reactivity.md)).
+The layout tree is internal data. Applications describe the UI in TSX (see View above and
+[ADR-0009](../../docs/gui/decisions/0009-user-api-and-reactivity.md)).

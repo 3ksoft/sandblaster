@@ -119,6 +119,11 @@ and wide viewport widths.
 
 ### Stage 4: interaction
 
+Status: **in progress**. Step 1 is done and step 2 lacks focus, which comes with step 3.
+`Ui` in `packages/gui/src/view` runs the view, keeps hover, press and scroll by element ID,
+and hit tests the layout boxes. Class strings are collected from the TSX source at build time.
+Both demos and the CSS comparison use the same panel in TSX, and scriptc compiles it.
+
 1. Elements in TSX from `view(state)`, with engine state kept by element identity ([ADR-0009](decisions/0009-user-api-and-reactivity.md)).
 2. Hit testing from the same `LayoutBox[]` as paint. Hover, active, focus, disabled states.
 3. Focus policy for overlays and gamepad navigation ([ADR-0011](decisions/0011-focus-and-input-for-game-overlays.md)).

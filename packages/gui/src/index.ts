@@ -2,3 +2,5 @@ export * from "./schema/index.js";
 export { resolveStyle } from "./style/resolve.js";
 export { computeLayout, type MeasureText } from "./layout/index.js";
 export { paint, type LayoutText, type TextRun } from "./paint/index.js";
+export { Ui, type PointerAction, type UiOptions } from "./view/index.js";
+export type { Child, DragPoint, Element, Props } from "./jsx-runtime.js";
