@@ -1,108 +1,43 @@
 import { draw, host, pipeline, storage, write } from "../../native/examples/window.js";
 import { TextEngine } from "../../vector/src/text.js";
 import type { FontInfo } from "../../vector/src/font.js";
-import { CompiledLayout, type DisplayList, type DrawRect, type DrawText } from "../src/schema/index.js";
+import { encode } from "../src/render/encode.js";
+import { packFonts } from "../src/render/fonts.js";
+import { rectShader, textShader } from "../src/render/shaders.generated.js";
+import { CompiledLayout, type DisplayList } from "../src/schema/index.js";
 import { initialState, panelBoxes, panelCommands, pointer } from "./panel.js";
 
-const vector = import.meta.dir + "/../../vector/";
 const panel = CompiledLayout.assert(await Bun.file(import.meta.dir + "/../dist/panel.json").json());
 const state = initialState();
 const size = new Float32Array(4);
 const mouse = new Float32Array(2);
 
 async function loadFont(path: string) {
-	const dir = vector + "public/generated/intel/" + path;
+	const dir = import.meta.dir + "/../../vector/public/generated/intel/" + path;
 	const info: FontInfo = await Bun.file(dir+"font.json").json();
-	const bytes = await Bun.file(dir+"font.bin").arrayBuffer();
-	return {
-		engine: new TextEngine(info),
-		curves: storage(new Float32Array(bytes, 0, info.curveFloats)),
-		bands: storage(new Uint32Array(bytes, info.curveFloats * 4)),
-	};
+	return { info, data: await Bun.file(dir+"font.bin").arrayBuffer(), engine: new TextEngine(info) };
 }
 
-// Queue writes precede submission, so batches of one frame cannot share buffers.
-// Each pool hands out buffers in order and starts over on the next frame.
-function bufferPool(bytes: number, uniform: boolean) {
-	const buffers: number[] = [];
-	let used = 0;
-	return {
-		reset() { used = 0; },
-		next: () => buffers[used++] ??= host.window_buffer(bytes, uniform),
-	};
-}
-
-const rectFloats = 20, glyphFloats = 8, maxRects = 64, maxGlyphs = 256;
-
+// The bridge exposes just enough of Dawn to draw encoded frames. The browser
+// does the same through src/render/webgpu.ts.
 async function renderer() {
-	const rects = await pipeline(import.meta.dir + "/../src/render/rect.wgsl");
-	const slug = await pipeline(vector + "src/slug.wgsl");
+	const rects = pipeline(rectShader), text = pipeline(textShader);
 	const fonts = [await loadFont(""), await loadFont("bold/")];
-	const paints = storage(new Float32Array(1));
+	const packed = packFonts(fonts);
+	const curves = storage(packed.curves), bands = storage(packed.bands);
+	const table = storage(new Uint32Array(packed.table));
 	const viewport = host.window_buffer(16, true);
-	const shapes = bufferPool(maxRects*rectFloats*4, false);
-	const instances = bufferPool(maxGlyphs*glyphFloats*4, false);
-	const views = bufferPool(32, true);
+	const shapes = host.window_buffer(1 << 16, false), glyphs = host.window_buffer(1 << 18, false);
 
-	function drawRects(batch: DrawRect[]) {
-		const data = new Float32Array(batch.length*rectFloats);
-		const words = new Uint32Array(data.buffer);
-		batch.forEach(({ rect:r, radii, clip, fill, border },i) => {
-			const c = clip.rect, offset = i*rectFloats;
-			data.set([r.x,r.y,r.width,r.height,...radii,c.x,c.y,c.width,c.height,...clip.radii],offset);
-			words[offset+16] = fill;
-			words[offset+17] = border?.color ?? 0;
-			data[offset+18] = border?.width ?? 0;
-		});
-		const buffer = shapes.next();
-		write(buffer,data);
-		draw(rects,[buffer,viewport],batch.length);
-	}
-
-	// The Slug shader takes one font and size per draw and does not clip yet.
-	function drawText(batch: DrawText[]) {
-		const [w,h,pw,ph] = size as unknown as [number,number,number,number];
-		const { font:face, size:em } = batch[0]!.style;
-		const font = fonts[face]!;
-		const list = batch.flatMap(run => run.glyphs.map(g => ({
-			...g, ...font.engine.font.glyphs[g.glyph]!, color:run.style.color,
-		}))).filter(g => g.bounds.length);
-		for (let first=0; first<list.length; first+=maxGlyphs) {
-			const part = list.slice(first,first+maxGlyphs);
-			const data = new Float32Array(part.length*glyphFloats);
-			const words = new Uint32Array(data.buffer);
-			part.forEach((g,i) => {
-				const offset = i*glyphFloats;
-				data.set([...g.bounds,(g.x-w/2)/em,(h/2-g.y)/em],offset);
-				words[offset+6] = g.base;
-				words[offset+7] = g.color;
-			});
-			const params = new Float32Array([pw,ph,em*pw/w,0,1,0,em*ph/h,0]);
-			new Uint32Array(params.buffer)[3] = font.engine.font.bandCount;
-			const view = views.next(), buffer = instances.next();
-			write(view,params);
-			write(buffer,data);
-			draw(slug,[font.curves,font.bands,buffer,view,paints],part.length);
-		}
-	}
-
-	// Adjacent commands share a draw while the pipeline and its bindings allow it.
 	function replay(list: DisplayList) {
-		for (const pool of [shapes,instances,views]) pool.reset();
+		const frame = encode(list,packed.slots);
 		write(viewport,size);
-		for (let i=0; i<list.length;) {
-			const first = list[i]!;
-			if (first.kind === "rect") {
-				const batch: DrawRect[] = [];
-				for (let c = list[i]; c?.kind === "rect" && batch.length < maxRects; c = list[++i]) batch.push(c);
-				drawRects(batch);
-			} else if (first.kind === "text") {
-				const { font,size:em } = first.style;
-				const batch: DrawText[] = [];
-				for (let c = list[i]; c?.kind === "text" && c.style.font === font && c.style.size === em; c = list[++i])
-					batch.push(c);
-				drawText(batch);
-			} else throw Error("The demo has no renderer for "+first.kind);
+		if (frame.rects.length) write(shapes,frame.rects);
+		if (frame.glyphs.length) write(glyphs,frame.glyphs);
+		for (const d of frame.draws) {
+			if (d.kind === "surface") throw Error("The demo has no renderer for "+d.command.kind);
+			if (d.kind === "rect") draw(rects,[shapes,viewport],d.count,d.first);
+			else draw(text,[curves,bands,table,glyphs,viewport],d.count,d.first);
 		}
 	}
 

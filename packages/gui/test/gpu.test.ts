@@ -4,7 +4,7 @@ import { guiGpu, GuiGlyphInstance } from "../src/schema/gpu.js";
 
 test("the public instance validator also checks integer indices", () => {
 	const instance: GuiGlyphInstance = {
-		origin: [0, 0], size: 12, color: 0xffffffff, font: 0, glyph: 7,
+		origin: [0, 0], size: 12, color: 0xffffffff, glyph: 7,
 		clipRect: [0, 0, 100, 100], clipRadii: [0, 0, 0, 0],
 	};
 	expect(GuiGlyphInstance.allows(instance)).toBe(true);
@@ -22,6 +22,6 @@ test("the Sandblaster linker preserves instance offsets and array strides", () =
 	});
 	expect(layouts).toEqual([
 		[80, 0, 16, 32, 48, 64, 68, 72],
-		[64, 0, 8, 12, 16, 32, 48, 52],
+		[64, 0, 8, 12, 16, 32, 48],
 	]);
 });

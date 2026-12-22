@@ -8,12 +8,16 @@
 		"./style": "./dist/style/resolve.js",
 		"./layout": "./dist/layout/index.js",
 		"./paint": "./dist/paint/index.js",
-		"./schema":"./dist/schema/index.js",
+		"./render": "./dist/render/index.js",
+		"./webgpu": "./dist/render/webgpu.js",
+		"./schema": "./dist/schema/index.js",
 		"./schema/gpu": "./dist/schema/gpu.js"
 	},
 	"scripts": {
 		"check": "tsgo --noEmit && bun test",
 		"build": "tsgo -p tsconfig.build.json && bun examples/styles.ts",
+		"shaders": "bun shaders/link.ts",
+		"dev": "bun run --cwd ../vector font && vite",
 		"build:window": "bun run build && bun run --cwd ../vector font && bun run --cwd ../native build:window",
 		"demo": "bun run build:window && bun examples/window.ts",
 		"compare": "bun run --cwd ../vector font && bun examples/compare.ts",

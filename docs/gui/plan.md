@@ -82,11 +82,13 @@ the caret lands on the clicked character, and 12 px text is readable at normal s
 Status: **in progress**. `packages/gui/src/schema` defines the CPU data contracts
 in ArkType and a separate schema-pop scope for WebGPU instances. The SDL3 demo
 draws SDF rectangles and Slug text in one pass with flex geometry.
-`packages/gui/src/paint` turns layout into the display list and the demo replays it.
-The panel has an HTML reference that also checks text positions.
-Next is a shared renderer in place of the demo's: one text shader reading
-`GuiGlyphInstance` with size and clip per glyph, in the browser and in Dawn.
-The overlay layer and the overlapping popup comparison are pending.
+`packages/gui/src/paint` turns layout into the display list. `packages/gui/src/render`
+draws it in the browser and in Dawn with the same shaders, linked from the scope,
+and with clip, size and font per glyph. The panel is identical in both, pixel for pixel.
+The panel has an HTML reference that also checks text positions. The scrolled list
+with an overlapping popup was compared with its HTML page by eye and by a pixel
+difference at DPR 2 only. Pending: that comparison in `bun run compare` at both DPRs,
+the overlay layer, and image and shader commands beyond the `surface` callback.
 
 1. Display list types: rect (fill, border, radii), text run, image, shader slot. Each carries a clip rect.
 2. Use the SDF and Slug pipelines in paint order within one WebGPU render pass

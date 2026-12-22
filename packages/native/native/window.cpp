@@ -209,7 +209,7 @@ extern "C" int window_begin(float* size, float gray) {
     return 1;
 }
 
-extern "C" bool window_draw(uint32_t pipeline, const uint32_t* ids, uint32_t count, uint32_t instances) {
+extern "C" bool window_draw(uint32_t pipeline, const uint32_t* ids, uint32_t count, uint32_t instances, uint32_t first) {
     auto& h = *host;
     if (pipeline >= h.pipelines.size() || count > 16) return false;
     BindGroupEntry entries[16];
@@ -225,7 +225,7 @@ extern "C" bool window_draw(uint32_t pipeline, const uint32_t* ids, uint32_t cou
     group.entries = entries;
     h.pass.SetPipeline(p);
     h.pass.SetBindGroup(0, h.device.CreateBindGroup(&group));
-    h.pass.Draw(6, instances);
+    h.pass.Draw(6, instances, 0, first);
     return !failed;
 }
 

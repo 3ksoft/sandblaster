@@ -32,11 +32,16 @@ Set `SDL_VIDEO_DRIVER=x11` to exercise X11 explicitly.
 
 The demo loads `dist/panel.json` and Intel One Mono data from Vector Lab.
 It shares flex boxes between painting and hit testing and replays the display list
-in one render pass. Adjacent rects share a draw, as do adjacent text runs with
-the same font and size. Only the slider is drawn by the demo itself, by appending
-commands. It runs in Bun with a small Dawn bridge in `packages/native`.
-Text clipping on the GPU, image and shader commands, a platform host API and
-a standalone scriptc build remain open.
+in one render pass, with the same shaders and instance data as the browser.
+Only the slider is drawn by the demo itself, by appending commands. It runs in Bun
+with a small Dawn bridge in `packages/native`. A platform host API and a standalone
+scriptc build remain open.
+
+## Browser demo
+
+Run `bun run dev` for the same panel in a browser. `/?scene=list` shows a scrolled
+list with rounded clipping and an overlapping popup, `/list.html` the same screen
+in plain CSS. Mouse wheel scrolls the list.
 
 ## Layout
 
@@ -91,6 +96,31 @@ Text color is not inherited and defaults to black, borders to gray-200. Opacity
 multiplies down the tree into each command. Overlapping translucent elements show
 through one another, where CSS would fade them as one group.
 
+## Render
+
+```ts
+import { createGuiRenderer } from "@sandblaster/gui/webgpu";
+
+const gui = await createGuiRenderer(device, { format, fonts: [regular, bold] });
+// Inside a pass that already holds the game frame:
+gui.render(pass, commands, { width, height, pixelWidth, pixelHeight });
+```
+
+The caller owns the pass, so the GUI can go over a game. Each font is `{ info, data }`
+with the contents of `font.json` and `font.bin`, in the order of the font indices.
+Fonts are joined into one set of buffers: adjacent text shares a draw in any font
+and size, and the clip travels with each glyph and rect. Call `render` once per
+submission. Image and shader commands go to the `surface` option.
+
+`@sandblaster/gui/render` has the part without a device, for other hosts:
+`encode` turns a display list into instance data and draws, `packFonts` joins fonts,
+and `rectShader` and `textShader` are complete WGSL modules.
+
+The shaders are written in [shaders/link.ts](shaders/link.ts) and linked by
+Sandblaster from the records in `src/schema/gpu.ts`. Run `bun run shaders` after
+changing either. The output, `src/render/shaders.generated.ts`, also holds the field
+offsets that `encode` writes to, and a test fails when it is stale.
+
 ## Styles
 
 ```ts
@@ -142,10 +172,11 @@ const commands: DisplayList = DisplayList.assert([
 | `src/schema/style.ts` | Sparse style declarations, state overrides, RGBA colors and text style |
 | `src/schema/tree.ts` | Flat layout input with stable IDs, indexed styles and layout output |
 | `src/schema/display.ts` | Ordered rect, positioned text, image and shader commands |
-| `src/schema/gpu.ts` | Sandblaster scope and instance validators for rects and glyphs |
+| `src/schema/gpu.ts` | Sandblaster scope for instances, glyph table and curves, with instance validators |
 
 Use `@sandblaster/gui/schema/gpu` for the GPU records. Pass `guiGpu` to
-`Sandblaster.create` or import its definitions into the application scope.
+`Sandblaster.create` or spread `guiRecords` into the application scope. Do not use
+`guiGpu.import()`: it sorts the fields by name, which changes the memory layout.
 The linker test checks byte offsets and array strides without a GPU.
 
 The layout tree is internal data. The user API, callbacks and reactivity are
