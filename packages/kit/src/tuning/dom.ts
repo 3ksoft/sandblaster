@@ -13,6 +13,7 @@ export interface TuningPanelOptions {
 // The styles come first in the head, so the ones of a game win. The IDs are the same as in the
 // panels that games had before.
 const styles = `
+:where(#tuning, #tuning *, #tuning-toggle) { box-sizing: border-box; margin: 0; padding: 0; }
 #tuning {
 	position: fixed; top: 12px; z-index: 35; width: 330px; max-height: calc(100vh - 24px);
 	display: flex; flex-direction: column; border-radius: 12px;

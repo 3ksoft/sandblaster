@@ -144,8 +144,9 @@ Done when: every widget works by mouse and keyboard in a demo page, checked with
 
 Status: **in progress**. Steps 1 and 2 are done. Eight of the ten copies are one program with other tables, and
 [ADR-0013](decisions/0013-first-target-tuning-panel.md) lists the differences, the faults and the model. The model
-and the DOM view are in [`packages/kit`](../../packages/kit/README.md), and no game uses them yet. With the data of
-bosho-rush the view shows the same as the panel of that game.
+and the DOM view are in [`packages/kit`](../../packages/kit/README.md). Of step 3, bosho-rush is migrated: it shows
+the same rows as before, and its `tuningPanel.ts` now holds only the tables, the ways to apply and the buttons.
+mniam is next.
 
 1. Compare the ten copies and separate shared logic from per-game tables and hooks.
 2. Extract the model into `packages/kit`: leaves, store with base values, diff and copy, apply
@@ -156,7 +157,7 @@ bosho-rush the view shows the same as the panel of that game.
 5. Migrate the remaining games. What only one of them needs comes with it: comments under the rows
    (powidok), limits and renamed paths (bosho-trash), other code values for each map (cloud-compute).
 
-Done when: no game keeps its own `tuningPanel.ts` or `tuningStore.ts`.
+Done when: no game keeps its own copy of the panel or the store, only its tables and hooks.
 
 ### Stage 6: kit moves in
 
