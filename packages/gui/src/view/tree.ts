@@ -171,14 +171,6 @@ export function createUiTreeBuilder({ classes, compiled }: StyleSheet) {
 				}
 			}
 
-			if (oldGroup !== undefined) {
-				oldGroup.slots = slots;
-				oldGroup.groups = groups;
-				oldGroup.keyNames = keyNames;
-				oldGroup.keySlots = keySlots;
-				oldGroup.keyed = keyed;
-				return oldGroup;
-			}
 			return { slots, groups, keyNames, keySlots, keyed };
 		}
 
@@ -188,37 +180,12 @@ export function createUiTreeBuilder({ classes, compiled }: StyleSheet) {
 			const style = styles.get(name);
 			if (style === undefined) throw new Error(`The class "${name}" was not compiled`);
 
-			// Save old child links before reusing the Slot object in place.
-			let id: number;
-			let slot: Slot;
-			let oldSingle: Slot | undefined;
-			let oldSingleKey: string | undefined;
-			let oldSingleKeyed: Slot | undefined;
-			let oldGroup: SlotGroup | undefined;
-			let oldPopup: Slot | undefined;
-			let oldTooltip: Slot | undefined;
-			if (old !== undefined) {
-				id = old.id;
-				oldSingle = old.single;
-				oldSingleKey = old.singleKey;
-				oldSingleKeyed = old.singleKeyed;
-				oldGroup = old.group;
-				oldPopup = old.popup;
-				oldTooltip = old.tooltip;
-				old.single = undefined;
-				old.singleKey = undefined;
-				old.singleKeyed = undefined;
-				old.group = undefined;
-				old.popup = undefined;
-				old.tooltip = undefined;
-				slot = old;
-			} else {
-				id = nextId++;
-				slot = {
-					id, single: undefined, singleKey: undefined, singleKeyed: undefined,
-					group: undefined, popup: undefined, tooltip: undefined,
-				};
-			}
+			// The old slots stay as they are, so a view that throws changes no IDs.
+			const id = old ? old.id : nextId++;
+			const slot: Slot = {
+				id, single: undefined, singleKey: undefined, singleKeyed: undefined,
+				group: undefined, popup: undefined, tooltip: undefined,
+			};
 
 			if (props.disabled === true) disabled.push(id);
 			if (props.autofocus) autofocus.push(id);
@@ -235,17 +202,17 @@ export function createUiTreeBuilder({ classes, compiled }: StyleSheet) {
 				} else if (Array.isArray(children)) {
 					accIds = null;
 					accText = null;
-					slot.group = visitArray(children, oldGroup, id, name);
+					slot.group = visitArray(children, old?.group, id, name);
 					ids = accIds;
 					text = accText;
 				} else {
 					const childKey = children.key;
 					let added: Slot;
 					if (childKey === null) {
-						added = add(children, oldSingle, id);
+						added = add(children, old?.single, id);
 						slot.single = added;
 					} else {
-						const prev = oldSingleKey === childKey ? oldSingleKeyed : undefined;
+						const prev = old?.singleKey === childKey ? old.singleKeyed : undefined;
 						added = add(children, prev, id);
 						slot.singleKey = childKey;
 						slot.singleKeyed = added;
@@ -261,10 +228,10 @@ export function createUiTreeBuilder({ classes, compiled }: StyleSheet) {
 			// The popup has no parent, so that nothing in it reaches the elements around the opener.
 			let above: Slot | undefined;
 			if (id === opened && !props.disabled && props.popup) {
-				above = add(props.popup(), oldPopup, null);
+				above = add(props.popup(), old?.popup, null);
 				slot.popup = above;
 			} else if (id === hinted && props.tooltip && !(id === opened && !props.disabled)) {
-				above = add(props.tooltip(), oldTooltip, null);
+				above = add(props.tooltip(), old?.tooltip, null);
 				slot.tooltip = above;
 			}
 

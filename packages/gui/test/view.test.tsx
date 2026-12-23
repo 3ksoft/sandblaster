@@ -69,6 +69,19 @@ test("mistakes in the tree are reported", () => {
 	expect(() => build(<div {...unknown} />)).toThrow('"p-1 m-1" was not compiled');
 });
 
+test("a view that throws changes no IDs", () => {
+	const build = createTreeBuilder(styles);
+	const unknown = { ["class"]: "p-1 " + "m-1" };
+	const view = (broken: boolean) => <div>
+		<div><span>alone</span></div>
+		{["x", "y"].map(key => <div key={key}><span>{key}</span></div>)}
+		<div {...broken ? unknown : {}} />
+	</div>;
+	const ids = Array.from(build(view(false)).nodes.keys());
+	expect(() => build(view(true))).toThrow("was not compiled");
+	expect(Array.from(build(view(false)).nodes.keys())).toEqual(ids);
+});
+
 test("hover covers the topmost element and its ancestors, within clips and rounded corners", () => {
 	const { ui, fill } = open(() => <div>
 		<div key="card" class="relative w-16 h-16 bg-black hover:bg-white">

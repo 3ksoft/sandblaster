@@ -153,7 +153,9 @@ buttons.
    scheduling, doc comments, typed paths for apply/range/options metadata. Move the DOM view of mniam there.
 3. Migrate mniam and one other game to the extracted model.
 4. Render the same panel with the GUI engine on its own canvas over the game. Build only the visible
-   rows. Keep the DOM view until the GUI view is equal in frames and in use.
+   rows. Keep the DOM view until the GUI view is equal in frames and in use. A change now takes 0.6 ms
+   with 40 rows open, 3 ms with 200 and 11 ms with 800, four to six times less than when ADR-0013 was
+   written, so the first version can show all rows.
 5. Migrate the remaining games. What only one of them needs comes with it: comments under the rows
    (powidok), limits and renamed paths (bosho-trash), other code values for each map (cloud-compute).
 

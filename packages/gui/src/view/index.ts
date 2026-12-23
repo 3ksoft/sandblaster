@@ -23,6 +23,7 @@ export interface UiOptions {
 	/** Returns the elements for the current state of the application. */
 	view: () => Element;
 	styles: StyleSheet;
+	/** Must always give the same for the same text, because the results are kept. Load the fonts first. */
 	text: LayoutText;
 	/** Index of the current theme in the style sheet. */
 	theme?: () => number;
