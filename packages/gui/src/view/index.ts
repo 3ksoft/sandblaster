@@ -1,14 +1,14 @@
 import type { DragPoint, Element } from "../jsx-runtime.js";
-import { computeLayout } from "../layout/index.js";
-import { caretX, contentRect, fieldLine, paint, type LayoutText } from "../paint/index.js";
+import { computeLayout, type LayoutInternal } from "../layout/index.js";
+import { caretX, contentRect, fieldLine, paint, type LayoutText, type TextRun } from "../paint/index.js";
 import type {
 	DisplayList, LayoutBox, LayoutOptions, Point, Radii, Rect, Size, StyleSheet, StyleState,
 } from "../schema/index.js";
-import { resolveStyle } from "../style/resolve.js";
+import { createStyleResolver, type StyleResolver } from "../style/resolve.js";
 import { editKey, replaceSelection, selectionOf, startEdit, type Edit } from "./field.js";
 import { nearest } from "./focus.js";
 import { hasModifier, navOf, typesText, type KeyInput, type Nav } from "./input.js";
-import { createTreeBuilder, type ViewTree } from "./tree.js";
+import { createUiTreeBuilder, type UiTree } from "./tree.js";
 
 /**
  * What the UI takes away from the game under it:
@@ -68,12 +68,21 @@ function overshoot(start: number, size: number, viewStart: number, viewSize: num
 // return whether the UI took the event. The game must ignore the ones it took. The engine calls
 // nothing outside: the host reads `dirty`, `editing` and `cursor` after each event.
 export class Ui {
-	private build: (view: Element, opened: number | null, hinted: number | null) => ViewTree;
-	private tree: ViewTree;
+	private build: (view: Element, opened: number | null, hinted: number | null) => UiTree;
+	private resolve: StyleResolver;
+	private tree: UiTree;
 	private policy: InputPolicy;
 	private options: LayoutOptions = {};
 	private size: Size = { width: 0, height: 0 };
 	private layoutBoxes: LayoutBox[] = [];
+	private boxTable: (LayoutBox | undefined)[] | null = null;
+	private boxMap: Map<number, LayoutBox> | null = null;
+	private infText: (Map<number, Map<string, TextRun>> | undefined)[] = [];
+	private wrapText = new Map<string, TextRun>();
+	private lastTextFont = -1;
+	private lastTextSize = -1;
+	private lastTextMap: Map<string, TextRun> | null = null;
+	private cachedTextCount = 0;
 	private stale = true;
 	private unpainted = true;
 	private painted: DisplayList = [];
@@ -106,8 +115,18 @@ export class Ui {
 	private scroll = new Map<number, Point>();
 
 	constructor(private config: UiOptions) {
-		this.build = createTreeBuilder(config.styles);
-		this.tree = { layout: { root: 0, compiled: config.styles.compiled, nodes: [] }, nodes: new Map() };
+		this.build = createUiTreeBuilder(config.styles);
+		this.resolve = createStyleResolver(config.styles.compiled);
+		this.tree = {
+			layout: { root: 0, compiled: config.styles.compiled, nodes: [] },
+			byId: { get: () => undefined },
+			disabled: [],
+			autofocus: [],
+			has: () => false,
+			node: () => undefined,
+			element: () => undefined,
+			parent: () => null,
+		};
 		this.policy = config.input ?? "modal";
 	}
 
@@ -118,7 +137,7 @@ export class Ui {
 	get boxes(): readonly LayoutBox[] { return this.layoutBoxes; }
 
 	/** The element that a box of the last layout belongs to. */
-	element(id: number): Element | undefined { return this.tree.nodes.get(id)?.element; }
+	element(id: number): Element | undefined { return this.tree.element(id); }
 
 	/** Present while a field has focus. The host then collects text for it. */
 	get editing(): Editing | null {
@@ -157,7 +176,14 @@ export class Ui {
 		if (this.unpainted) {
 			this.refresh();
 			this.unpainted = false;
-			this.painted = paint(this.tree.layout, this.layoutBoxes, this.config.text, this.options);
+			const internal: LayoutInternal = { resolve: this.resolve, nodes: this.tree.byId };
+			this.painted = paint(
+				this.tree.layout,
+				this.layoutBoxes,
+				(text, size, maxWidth, font) => this.textRun(text, size, maxWidth, font),
+				this.options,
+				internal,
+			);
 		}
 		return this.painted;
 	}
@@ -478,8 +504,7 @@ export class Ui {
 
 	// The root of what reacts to input: the open popup or the whole tree.
 	private get top(): number {
-		const { layout, nodes } = this.tree;
-		return (this.opened === null ? undefined : nodes.get(this.opened)?.node.popup) ?? layout.root;
+		return (this.opened === null ? undefined : this.tree.node(this.opened)?.popup) ?? this.tree.layout.root;
 	}
 
 	private reachable(id: number) { return this.lineage(id).at(-1) === this.top; }
@@ -548,31 +573,48 @@ export class Ui {
 	// Input must see the boxes of the current state, even between two frames.
 	private refresh() {
 		if (!this.stale) return;
-		const { nodes: before } = this.tree;
+		if (this.cachedTextCount > 8192) {
+			this.infText = [];
+			this.wrapText.clear();
+			this.lastTextFont = -1;
+			this.lastTextSize = -1;
+			this.lastTextMap = null;
+			this.cachedTextCount = 0;
+		}
+		const before = this.tree;
 		const hinted = this.hint?.shown ? this.hint.id : null;
 		this.tree = this.build(this.config.view(), this.opened, hinted);
-		const { nodes } = this.tree;
+		const tree = this.tree;
 		// Only an edited field stays scrolled.
-		for (const id of Array.from(this.scroll.keys())) {
-			const node = nodes.get(id)?.node;
-			if (!node || (node.kind === "field" && id !== this.focused)) this.scroll.delete(id);
+		if (this.scroll.size > 0) {
+			for (const id of Array.from(this.scroll.keys())) {
+				const node = tree.node(id);
+				if (!node || (node.kind === "field" && id !== this.focused)) this.scroll.delete(id);
+			}
 		}
 		this.syncEdit();
 		this.layout();
-		const shown = new Set(this.layoutBoxes.map(box => box.id));
 		// The opener may be gone, disabled or hidden, and its popup with it.
-		const popup = this.opened === null ? undefined : nodes.get(this.opened)?.node.popup;
-		if (popup === undefined || !shown.has(popup)) this.opened = null;
+		const popup = this.opened === null ? undefined : tree.node(this.opened)?.popup;
+		if (popup === undefined || !this.hasBox(popup)) this.opened = null;
 
 		let changed = false;
-		if (this.pressed !== null && !shown.has(this.pressed)) {
+		if (this.pressed !== null && !this.hasBox(this.pressed)) {
 			this.release();
 			changed = true;
 		}
 		let focus = this.focused;
-		if (focus !== null && (!shown.has(focus) || !this.focusable(focus))) focus = null;
-		for (const id of shown)
-			if (this.props(id).autofocus && !before.has(id) && this.focusable(id)) focus = id;
+		if (focus !== null && (!this.hasBox(focus) || !this.focusable(focus))) focus = null;
+		const autofocus = tree.autofocus;
+		if (autofocus.length === 1) {
+			const id = autofocus[0]!;
+			if (this.hasBox(id) && !before.has(id) && this.focusable(id)) focus = id;
+		} else if (autofocus.length > 1) {
+			for (let i = 0; i < this.layoutBoxes.length; i++) {
+				const id = this.layoutBoxes[i]!.id;
+				if (this.props(id).autofocus && !before.has(id) && this.focusable(id)) focus = id;
+			}
+		}
 		if (focus === null && popup !== undefined && !before.has(popup))
 			focus = this.layoutBoxes.find(({ id }) => this.focusable(id))?.id ?? null;
 		let committed = false;
@@ -603,7 +645,7 @@ export class Ui {
 	// Begins editing in a field that has just got focus and ends it elsewhere.
 	private syncEdit() {
 		const id = this.focused;
-		const node = id === null ? undefined : this.tree.nodes.get(id)?.node;
+		const node = id === null ? undefined : this.tree.node(id);
 		if (id === null || node?.kind !== "field" || !this.focusable(id)) {
 			this.edit = null;
 			this.composing = null;
@@ -626,29 +668,118 @@ export class Ui {
 		return this.scrollBy(id, { x, y: 0 }).x !== 0;
 	}
 
-	private layout() {
-		const states: Record<string, StyleState> = {};
-		for (const [id, { element }] of this.tree.nodes) {
-			const hover = this.hovered.includes(id), active = this.active.includes(id);
-			const focus = id === this.focused, disabled = element.props.disabled === true;
-			if (hover || active || focus || disabled) states[id] = { hover, focus, active, disabled };
+	private infMap(font: number, size: number): Map<string, TextRun> {
+		if (font === this.lastTextFont && size === this.lastTextSize && this.lastTextMap !== null)
+			return this.lastTextMap;
+		let bySize = this.infText[font];
+		if (!bySize) {
+			bySize = new Map();
+			this.infText[font] = bySize;
 		}
-		const scroll: Record<string, Point> = {};
-		for (const [id, at] of this.scroll) scroll[id] = at;
-		this.options = { theme: this.config.theme?.() ?? 0, states, scroll };
+		let map = bySize.get(size);
+		if (!map) {
+			map = new Map();
+			bySize.set(size, map);
+		}
+		this.lastTextFont = font;
+		this.lastTextSize = size;
+		this.lastTextMap = map;
+		return map;
+	}
+
+	private textRun(text: string, size: number, maxWidth: number, font: number): TextRun {
+		const map = this.infMap(font, size);
+		if (maxWidth === Infinity) {
+			let run = map.get(text);
+			if (run === undefined) {
+				run = this.config.text(text, size, Infinity, font);
+				map.set(text, run);
+				this.cachedTextCount++;
+			}
+			return run;
+		}
+		const inf = map.get(text);
+		if (inf !== undefined && inf.width <= maxWidth) return inf;
+		const key = font + "\0" + size + "\0" + maxWidth + "\0" + text;
+		let run = this.wrapText.get(key);
+		if (run === undefined) {
+			run = this.config.text(text, size, maxWidth, font);
+			this.wrapText.set(key, run);
+			this.cachedTextCount++;
+		}
+		return run;
+	}
+
+	private layout() {
+		const tree = this.tree;
+		let states: Record<string, StyleState> | undefined;
+		const stateFor = (id: number): StyleState => {
+			if (!states) states = {};
+			let s = states[id];
+			if (!s) {
+				s = { hover: false, focus: false, active: false, disabled: false };
+				states[id] = s;
+			}
+			return s;
+		};
+		for (let i = 0; i < this.hovered.length; i++) {
+			const id = this.hovered[i]!;
+			if (tree.has(id)) stateFor(id).hover = true;
+		}
+		for (let i = 0; i < this.active.length; i++) {
+			const id = this.active[i]!;
+			if (tree.has(id)) stateFor(id).active = true;
+		}
+		if (this.focused !== null && tree.has(this.focused)) stateFor(this.focused).focus = true;
+		const disabled = tree.disabled;
+		for (let i = 0; i < disabled.length; i++) stateFor(disabled[i]!).disabled = true;
+
+		let scroll: Record<string, Point> | undefined;
+		if (this.scroll.size > 0) {
+			scroll = {};
+			for (const [id, at] of this.scroll) scroll[id] = at;
+		}
+		const opts: LayoutOptions = { theme: this.config.theme?.() ?? 0 };
+		if (states) opts.states = states;
+		if (scroll) opts.scroll = scroll;
+		this.options = opts;
 		if (this.edit && this.focused !== null) {
 			const { text, anchor, caret } = this.composed(this.edit);
-			this.options.edit = { id: this.focused, text, anchor, caret };
+			opts.edit = { id: this.focused, text, anchor, caret };
 			if (this.composing) {
 				const start = Math.min(this.edit.anchor, this.edit.caret);
-				this.options.edit.composed = { start, end: start + this.composing.text.length };
+				opts.edit.composed = { start, end: start + this.composing.text.length };
 			}
 		}
 		const measure = (text: string, size: number, maxWidth: number, font: number) => {
-			const { width, height } = this.config.text(text, size, maxWidth, font);
+			const { width, height } = this.textRun(text, size, maxWidth, font);
 			return { width, height };
 		};
-		this.layoutBoxes = computeLayout(this.tree.layout, this.size, measure, this.options);
+		const internal: LayoutInternal = { resolve: this.resolve, nodes: tree.byId };
+		const boxes = computeLayout(tree.layout, this.size, measure, this.options, internal);
+		this.layoutBoxes = boxes;
+		let maxId = -1;
+		for (let i = 0; i < boxes.length; i++) {
+			const id = boxes[i]!.id;
+			if (id > maxId) maxId = id;
+		}
+		if (maxId >= 0 && maxId < 65536 && maxId <= boxes.length * 4) {
+			const table = new Array<LayoutBox | undefined>(maxId + 1);
+			for (let i = 0; i < boxes.length; i++) {
+				const b = boxes[i]!;
+				table[b.id] = b;
+			}
+			this.boxTable = table;
+			this.boxMap = null;
+		} else {
+			const map = new Map<number, LayoutBox>();
+			for (let i = 0; i < boxes.length; i++) {
+				const b = boxes[i]!;
+				map.set(b.id, b);
+			}
+			this.boxTable = null;
+			this.boxMap = map;
+		}
 	}
 
 	// While something is pressed, no other element reacts to the pointer.
@@ -748,13 +879,17 @@ export class Ui {
 		}
 	}
 
-	private box(id: number) { return this.layoutBoxes.find(box => box.id === id)!; }
-	private props(id: number) { return this.tree.nodes.get(id)!.element.props; }
-	private parent(id: number) { return this.tree.nodes.get(id)!.parent; }
+	private hasBox(id: number): boolean {
+		return this.boxTable ? this.boxTable[id] !== undefined : this.boxMap !== null && this.boxMap.has(id);
+	}
+	private box(id: number): LayoutBox {
+		return (this.boxTable ? this.boxTable[id] : this.boxMap?.get(id))!;
+	}
+	private props(id: number) { return this.tree.element(id)!.props; }
+	private parent(id: number) { return this.tree.parent(id); }
 
 	private style(id: number) {
-		const { compiled } = this.tree.layout;
-		return resolveStyle(compiled, this.tree.nodes.get(id)!.node.style, this.options.states?.[id], this.options.theme);
+		return this.resolve(this.tree.node(id)!.style, this.options.states?.[id], this.options.theme);
 	}
 
 	private dragPoint(id: number, point: Point): DragPoint {
