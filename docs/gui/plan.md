@@ -142,11 +142,11 @@ Done when: every widget works by mouse and keyboard in a demo page, checked with
 
 ### Stage 5: tuning panel
 
-Status: **in progress**. Steps 1 and 2 are done. Eight of the ten copies are one program with other tables, and
+Status: **in progress**. Steps 1 to 3 are done. Eight of the ten copies are one program with other tables, and
 [ADR-0013](decisions/0013-first-target-tuning-panel.md) lists the differences, the faults and the model. The model
-and the DOM view are in [`packages/kit`](../../packages/kit/README.md). Of step 3, bosho-rush is migrated: it shows
-the same rows as before, and its `tuningPanel.ts` now holds only the tables, the ways to apply and the buttons.
-mniam is next.
+and the DOM view are in [`packages/kit`](../../packages/kit/README.md). bosho-rush and mniam use them: they show the
+same rows as before (96 and 804), and their `tuningPanel.ts` now holds only the tables, the ways to apply and the
+buttons.
 
 1. Compare the ten copies and separate shared logic from per-game tables and hooks.
 2. Extract the model into `packages/kit`: leaves, store with base values, diff and copy, apply

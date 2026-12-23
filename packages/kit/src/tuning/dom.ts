@@ -20,8 +20,8 @@ const styles = `
 	background: rgba(20, 16, 30, 0.86); backdrop-filter: blur(6px); color: #f4eef8;
 	font-size: 12px; font-variant-numeric: tabular-nums; user-select: none;
 }
-#tuning.left { left: 14px; }
-#tuning.right { right: 14px; }
+#tuning:where(.left) { left: 14px; }
+#tuning:where(.right) { right: 14px; }
 #tuning .head { display: flex; align-items: center; gap: 6px; padding: 8px 10px 6px 12px; }
 #tuning .head b { font-size: 14px; letter-spacing: 0.02em; }
 #tuning .count { flex: 1; color: #ffd36b; font-size: 11px; }
@@ -63,8 +63,8 @@ const styles = `
 	position: fixed; bottom: 12px; z-index: 35; padding: 4px 12px; border-radius: 999px;
 	background: rgba(24, 18, 36, 0.72); color: #f4eef8; font-size: 13px;
 }
-#tuning-toggle.left { left: 14px; }
-#tuning-toggle.right { right: 14px; }
+#tuning-toggle:where(.left) { left: 14px; }
+#tuning-toggle:where(.right) { right: 14px; }
 #tuning.hidden, #tuning-toggle.hidden, #tuning .row.hidden, #tuning .sec.hidden { display: none; }
 `;
 

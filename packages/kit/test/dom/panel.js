@@ -112,6 +112,11 @@ check("resets all", [TUNING.gravity, TUNING.world.wind, TUNING.player.controller
 game();
 await key("F2");
 check("F2 hides the panel", [visible(panel), visible(toggle), document.body.classList.contains("tuning-open"), game()], [false, true, false, "F2"]);
+const own = document.createElement("style");
+own.textContent = "#tuning-toggle { right: 52px; }";
+document.head.append(own);
+check("the styles of the game win", getComputedStyle(toggle).right, "52px");
+own.remove();
 await click(at(toggle));
 check("the button shows it", [visible(panel), saved("tuningUi").open], [true, true]);
 remove();
