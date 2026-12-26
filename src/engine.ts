@@ -1182,7 +1182,6 @@ export class Sandblaster<$ extends object = object> {
 		const result = new SchemaAnalyzer().analyze(module as any, {
 			...schema,
 			layout: "std430",
-			mode: "binary",
 			// The declaration form (struct vs words) does not have to match the
 			// byte layout — an adopted buffer may be declared natively while its
 			// bytes were packed by whoever wrote them. Per-buffer opt-in wins.

@@ -668,7 +668,6 @@ export class ShaderLinker {
 			...this.options.schema,
 			schemaName: this.options.schema?.schemaName ?? label,
 			layout: "std430",
-			mode: "binary",
 			autoPack,
 		});
 		if (result.errors?.length) {
