@@ -54,8 +54,8 @@ describe("Sandblaster field accessors", () => {
 	test("writes only the field's own words", () => {
 		const { source } = link("bodies_set_pos(id.x, vec2f(1.0)); bodies_set_mass(id.x, 2.0);");
 		const setPos = source.slice(source.indexOf("fn bodies_set_pos("), source.indexOf("}", source.indexOf("fn bodies_set_pos(")));
-		expect(setPos).toContain("bodies[i][0u + 0u] = bitcast<u32>(v.x);");
-		expect(setPos).toContain("bodies[i][0u + 1u] = bitcast<u32>(v.y);");
+		expect(setPos).toContain("bodies[i][0u] = bitcast<u32>(v.x);");
+		expect(setPos).toContain("bodies[i][1u] = bitcast<u32>(v.y);");
 		expect(setPos).not.toContain("pack_body");
 		expect(source).toContain("bodies[i][2u] = bitcast<u32>(v);");
 	});
@@ -84,7 +84,7 @@ describe("Sandblaster field accessors", () => {
 
 	test("nested structs get per-field accessors at their absolute word", () => {
 		const { source } = link("let dt = bodies_params_dt(id.x); one_set_params_n(5u);");
-		expect(source).toMatch(/fn bodies_params_dt\(i: u32\) -> f32 \{\n\tvar out: f32;\n\tout = bitcast<f32>\(bodies\[i\]\[5u\]\);/);
+		expect(source).toMatch(/fn bodies_params_dt\(i: u32\) -> f32 \{\n\treturn bitcast<f32>\(bodies\[i\]\[5u\]\);/);
 		// Binding bez tablicy: akcesor bez indeksu.
 		expect(source).toContain("fn one_set_params_n(v: u32) {\n\tone[6u] = bitcast<u32>(v);");
 	});

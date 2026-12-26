@@ -576,7 +576,7 @@ demand captures as an empty canvas unless the render is triggered from `--step`.
 
 [docs/headless.md](docs/headless.md) has the full guide: recipes, every option,
 exit codes, troubleshooting, and the other two ways to run without a window
-(the fake device in these tests, and Dawn in Node as salina's tests use it).
+(the fake device, and Dawn in Node).
 
 ## Lifecycle
 
@@ -608,6 +608,7 @@ owned buffers and any attached probe. External buffers passed in through
 ```bash
 bun test
 bun run typecheck
+bun run test:gpu     # needs a GPU and Node
 ```
 
 | File | Covers |
@@ -624,6 +625,10 @@ bun run typecheck
 `test/fakeDevice.ts` provides a structural `GPUDevice` stand-in with programmable
 shader/pipeline failures, optional device features and seeded timestamps, so
 everything above runs without a GPU.
+
+`test/gpu/layout.suite.ts` does need one. It writes buffers with the CPU codec and reads
+them in WGSL, and the other way round, through pack/unpack, field accessors and native
+structs. It runs on Dawn in Node; see [docs/headless.md](docs/headless.md#dawn-in-node).
 
 ## Examples
 

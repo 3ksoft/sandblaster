@@ -2,7 +2,6 @@ import { SchemaAnalyzer } from "@schema-pop/core";
 import type {
 	LayoutPlan,
 	PopSchemaSettingsPartial,
-	TypePlan,
 } from "@schema-pop/schema";
 import type { Scope } from "arktype";
 import {
@@ -22,6 +21,7 @@ import { SamplerResourceImpl, TextureResourceImpl } from "./texture";
 import { wgslIdentifierProblem } from "./wgslReserved";
 import { identifiersReachable } from "./wgslUse";
 import { emitWgsl } from "./wgslEmit";
+import { WgslLayout } from "./wgslLayout";
 import { emitFieldAccessors } from "./accessors";
 import type {
 	AnyBufferResource,
@@ -117,46 +117,6 @@ function assertPlanIdentifiers(plan: LayoutPlan, label: string): void {
 		assertIdentifier(type.name, `Type in '${label}'`);
 		if (type.kind === "struct") fields(type.name, type.fields);
 	}
-}
-
-function hasAtomics(
-	type: TypePlan,
-	types: Map<string, TypePlan>,
-	visited = new Set<string>(),
-): boolean {
-	if (visited.has(type.name)) return false;
-	visited.add(type.name);
-
-	const fieldHasAtomics = (field: any): boolean => {
-		if (field?.atomic) return true;
-		if (field?.kind === "reference") {
-			const referenced = types.get(field.name);
-			return referenced ? hasAtomics(referenced, types, visited) : false;
-		}
-		if (field?.kind === "array") return fieldHasAtomics(field.item);
-		if (field?.kind === "optional") return fieldHasAtomics(field.inner);
-		return false;
-	};
-
-	if (type.kind === "struct") {
-		return type.fields.some((field) => fieldHasAtomics(field.type));
-	}
-	if (type.kind === "alias") return fieldHasAtomics(type.type);
-	return false;
-}
-
-function wordCount(type: TypePlan): number {
-	return Math.max(1, Math.ceil((type.paddedSize ?? type.size ?? 4) / 4));
-}
-
-function getStorageItemType(
-	type: TypePlan,
-	types: Map<string, TypePlan>,
-): string {
-	if (type.kind === "enum" || type.kind === "union") return type.name;
-	if (type.kind === "struct" && hasAtomics(type, types)) return type.name;
-	const words = wordCount(type);
-	return words === 1 ? "u32" : `array<u32, ${words}>`;
 }
 
 function normalizeResourceUse(
@@ -261,10 +221,6 @@ function requireDefinition<D>(definition: D | undefined, context: string): D {
 	return definition;
 }
 
-function planTypesMap(plan: LayoutPlan | null): Map<string, TypePlan> {
-	return new Map(plan?.types.map((type) => [type.name, type]) ?? []);
-}
-
 /**
  * Pick the plan whose packing layout matches a resource use. Packed uses are
  * declared as codec words sized by the packed plan; native uses as the struct
@@ -280,6 +236,18 @@ function planForUse(
 	return primary ?? (use.representation === "packed" ? typesPlan : helpersPlan);
 }
 
+/** WGSL type of one element of the buffer, as its binding declares it. */
+function elementTypeOf(
+	use: NormalizedBufferUse,
+	typesPlan: LayoutPlan | null,
+	helpersPlan: LayoutPlan | null,
+): string {
+	const plan = planForUse(use, typesPlan, helpersPlan);
+	const type = plan?.types.find((candidate) => candidate.name === use.typeName);
+	if (!plan || !type) throw new Error(`Type '${use.typeName}' was not emitted into the shader plan.`);
+	return use.representation === "native" ? type.name : new WgslLayout(plan).packedElementType(type);
+}
+
 function emitResourceDeclarations(
 	uses: NormalizedUse[],
 	typesPlan: LayoutPlan | null,
@@ -292,15 +260,7 @@ function emitResourceDeclarations(
 		if (use.kind === "texture") {
 			return `@group(${use.group}) @binding(${use.binding}) var ${use.name}: ${textureWgslType(use)};`;
 		}
-		const plan = planForUse(use, typesPlan, helpersPlan);
-		const types = planTypesMap(plan);
-		const typePlan = types.get(use.typeName);
-		if (!typePlan) {
-			throw new Error(`Type '${use.typeName}' was not emitted into the shader plan.`);
-		}
-		const itemType = use.representation === "native"
-			? typePlan.name
-			: getStorageItemType(typePlan, types);
+		const itemType = elementTypeOf(use, typesPlan, helpersPlan);
 		const count = use.resource.descriptor.count ?? 1;
 		// Uniform nie może mieć tablicy bez rozmiaru; storage dostaje runtime-sized.
 		const wgslType = count === 1 ? itemType : use.buffer.type === "uniform" ? `array<${itemType}, ${count}>` : `array<${itemType}>`;
@@ -388,13 +348,7 @@ function buildBindingManifest(
 				visibility,
 			};
 		}
-		const plan = planForUse(use, typesPlan, helpersPlan);
-		const types = planTypesMap(plan);
-		const typePlan = types.get(use.typeName);
-		if (!typePlan) throw new Error(`Missing TypePlan for '${use.typeName}'.`);
-		const itemType = use.representation === "native"
-			? typePlan.name
-			: getStorageItemType(typePlan, types);
+		const itemType = elementTypeOf(use, typesPlan, helpersPlan);
 		const count = use.resource.descriptor.count ?? 1;
 		return {
 			kind: "buffer",

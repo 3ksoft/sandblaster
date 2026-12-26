@@ -14,6 +14,8 @@ buffer layouts and generated WGSL. Human-facing docs and the full API: `README.m
 - Upstream is schema-pop (WGSL vocabulary, layout analyzer), consumed as its built `dist/`.
   It owns the layout plan: wrong offsets, sizes or strides are fixed there. All WGSL text is
   generated here (`src/wgslEmit.ts`, `src/accessors.ts`) from that plan, which is read-only.
+  Only `src/wgslLayout.ts` knows how plan bytes map to words and bits: change that in one place,
+  then run `bun run test:gpu` (text snapshots don't notice a wrong offset).
 - **Consumers get `dist/`, not `src/`** (`exports` → `./dist/index.js`, wired by `bun link`).
   After changing `src/`, run `bun run build` (or `bun run link:local`), or nothing downstream changes.
 - salina and krystal bake linked WGSL into generated artifacts (`*.artifact.generated.ts`).
@@ -24,6 +26,7 @@ buffer layouts and generated WGSL. Human-facing docs and the full API: `README.m
 
 ```sh
 bun run check        # typecheck (tsgo) + bun test — no GPU needed (test/fakeDevice.ts)
+bun run test:gpu     # generated WGSL vs the CPU codec on a real GPU (Dawn in Node), a few seconds
 bun run build        # dist/ for consumers
 bun run example      # vite with example/gradient and example/particles
 bun run report <artifact.json>   # HTML inspector of a linked artifact
@@ -33,6 +36,7 @@ bun run report <artifact.json>   # HTML inspector of a linked artifact
 
 `src/engine.ts` (Sandblaster class, lifecycle), `linker.ts` (pure, device-free link), `wgslEmit.ts`
 (layout plan → WGSL types and pack/unpack), `accessors.ts` (per-field accessors of packed buffers),
+`wgslLayout.ts` (plan bytes → words, bits and WGSL types; the read/write generator both share),
 `wgslUse.ts` (which stage reaches which binding), `wgsl.ts`, `vocabulary.ts`, `arktype.ts`
 (scope → WGSL types), `compute.ts`, `render.ts`, `resource.ts`, `texture.ts`, `sandometer.ts` (GPU timestamp profiler), `report.ts` (artifact inspector).
 Tests map one-to-one to these areas; see the table in `README.md`.

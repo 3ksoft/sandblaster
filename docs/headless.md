@@ -9,7 +9,7 @@ reference, and what we already know about headless Chromium on Linux.
 | what you need | how | GPU | browser | what it proves |
 |---|---|---|---|---|
 | Engine logic: descriptors, bind groups, dispatch counts, encoded bytes | `bun run check` in sandblaster ([fake device](#fake-device-sandblaster-tests)) | none | no | the right WebGPU calls with the right arguments; no shader runs |
-| Numbers from real shaders: physics, compute results, timings | `bun run test` in salina ([Dawn in Node](#dawn-in-node-salina-tests)) | real (Vulkan) | no | the WGSL runs and produces the expected data; no canvas, no DOM |
+| Numbers from real shaders: generated pack/unpack and accessors, physics, compute results, timings | `bun run test:gpu` in sandblaster, `bun run test` in salina ([Dawn in Node](#dawn-in-node)) | real (Vulkan) | no | the WGSL runs and produces the expected data; no canvas, no DOM |
 | Pixels, a whole page, HUD, a game after N steps | `bun tools/frames.ts <url>` ([headless Chromium](#headless-chromium-toolsframests)) | real (Vulkan) | yes | what the user would see, plus console and page state |
 
 Start from the cheapest one that can answer the question. A wrong bind group layout
@@ -232,13 +232,17 @@ Don't rediscover these:
 | `brak elementu <sel>` | the `--canvas` selector matched nothing at measure time |
 | `--setup: SyntaxError …` | statements instead of an expression, see [JS options](#js-options) |
 
-## Dawn in Node (salina tests)
+## Dawn in Node
 
-Salina runs its physics suites on a real GPU without a browser: `bun run test` in
-salina (Node + Dawn from npm `webgpu`). Sandblaster has no such harness yet. If you
-build one elsewhere, salina's is the reference:
-`packages/engine/src/testing/node.ts`, `packages/engine/scripts/test.ts`,
-`packages/engine/scripts/gpuEnv.ts`. Lessons learned there:
+Two suites run on a real GPU without a browser (Node + Dawn from npm `webgpu`):
+
+- `bun run test:gpu [name pattern]` in sandblaster: does the generated WGSL see the same
+  values in a buffer as the CPU codec (`test/gpu/layout.suite.ts`). To add a layout, add an
+  entry to `CASES`. The harness is `tools/testGpu.ts`, `tools/gpuEnv.ts` and `test/gpu/device.ts`.
+- `bun run test` in salina: physics (`packages/engine/src/testing/node.ts`,
+  `packages/engine/scripts/test.ts`, `packages/engine/scripts/gpuEnv.ts`).
+
+If you build one elsewhere, start from either. Lessons learned there:
 
 - **Run it under Node, not Bun.** Through Bun's N-API, the Dawn binding crashes the
   process on the first `createShaderModule` after buffers exist (segfault, futex, or
@@ -257,6 +261,10 @@ build one elsewhere, salina's is the reference:
   (`wrong ELF class: ELFCLASS32`).
 - **Don't pass `adapter.limits` wholesale** to `requestDevice()`, because Dawn segfaults.
   Request only the features you need (salina takes `timestamp-query` when present).
+- **Dawn keeps the event loop alive**, so the run needs `--test-force-exit`. Start the
+  bundle with plain `node --test-force-exit suite.js`, not with `node --test`: there the
+  suite is a child process that quits before its output is read, and the last tests
+  silently disappear from the report.
 - **Validation errors don't throw.** Dawn drops the whole command buffer, so nothing
   happens and nothing fails. Listen for `uncapturederror`, collect the messages,
   and fail the test after `queue.onSubmittedWorkDone()`.

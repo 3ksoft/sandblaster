@@ -80,7 +80,13 @@ Cel: przenieść logikę z `schema-pop/packages/exporter/src/exporters/wgsl.ts` 
 - przebudowa artefaktów w `salina` (`bun run build && bun run check`) daje **pliki identyczne z punktem odniesienia z etapu 0**,
 - `salina`: `bun run test` przechodzi bez regresji.
 
-### Etap 2: Scalenie wspólnej logiki `wgslEmit` + `accessors.ts` + `linker.ts`
+### Etap 2: Scalenie wspólnej logiki `wgslEmit` + `accessors.ts` + `linker.ts` — zrobione 2026-12-26
+
+Wynik: `src/wgslLayout.ts` to jedyne miejsce, które wie, jak bajty planu mają się do słów, bitów i typów WGSL. Zgodność z kodekiem CPU sprawdza `bun run test:gpu` (`test/gpu/layout.suite.ts`).
+
+- 2a i 2b powstały razem, bo wspólny generator od razu bierze kroki i rozmiary z planu. Artefakty saliny nie są bajt w bajt takie same: 77 z 78 shaderów jest równoważnych po znormalizowaniu białych znaków, stałych w indeksach i nazw zmiennych pętli. W jednym doszło `@size(16)` na końcu `XpbdWorkspace`, żeby rozmiar structa zgadzał się z planem.
+- Poza `vec3` błędne były też: tablice bajtów i shortów, wektory `u8`/`u16`, znak w `i8`/`i16`, małe structy, unie z wyrównaniem 1 lub 2 bajtów i structy z atomikami.
+- Znane i otwarte, po stronie `schema-pop`: pod `autoPack` wąskie pole za ósmym bitem dostaje w planie `size: 1` i kodek CPU je gubi. WGSL trzyma się planu; w zestawie GPU ten przypadek jest oznaczony `todo`.
 
 Cel: usunąć duplikację między generowaniem `pack`/`unpack` a akcesorami pól, żeby cała wiedza o mapowaniu `LayoutPlan` → słowa/bity WGSL istniała dokładnie raz, i poprawić w niej `vec3`.
 
