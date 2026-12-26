@@ -80,4 +80,37 @@ describe("Sandblaster link limits", () => {
 		expect(() => link(limits, options)).toThrow(/256 invocations[^]*Big\.tail/);
 		expect(() => link(limits, { ...options, perLink: { maxStructMemberOffset: 65536, maxComputeInvocationsPerWorkgroup: 256 } })).not.toThrow();
 	});
+
+	test("denseBindGroups catches gaps and compactGroups eliminates them", () => {
+		const build = (compactGroups?: boolean) => {
+			const engine = Sandblaster.create($() as any, {
+				...(compactGroups !== undefined ? { compactGroups } : {}),
+				limits: { denseBindGroups: true },
+			}) as any;
+			const a = engine.buffer(engine.type("Pair"), { representation: "native" });
+			const b = engine.buffer(engine.type("Pair"), { representation: "native" });
+			const c = engine.buffer(engine.type("Pair"), { representation: "native" });
+			engine.compute({
+				label: "sparse",
+				resources: {
+					a: { resource: a, group: 0 },
+					b: { resource: b, group: 2 },
+					c: { resource: c, group: 3 },
+				},
+				compute: { workgroupSize: 1, code: "" },
+			});
+			return engine.link();
+		};
+		expect(() => build(false)).toThrow("compute 'sparse': sparse bind groups [0, 2, 3] (missing 1)");
+		const compacted = build(true);
+		const prog = compacted.programs[0]!;
+		expect(prog.manifest.groups).toEqual([0, 1, 2]);
+		expect(prog.manifest.bindings.map((x: any) => [x.name, x.group, x.binding])).toEqual([
+			["a", 0, 0],
+			["b", 1, 0],
+			["c", 2, 0],
+		]);
+		expect(prog.source).toContain("@group(1) @binding(0) var<storage, read_write> b:");
+		expect(prog.source).toContain("@group(2) @binding(0) var<storage, read_write> c:");
+	});
 });

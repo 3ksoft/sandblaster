@@ -52,7 +52,7 @@ describe("Sandblaster surgical scopes", () => {
 		const compute = engine.compute({
 			label: "mixed",
 			resources: { native, packed },
-			compute: { workgroupSize: 1, code: "" },
+			compute: { workgroupSize: 1, code: "packed = pack_particle(unpack_particle(packed));" },
 		});
 
 		engine.link();
@@ -239,7 +239,7 @@ describe("Sandblaster surgical scopes", () => {
 		});
 		const compute = engine.compute({
 			resources: { bits },
-			compute: { workgroupSize: 1, code: "" },
+			compute: { workgroupSize: 1, code: "bits = pack_bits(unpack_bits(bits));" },
 		});
 
 		engine.link();
@@ -256,6 +256,53 @@ describe("Sandblaster surgical scopes", () => {
 		await engine.compile({ device });
 		expect(engine.state).toBe("ready");
 		expect(bits.ready).toBe(true);
+	});
+
+	test("prunes uncalled pack/unpack helpers from linked shader source", () => {
+		const $ = scope({
+			...wgsl.import(),
+			Inner: { x: "f32", y: "f32" },
+			Outer: { a: "Inner", b: "u32" },
+		});
+		const engine = Sandblaster.create($);
+		const data = engine.buffer(engine.type("Outer"), { representation: "packed" });
+		const unused = engine.compute({
+			label: "unused",
+			resources: { data },
+			compute: { workgroupSize: 1, code: "_ = data_b();" },
+		});
+		const used = engine.compute({
+			label: "used",
+			resources: { data },
+			compute: { workgroupSize: 1, code: "_ = data_a();" },
+		});
+
+		engine.link();
+		expect(unused.source).not.toContain("fn pack_");
+		expect(unused.source).not.toContain("fn unpack_");
+		expect(used.source).toContain("fn unpack_words_to_inner(");
+		expect(used.source).not.toContain("fn pack_inner_to_words(");
+		expect(used.source).not.toContain("fn pack_outer_to_words(");
+	});
+
+	test("matches buffer and shader autoPack defaults for packed structs", () => {
+		const $ = scope({
+			...wgsl.import(),
+			Flags: { on: "boolean", off: "boolean", a: "u4", b: "f32" },
+		});
+		const engine = Sandblaster.create($);
+		const flags = engine.buffer(engine.type("Flags"), { representation: "packed" });
+		const compute = engine.compute({
+			label: "flags",
+			resources: { flags },
+			compute: { workgroupSize: 1, code: "_ = flags_b();" },
+		});
+
+		const linked = engine.link();
+		const bufType = linked.buffers[0]!.plan.types.find((t) => t.name === "Flags")!;
+		const shaderType = linked.programs[0]!.plan!.types.find((t) => t.name === "Flags")!;
+		expect(bufType.paddedSize).toBe(shaderType.paddedSize);
+		expect(compute.source).toContain(`var<storage, read_write> flags: array<u32, ${bufType.paddedSize / 4}>;`);
 	});
 
 	test("exposes the surgical scope on linked programs for downstream inspection", () => {

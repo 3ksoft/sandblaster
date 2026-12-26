@@ -536,6 +536,8 @@ export class Sandblaster<$ extends object = object> {
 		schema?: PopSchemaSettingsPartial | undefined;
 		/** Overrides the engine's `limits`, one by one. */
 		limits?: LinkLimits | undefined;
+		/** Overrides the engine's `compactGroups` setting. */
+		compactGroups?: boolean | undefined;
 	} = {}): SandblasterLinkResult {
 		if (this.currentState === "destroyed") {
 			throw new Error("Cannot link a destroyed Sandblaster instance.");
@@ -547,7 +549,8 @@ export class Sandblaster<$ extends object = object> {
 			...options.schema,
 		};
 		const limits = { ...this.options.limits, ...options.limits };
-		const linker = new ShaderLinker(scope, aliases, { schema, limits });
+		const compactGroups = options.compactGroups ?? this.options.compactGroups;
+		const linker = new ShaderLinker(scope, aliases, { schema, limits, compactGroups });
 		const linkedPrograms = linker.link(this.computePrograms, this.renderPrograms);
 		const buffers = this.resources.map((resource) =>
 			this.linkBuffer(resource, schema)
@@ -1189,9 +1192,7 @@ export class Sandblaster<$ extends object = object> {
 			// The declaration form (struct vs words) does not have to match the
 			// byte layout — an adopted buffer may be declared natively while its
 			// bytes were packed by whoever wrote them. Per-buffer opt-in wins.
-			autoPack: resource.descriptor.autoPack
-				?? schema.autoPack
-				?? resource.representation === "packed",
+			autoPack: resource.descriptor.autoPack ?? schema.autoPack ?? false,
 		});
 		if (result.errors?.length) {
 			throw new Error(

@@ -8,16 +8,17 @@ Etapy 0–3, czyli przeniesienie generatora WGSL ze `schema-pop` do `sandblaster
 
 ## Stan saliny
 
-Policzone z artefaktów 2026-12-26, po przełączeniu `Simulation`. Użycie w shaderach pochodzi z analizy tekstu od entry pointów.
+Policzone z artefaktów 2026-12-26, po przełączeniu wszystkich 5 dużych buforów i przycinaniu nieużywanych helperów. Użycie w shaderach pochodzi z analizy tekstu od entry pointów.
 
 | wymaganie | dziś | cel | gdzie poprawić |
 |---|---|---|---|
-| offset pola w structcie `storage` | 4 bufory `native` mają pola ≥ 32 KiB: `Spatials`, `XpbdAccumulators`, `SpatialSortWorkspace`, `MeshTopology` | < 32 KiB albo płaska tablica (Adreno 610) | shadery saliny |
+| offset pola w structcie `storage` | 0 buforów `native` ≥ 32 KiB (wymuszane w buildzie: `maxStructMemberOffset: 32768`) | < 32 KiB albo płaska tablica (Adreno 610) | spełnione |
+| gęste numery `@group` (bez dziur) | wszystkie 61 + 17 programów spakowane (`compactGroups: true`, `denseBindGroups: true`) | brak dziur przed `arrayLength()` (Adreno 610) | spełnione |
 | bufory `storage` w etapie vertex | najwyżej 3 (`particles`, `meshTriangles`, `meshBehindFluid`, `outline`) | 0 (compat) | renderer saliny |
 | bufory `storage` w etapie fragment | najwyżej 1 | 4 (compat) | spełnione |
 | bufory `storage` w compute | najwyżej 8 (w 7 programach) | 8 | spełnione, bez zapasu |
-| wywołania na workgroup | 256 w `compactMpmActiveCells` i `scanGridSnap` | 128 (compat) | shadery saliny |
-| `atomicCompareExchangeWeak` | 4 programy: `solveMpmXpbdCollisions`, `mpmGridSolve`, `buildMeshTopology`, `claimVertexSplits` | 0 (Safari iOS 18.7) | shadery saliny, zamienniki w [device-quirks.md](device-quirks.md) |
+| wywołania na workgroup | najwyżej 128 (`compactMpmActiveCells`, `scanGridSnap`, `radixScanGlobal` obniżone z 256; wymuszane: `maxComputeInvocationsPerWorkgroup: 128`) | 128 (compat) | spełnione |
+| `atomicCompareExchangeWeak` | 2 programy: `buildMeshTopology`, `claimVertexSplits` (sumy w `solveMpmXpbdCollisions` i `mpmGridSolve` zastąpione stałoprzecinkowym `atomicAdd`) | 0 (Safari iOS 18.7) | shadery saliny, zamienniki w [device-quirks.md](device-quirks.md) |
 | `ptr<storage, …>` w parametrach | 0 | 0 (Naga/Firefox) | spełnione, pilnować |
 
 Do sprawdzenia osobno: pozostałe ograniczenia trybu compatibility (tekstury, reguły WGSL) w rendererze saliny.
@@ -40,13 +41,32 @@ Do sprawdzenia osobno: pozostałe ograniczenia trybu compatibility (tekstury, re
 Kroki 1 i 2 są zrobione (2026-12-26), opis w `README.md`: „Limits for weaker devices” (`src/limits.ts`) i „Field accessors of packed buffers” (`src/accessors.ts`). Wszystkie akcesory pięciu dużych buforów saliny w wersji płaskiej kompilują się w Dawnie i Nadze.
 
 3. **Przełączenie 5 buforów w salinie i pomiar na realnym sprzęcie** (telefon Adreno 610 + laptop `10.1.1.4`). Na podstawie pomiarów decyzja o profilu „lite” w salinie albo osobnym `salina-lite`.
-   - Zmiana: `representation: "packed"` w `physics.layout.ts` i `render.layout.ts`, a w shaderach akcesory zamiast pól. W pętli po uniach najpierw `simulation_forces_tag(k)`, a dopiero potem `unpack_game_object_as_force(simulation_forces(k))`: kopiowanie całej unii dla samego tagu spowolniło passy stref w Firefoksie czterokrotnie. Każde przełączenie mierzyć więc też w Firefoksie, bo Dawn tego nie pokazał.
-   - **`Simulation` jest przełączony** (207 odwołań w 23 plikach). Na RTX 3060 krok fizyki kosztuje tyle samo: różnice median od −2,8% do +1,0% w scenach `xpbd-m`, `xpbd-max`, `mpm-10k` i `mixed-heavy`, po 3 przebiegi na przemian. Na Adreno 610 jeszcze niezmierzone. Artefakt renderera urósł o 19% (1,86 → 2,21 MB), bo linker wkleja `pack_*`/`unpack_*` wszystkich typów zagnieżdżonych w buforze, także nieużywanych.
-   - Zostały `Spatials`, `XpbdAccumulators`, `SpatialSortWorkspace` i `MeshTopology`. `XpbdAccumulators` (`xpbd_acc`) wiążą w swoich shaderach `bosho-rush` i `mniam`, więc zmiana w nim wymaga poprawek w tych grach.
-   - CAS w `buildMeshTopology` i `claimVertexSplits` idzie przez `&mesh_topology[mesh_topology_edges_key_word(slot)]`.
-   - Zmierzyć też na desktopie. Zwykłe pola w buforach z atomikami (`collision_next`, `constraint_next`, `jacobiPrev`, `inside`) czyta się teraz przez `atomicLoad`, którego kompilator nie łączy ani nie zapamiętuje. Program, który bufor tylko czyta, powinien wiązać go jako `read-only-storage`: dostaje wtedy zwykłe `u32`.
-   - Indeks poza tablicą trafia w sąsiednie pole, a nie jest przycinany do tablicy.
-   - Po przełączeniu włączyć `limits` w definicjach saliny.
+   - **Wszystkie 5 buforów (`simulation`, `spatials`, `xpbd_acc`, `spatial_sort`, `mesh_topology`) są przełączone na `packed`** (2026-12-26), `bosho-rush` i `mniam` zaktualizowane, `limits` (`maxStructMemberOffset: 32768`, `maxStorageBuffersPerShaderStage: 8`, `maxStorageBuffersInFragmentStage: 4`) włączone w definicjach fizyki i renderera. Programy, które tylko czytają bufor z atomikami, dostają automatycznie `read-only-storage` (zwykłe `u32`).
+   - Po dodaniu przycinania nieużywanych `pack_*`/`unpack_*` w linkerze artefakty mocno schudły: fizyka 4,58 → **3,00 MiB**, renderer 2,21 → **1,47 MiB**. `bun run check` (Dawn + Naga: 61/61 i 17/17), `engine` (212/212) i `sandbox` (26/26) przechodzą.
+   - Pomiar desktop (RTX 3060, `--suite stress`, Dawn): `xpbd-m` gpu=9,31 ms (wall 8,15 ms), `xpbd-max` gpu=17,77 ms (wall 16,94 ms), `mpm-10k` gpu=1,74 ms (wall 2,08 ms), `mixed-heavy` gpu=18,34 ms (wall 18,72 ms) — niewielki narzut ~1–2 ms w `resolvePenetrations`/`solveMeshCollisions`, gdzie `xpbd_acc` jest `read_write` i zwykłe pola (`inside`, `collisionFilter`, `collisionGhost`) idą przez `atomicLoad`.
+   - **Pomiar na Redmi 10C (Adreno 610, Android 13, Chrome `159.0.8154.112`, 2026-12-26):**
+     - **Poprawność:** zero `VK_ERROR_DEVICE_LOST`. `bosho-trash ?mobileProbe` przechodzi do końca (`frames=232`, **59,9 FPS**, mediana 16,7 ms, p95 19,0 ms); `salina-toy` działa przy **60,2 FPS** (mediana 16,6 ms); testy `/tests?test=5.4` (`5.4`–`5.4d`) przechodzą.
+     - **Sandometer (ms/krok, domyślne 4 podkroki / 16 iteracji Jacobiego / 3 iteracje kolizji / siatka MPM 256²):**
+       - `empty`: wall 2,39 ms (gpu 0 ms)
+       - `xpbd-tiny` (400 P, 1050 C): wall **49,7 ms**, gpu 48,9 ms — `solveMeshCollisions(×12)` 29,2 ms, `solveConstraints(×4)` 10,5 ms, `resolvePenetrations(×4)` 3,8 ms
+       - `xpbd-s` (1920 P, 5040 C): wall **294,1 ms**, gpu 288,6 ms — `solveMeshCollisions(×12)` 189,6 ms, `solveConstraints(×4)` 48,6 ms, `resolvePenetrations(×4)` 37,0 ms
+       - `mpm-3k` (3000 MPM): wall **120,7 ms**, gpu 89,6 ms — `mpmGridSolve(×4)` 35,2 ms, `mpmG2p(×4)` 34,0 ms, `solveMpmXpbdCollisions(×4)` 8,5 ms, `mpmP2g(×4)` 5,8 ms
+       - `mpm-10k` (10000 MPM): wall **249,6 ms**, gpu 215,9 ms — `mpmG2p(×4)` 113,3 ms, `mpmGridSolve(×4)` 34,6 ms, `solveMpmXpbdCollisions(×4)` 28,0 ms, `mpmP2g(×4)` 18,3 ms
+       - `mixed-s` (400 P, 896 C, 2000 MPM) — **po naprawie `OpArrayLength`/sparse `@group`** (`compactGroups: true` + `denseBindGroups: true`): wall **163,8 ms**, gpu **115,5 ms**, `zeroMpmStart = 0/2000` — `mpmGridSolve(×4)` 37,6 ms, `mpmG2p(×4)` 26,1 ms, `solveMeshCollisions(×12)` 18,0 ms, `solveConstraints(×4)` 8,3 ms, **`solveMpmXpbdCollisions(×4)` 5,3 ms** (przed naprawą: 1040,0 ms, bo `buildMpmSortKeys` z `@group(0,2,3)` po `finalizeConstraintGrid` `@group(0,1,3)` dostawało `arrayLength(&mpm_particles) == 0` — patrz [device-quirks.md](device-quirks.md#adreno-610-arraylength-with-sparse-bind-groups)).
+     - **Wnioski pod wydajność na low-end GPU:**
+       1. **`mpmGridSolve` ma stały koszt ~35–38 ms** niezależnie od liczby cząstek MPM (skanuje całą siatkę 256² × 4 podkroki z 120-bajtowym `MpmGridNode`; na Vega 7 to ~4,7 ms); mniejsza siatka (128²) albo dispatch tylko po aktywnych komórkach zetnie to 4×+.
+       2. **`mpmG2p`** (52 KB uber-shader z pełną chemią/reakcjami/powietrzem) kosztuje ~11–13 ms/1k cząstek na Adreno 610 (vs 0,16 ms/1k na Vega 7 — 70× wolniej, prawdopodobny register spill); dla trybu lite/mobilnego największy zysk da lżejszy `mpmG2p` (bez chemii/reakcji).
+       3. **`solveMeshCollisions(×12)`** (60–66% kosztu XPBD: 29 ms dla 400 P, 79 ms dla 1200 P, 190 ms dla 1920 P) — mnożnik `substeps=4 × collisionIterations=3`; profil mobilny (`substeps=2`, `collisionIterations=1`) zetnie to ~6×.
+   - **Pomiar na laptopie `lap-kr` (`10.1.1.4`, AMD Ryzen 7 PRO 4750U / Radeon Vega 7 `amd/gcn-5`, NixOS, Chromium 150 headless z `--ozone-platform=headless --disable-gpu-sandbox`, 2026-12-26):**
+     - Adapter: `amd/gcn-5`, `timestamp-query: true`, `maxStorageBuffersPerShaderStage = 16`, `maxComputeWorkgroupStorageSize = 65536`.
+     - **Sandometer (te same 6 scen, ms/krok):**
+       - `empty`: wall 1,26 ms (gpu 0 ms)
+       - `xpbd-tiny` (400 P, 1050 C): wall **10,3 ms**, gpu **8,1 ms** — `solveMeshCollisions(×12)` 2,62 ms, `solveConstraints(×4)` 1,49 ms, `resolvePenetrations(×4)` 1,15 ms
+       - `xpbd-s` (1920 P, 5040 C): wall **31,9 ms**, gpu **15,7 ms** — `solveConstraints(×4)` 4,91 ms, `solveMeshCollisions(×12)` 3,70 ms, `resolvePenetrations(×4)` 3,29 ms
+       - `mpm-3k` (3000 MPM): wall **17,8 ms**, gpu **8,4 ms** (span 15,7 ms) — `mpmGridSolve(×4)` 4,66 ms, `radix_sort_mpm(×4)` 1,41 ms, `mpmP2g(×4)` 0,62 ms, `mpmG2p(×4)` 0,58 ms
+       - `mpm-10k` (10000 MPM): wall **23,7 ms**, gpu **13,0 ms** (span 20,5 ms) — `mpmGridSolve(×4)` 5,00 ms, `radix_sort_mpm(×4)` 3,24 ms, `mpmG2p(×4)` 1,60 ms, `mpmP2g(×4)` 1,44 ms
+       - `mixed-s` (640 P, 1680 C, 2000 MPM): wall **29,3 ms**, gpu **16,5 ms** (span 24,3 ms) — `mpmGridSolve(×4)` 4,64 ms, `solveMeshCollisions(×12)` 2,83 ms, `solveConstraints(×4)` 1,98 ms (`solveMpmXpbdCollisions` poniżej 0,79 ms — na Adreno 610 było 1040 ms!)
+   - Zostało przebudowanie Godota (`bun run build:godot`).
 4. **Shadery saliny:** workgroup 128 w dwóch przebiegach, usunięcie CAS (najpierw sumy w `solveMpmXpbdCollisions` i `mpmGridSolve`, tablice haszujące na końcu), dane vertex bez `storage` tam, gdzie urządzenie go nie daje.
 5. **Adapter compatibility:** gdy `requestAdapter()` zwraca `null`, druga próba z `featureLevel: "compatibility"`. Dopiero gdy powyższe działa, bo inaczej urządzenie wystartuje i padnie na limitach.
 
@@ -60,7 +80,6 @@ Widoczność bindingu według faktycznego użycia w etapie (`src/wgslUse.ts`) je
 
 ## Otwarte sprawy
 
-- **Bufor `packed` bez jawnego `schema.autoPack`** ma dwa różne układy: CPU pakuje bity (`linkBuffer` w `src/engine.ts` bierze wtedy `autoPack: true`), a shader nie (`buildProgramPlans` w `src/linker.ts` bierze `false`). `{ on: "boolean", off: "boolean", a: "u4", b: "f32" }` ma 8 B po stronie CPU i 16 B w shaderze. Salina ustawia `autoPack: false`, więc jej to nie dotyczy. Do decyzji, który domyślny układ jest właściwy.
 - **`schema-pop`, kodek CPU:** pod `autoPack` wąskie pole za ósmym bitem dostaje w planie `size: 1` i kodek je gubi. `{ x: "u4", y: "u8" }` rzuca `RangeError`. WGSL trzyma się planu; w `test/gpu/layout.suite.ts` ten przypadek jest oznaczony `todo`. Salina nie ma takich pól.
 - **`krystal`** jest na razie poza zakresem. Przy powrocie do niego trzeba usunąć z `packages/schema/src/build.ts` wywołania usuniętych eksporterów (`ts` i `wgsl` pod opcją `wgslPath`) i przebudować artefakt.
 - **`~/Projects/salina-mobile-probe`**, stara kopia saliny bez gita, importuje usunięty eksporter `wgsl`, więc `bun run schema` tam nie działa.

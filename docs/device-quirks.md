@@ -7,7 +7,8 @@ consumer's notes, not here.
 
 | device | quirk | status |
 |---|---|---|
-| Adreno 610, Chrome 158 (Android 13) | [storage struct member at byte offset ≥ 32 KiB is mis-addressed](#adreno-610-struct-member-offsets-above-32-kib) | avoidable with `representation: "packed"`; salina not switched yet, not measured on the device |
+| Adreno 610, Chrome 158–159 (Android 13) | [storage struct member at byte offset ≥ 32 KiB is mis-addressed](#adreno-610-struct-member-offsets-above-32-kib) | worked around (`representation: "packed"` + `maxStructMemberOffset: 32768`; verified 2026-12-26 on Redmi 10C: `bosho-trash`, `salina-toy`, `/tests`, stress) |
+| Adreno 610, Chrome 159 (Android 13) | [`arrayLength()` returns wrong length after a skipped `@group` index](#adreno-610-arraylength-with-sparse-bind-groups) | worked around (`compactGroups: true` + `denseBindGroups: true`; verified 2026-12-26 on Redmi 10C) |
 | Safari, iOS 18.7 | [`atomicCompareExchangeWeak` fails to compile to Metal](#safari-ios-atomiccompareexchangeweak-does-not-compile) | not worked around; [untested leads](#untested-leads) |
 | Adreno 8xx, Chrome 158 | none found: struct layout probe and a full salina game pass | — |
 | Adreno 630, Chrome 138 (Android 9) | [no core adapter, only `featureLevel: "compatibility"`](#adreno-630-on-android-9-compatibility-adapter-only) | unsupported |
@@ -61,6 +62,50 @@ works on the device, but buffers with many members exceed the 16 storage binding
 On 2026-12-03 we decided not to work around this for a single old GPU. That changed on 2026-12-26:
 we now want the lowest device requirements we can reach. Switching salina's five buffers and
 measuring on the phone is the next step ([plan](move-wgsl-to-sandblaster.md)).
+
+## Adreno 610: `arrayLength()` with sparse bind groups
+
+**Device:** Xiaomi Redmi 10C (SM6225 `bengal`, Adreno 610, Vulkan backend `adreno`), Android 13,
+Chrome 159.0.8154.112. Measured 2026-12-26. On desktop NVIDIA and AMD Vega 7 the same probes pass.
+
+**What breaks:** when two compute passes share a `GPUCommandEncoder` and the second pass has a
+gap in its `@group` indices (for example `@group(0)` and `@group(2)` with no `@group(1)`, or
+`@group(1)` with no `@group(0)`), `arrayLength(&buf)` (SPIR-V `OpArrayLength`) on a runtime-sized
+storage array bound *after* the gap returns the byte length of the buffer that the **previous**
+pass bound in the skipped group slot (divided by the element stride), rather than the length of
+`buf`. Reads and writes to `buf[i]` still access the right buffer — only `arrayLength(&buf)` is
+corrupted.
+
+Minimal reproduction (buffer `d1` = 256 B / 64 `u32`, `d2` = 8192 B / 2048 `u32`, `d0` = 128 B / 32 `u32`):
+
+| Pass 1 groups | Pass 2 groups | `arrayLength(&d2)` (expected 2048) |
+|---|---|---|
+| *(none)* | `[0, 2, 3]` | **2048** (OK) |
+| `[0, 1]` | `[0, 2]` | **64** (size of `d1` from pass 1!) |
+| `[0, 1, 3]` | `[0, 2, 3]` | **64** (size of `d1` from pass 1!) |
+| `[0, 1, 2]` | `[1]` | **32** (size of `d0` from pass 1!) |
+| `[0, 1, 3]` | `[0, 1, 2, 3]` (dense) | **2048** (OK) |
+| `[0, 1, 2]` | `[0, 1, 2]` (dense) | **2048** (OK) |
+| `[0, 1, 2]` | `[0]` (dense) | **2048** (OK) |
+
+It occurs with `layout: "auto"` as well as explicit `GPUPipelineLayout` (both with `null` and
+with an empty `GPUBindGroupLayout`, even when binding an empty `GPUBindGroup`), and in both
+separate compute passes and a single batched compute pass. Splitting into separate `queue.submit()`
+calls masks it.
+
+**Why it matters here:** in salina, `finalizeConstraintGrid` bound groups `[0, 1, 3]` (with
+`xpbd_alloc` = 12 bytes at `@group(1) @binding(0)`), followed immediately in the same encoder by
+`buildMpmSortKeys` with groups `[0, 2, 3]` (`mpm_particles`, 80 B/element, at `@group(2) @binding(0)`).
+`arrayLength(&mpm_particles)` returned `floor(12 / 80) = 0`, so `buildMpmSortKeys` returned on
+every thread without writing any keys. `mpmG2p` then processed only stale constraint-grid indices,
+leaving ~75% of MPM particles with `mpmStart = (0, 0)` and making `solveMpmXpbdCollisions` scan
+hundreds of grid cells per particle (1040 ms/frame). Likewise, passes using only `@group(1)`
+(`applyMeshDeltas`, `rewriteSplitConstraints`, etc.) saw `@group(0)`'s size from the preceding pass.
+
+**Workaround:** never leave gaps in `@group` indices within a program. Pass `compactGroups: true`
+to `Sandblaster.create()` so each program's groups are remapped to contiguous `0..k-1` in
+ascending order (preserving group separation and per-group binding order), and guard it with
+`limits: { denseBindGroups: true }`.
 
 ## Safari iOS: `atomicCompareExchangeWeak` does not compile
 

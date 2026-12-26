@@ -68,7 +68,10 @@ describe("Sandblaster field accessors", () => {
 
 	test("matches the word and bit positions of the generated pack helper", () => {
 		const fields = ["pos", "mass", "tint", "level", "awake"];
-		const { source } = link(fields.map((f) => `_ = bodies_${f}(0u);`).join("\n"));
+		const { source } = link([
+			...fields.map((f) => `_ = bodies_${f}(0u);`),
+			"bodies[0u] = pack_body(unpack_body(bodies[0u]));",
+		].join("\n"));
 		const pack = source.slice(source.indexOf("fn pack_body_to_words("), source.indexOf("fn pack_body("));
 		for (const field of fields) {
 			const helper = pack.match(new RegExp(`out\\[(\\d+)u[^\\]]*\\] = (?:insertBits\\(out\\[\\d+u\\], u32\\(unpacked\\.${field}\\), (\\d+)u, (\\d+)u\\)|bitcast<u32>\\(unpacked\\.${field}[.;)])`));
@@ -303,6 +306,8 @@ describe("Sandblaster native buffers WGSL can't lay out like the plan", () => {
 		refuse({ Case: { bytes: "u8[] == 8" } }).toThrow("an element of Case.bytes takes 1 B, WGSL would give it 4 B");
 		refuse({ In: { a: "u16", b: "u16" }, Case: { list: "In[] == 2" } }).toThrow("an element of Case.list takes 4 B, WGSL would give it 8 B");
 		refuse({ Case: { a: "i8", tail: "u32" } }).toThrow("Case.a is a signed 8-bit number");
+		refuse({ Case: { a: "u8" } }).toThrow("Case takes 1 B in the plan, WGSL would give it 4 B");
+		refuse({ Case: { a: "u16" } }).toThrow("Case takes 2 B in the plan, WGSL would give it 4 B");
 	});
 
 	test("a narrow unsigned field with a word to itself is fine", () => {

@@ -44,6 +44,44 @@ function isRichType(t: TypePlan): boolean {
 	return false;
 }
 
+export interface WgslHelpers {
+	/** Wszystkie helpery (po odfiltrowaniu przekraczających limit MAX_BY_VALUE_BYTES). */
+	all: string;
+	/** Tylko helpery wołane (bezpośrednio lub pośrednio) w `code`. */
+	onlyUsedIn(code: string): string;
+}
+
+/**
+ * Emiter samych helperów z możliwością przycięcia do faktycznie wołanych w shaderze.
+ */
+export function emitWgslHelpers(plan: LayoutPlan): WgslHelpers {
+	const layout = new WgslLayout(plan);
+	const available = collectHelpers(plan, layout);
+	const byName = new Map(available.map((h) => [h.name, h]));
+	return {
+		all: available.map((h) => h.code).join(""),
+		onlyUsedIn(code: string): string {
+			const needed = new Set<string>();
+			for (const match of code.matchAll(/\b([a-zA-Z_]\w*)\s*\(/g)) {
+				const name = match[1]!;
+				if (byName.has(name)) needed.add(name);
+			}
+			const queue = [...needed];
+			while (queue.length > 0) {
+				const helper = byName.get(queue.pop()!);
+				if (!helper) continue;
+				for (const call of helper.calls) {
+					if (byName.has(call) && !needed.has(call)) {
+						needed.add(call);
+						queue.push(call);
+					}
+				}
+			}
+			return available.filter((h) => needed.has(h.name)).map((h) => h.code).join("");
+		},
+	};
+}
+
 /**
  * Oba kawałki powstają zawsze razem: plan typów i plan helperów to w linkerze zwykle dwa różne
  * plany, więc woła emiter dwa razy i bierze z każdego swoją część.
@@ -192,6 +230,10 @@ interface Helper {
 
 /** Funkcje odczytu i zapisu surowych słów dla wszystkich typów, które da się podać przez wartość. */
 function emitHelpers(plan: LayoutPlan, layout: WgslLayout): string {
+	return collectHelpers(plan, layout).map((h) => h.code).join("");
+}
+
+function collectHelpers(plan: LayoutPlan, layout: WgslLayout): Helper[] {
 	const helpers: Helper[] = [];
 	const oversized = new Set<string>();
 	/**
@@ -290,5 +332,5 @@ function emitHelpers(plan: LayoutPlan, layout: WgslLayout): string {
 		size = oversized.size;
 		for (const h of helpers) if (h.calls.some((call) => oversized.has(call))) oversized.add(h.name);
 	}
-	return helpers.filter((h) => !oversized.has(h.name)).map((h) => h.code).join("");
+	return helpers.filter((h) => !oversized.has(h.name));
 }

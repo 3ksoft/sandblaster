@@ -91,7 +91,9 @@ const stepped = (place: Place, index: string, bytes: number): Place =>
 
 /** Largest of 1, 2 and 4 that divides every byte address the place can take. */
 const alignmentOf = (place: Place): number =>
-	place.steps.reduce((step, { bytes }) => gcd(step, bytes), gcd(4, Math.floor(place.bit / 8)));
+	place.bit % 8 !== 0
+		? 0
+		: place.steps.reduce((step, { bytes }) => gcd(step, bytes), gcd(4, place.bit / 8));
 
 /** Can a value of that many bits start here without running into the next word, on every step? */
 function fitsInWord(place: Place, bits: number): boolean {
@@ -257,6 +259,7 @@ export class WgslLayout {
 		const fields = type.fields.filter((field) => field.type.kind !== "unit");
 		const atomics = this.hasAtomics(type);
 		let end = 0;
+		let structAlign = 4;
 		for (const [k, member] of this.structMembers(type).entries()) {
 			const field = fields[k]!;
 			const here = `${path}.${field.name}`;
@@ -269,6 +272,11 @@ export class WgslLayout {
 			const inside = this.fieldMismatch(field.type, here, atomics);
 			if (inside) return inside;
 			end = offset + (member.size ?? own.size);
+			structAlign = Math.max(structAlign, own.align);
+		}
+		const wgslBytes = roundUp(end, structAlign);
+		if (fields.length > 0 && wgslBytes !== type.paddedSize) {
+			return `${path} takes ${type.paddedSize} B in the plan, WGSL would give it ${wgslBytes} B`;
 		}
 		return null;
 	}

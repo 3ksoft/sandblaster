@@ -76,6 +76,14 @@ export function limitProblems(programs: readonly LinkedProgram[], limits: LinkLi
 				problems.push(`${kind} '${label}': ${x * y * z} invocations in a workgroup, limit ${limits.maxComputeInvocationsPerWorkgroup}`);
 			}
 		}
+
+		if (limits.denseBindGroups && manifest.groups.some((group, index) => group !== index)) {
+			const maxGroup = manifest.groups[manifest.groups.length - 1] ?? -1;
+			const present = new Set(manifest.groups);
+			const missing: number[] = [];
+			for (let g = 0; g < maxGroup; g++) if (!present.has(g)) missing.push(g);
+			problems.push(`${kind} '${label}': sparse bind groups [${manifest.groups.join(", ")}] (missing ${missing.join(", ")})`);
+		}
 	}
 
 	const some = (items: readonly string[]): string =>

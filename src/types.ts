@@ -59,12 +59,25 @@ export interface LinkLimits {
 	maxStorageBuffersInVertexStage?: number;
 	maxStorageBuffersInFragmentStage?: number;
 	maxComputeInvocationsPerWorkgroup?: number;
+	/**
+	 * Require bind group indices of every linked program to be contiguous starting at 0
+	 * (`[0, 1, ..., k-1]` with no gaps). Not a WebGPU limit: Adreno 610 returns the wrong
+	 * `arrayLength()` for a storage buffer bound after a skipped `@group` index when a
+	 * prior pass in the same command encoder bound that skipped group.
+	 */
+	denseBindGroups?: boolean;
 }
 
 export interface SandblasterOptions extends GPUObjectDescriptorBase {
 	schema?: PopSchemaSettingsPartial;
 	/** Checked by link(), which lists everything over a limit in one error. */
 	limits?: LinkLimits;
+	/**
+	 * Compact each program's bind group indices to `0..k-1` in ascending order,
+	 * preserving group separation and per-group binding order while eliminating
+	 * empty gaps (`[0, 2, 3]` -> `[0, 1, 2]`, `[1]` -> `[0]`).
+	 */
+	compactGroups?: boolean;
 	/** Runtime buffer codec. JIT is faster; interpreted works with strict CSP. */
 	codec?: SandblasterCodecMode;
 	/**

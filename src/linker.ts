@@ -22,7 +22,7 @@ import { SamplerResourceImpl, TextureResourceImpl } from "./texture";
 import { wgslIdentifierProblem } from "./wgslReserved";
 import { identifiersReachable } from "./wgslUse";
 import { limitProblems } from "./limits";
-import { emitWgsl } from "./wgslEmit";
+import { emitWgsl, emitWgslHelpers } from "./wgslEmit";
 import { WgslLayout } from "./wgslLayout";
 import { emitFieldAccessors } from "./accessors";
 import type {
@@ -49,6 +49,7 @@ import type {
 export interface LinkerOptions {
 	schema?: PopSchemaSettingsPartial | undefined;
 	limits?: LinkLimits | undefined;
+	compactGroups?: boolean | undefined;
 }
 
 interface NormalizedUseBase {
@@ -187,11 +188,19 @@ function normalizeResourceUse(
 function normalizeResources(
 	resources: ShaderResources,
 	aliases: TypeAliasIndex,
+	compactGroups = false,
 ): NormalizedUse[] {
+	const rawUses = Object.entries(resources).map(([name, rawUse]) =>
+		normalizeResourceUse(name, rawUse as any)
+	);
+	if (compactGroups && rawUses.length > 0) {
+		const uniqueGroups = [...new Set(rawUses.map((use) => use.group))].sort((a, b) => a - b);
+		const remap = new Map(uniqueGroups.map((group, index) => [group, index]));
+		for (const use of rawUses) use.group = remap.get(use.group)!;
+	}
 	const normalized: NormalizedUse[] = [];
 	const nextBindingByGroup = new Map<number, number>();
-	for (const [name, rawUse] of Object.entries(resources)) {
-		const use = normalizeResourceUse(name, rawUse as any);
+	for (const use of rawUses) {
 		const binding = nextBindingByGroup.get(use.group) ?? 0;
 		nextBindingByGroup.set(use.group, binding + 1);
 		if (use.kind === "buffer") {
@@ -200,7 +209,7 @@ function normalizeResources(
 				binding,
 				typeName: use.resource.typeName
 					?? resolveNamedType(
-						requireDefinition(use.resource.type, `Resource '${name}'`),
+						requireDefinition(use.resource.type, `Resource '${use.name}'`),
 						aliases,
 					),
 			});
@@ -682,7 +691,11 @@ export class ShaderLinker {
 		handle: ComputeHandleImpl<any, any>,
 	): LinkedComputeProgram {
 		const descriptor = requireDefinition(handle.descriptor, `Compute program ${handle.id}`);
-		const uses = normalizeResources(descriptor.resources ?? {}, this.aliases);
+		const uses = normalizeResources(
+			descriptor.resources ?? {},
+			this.aliases,
+			this.options.compactGroups,
+		);
 
 		// Collect native vs packed roots separately: native types are emitted
 		// as structs; packed types additionally get bitpacked pack/unpack
@@ -709,18 +722,19 @@ export class ShaderLinker {
 		const typesSource = typesPlan
 			? emitWgsl(typesPlan).types
 			: "";
-		const helpersSource = helpersPlan
-			? emitWgsl(helpersPlan).helpers
-			: "";
-
+		const emittedHelpers = helpersPlan ? emitWgslHelpers(helpersPlan) : null;
 		const declarations = emitResourceDeclarations(uses, typesPlan, helpersPlan);
+		const programCode = [...(descriptor.includes ?? []), descriptor.compute.code].join("\n");
 		const accessors = emitBindingAccessors(
 			uses,
 			typesPlan,
 			helpersPlan,
-			helpersSource,
-			[...(descriptor.includes ?? []), descriptor.compute.code].join("\n"),
+			emittedHelpers?.all ?? "",
+			programCode,
 		);
+		const helpersSource = emittedHelpers
+			? emittedHelpers.onlyUsedIn(`${programCode}\n${accessors}`)
+			: "";
 		const params = readComputeParams(descriptor.compute.params);
 		const paramsSource = emitParams(params);
 		const entryPoint = descriptor.compute.entryPoint ?? "main";
@@ -772,7 +786,11 @@ export class ShaderLinker {
 		handle: RenderHandleImpl<any, any, any, any, any>,
 	): LinkedRenderProgram {
 		const descriptor = requireDefinition(handle.descriptor, `Render program ${handle.id}`);
-		const uses = normalizeResources(descriptor.resources ?? {}, this.aliases);
+		const uses = normalizeResources(
+			descriptor.resources ?? {},
+			this.aliases,
+			this.options.compactGroups,
+		);
 
 		const { nativeRoots, packedRoots, allTypeRoots } = this.collectRoots(
 			uses,
@@ -795,21 +813,23 @@ export class ShaderLinker {
 		const typesSource = typesPlan
 			? emitWgsl(typesPlan).types
 			: "";
-		const helpersSource = helpersPlan
-			? emitWgsl(helpersPlan).helpers
-			: "";
+		const emittedHelpers = helpersPlan ? emitWgslHelpers(helpersPlan) : null;
 		const declarations = emitResourceDeclarations(uses, typesPlan, helpersPlan);
+		const programCode = [
+			...(descriptor.includes ?? []),
+			descriptor.vertex.code,
+			descriptor.fragment?.code ?? "",
+		].join("\n");
 		const accessors = emitBindingAccessors(
 			uses,
 			typesPlan,
 			helpersPlan,
-			helpersSource,
-			[
-				...(descriptor.includes ?? []),
-				descriptor.vertex.code,
-				descriptor.fragment?.code ?? "",
-			].join("\n"),
+			emittedHelpers?.all ?? "",
+			programCode,
 		);
+		const helpersSource = emittedHelpers
+			? emittedHelpers.onlyUsedIn(`${programCode}\n${accessors}`)
+			: "";
 
 		const vertexEntryPoint = descriptor.vertex.entryPoint ?? "vertexMain";
 		const vertexParams = readShaderInterface(
