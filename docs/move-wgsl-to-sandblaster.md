@@ -74,6 +74,29 @@ Kroki 1 i 2 są zrobione (2026-12-26), opis w `README.md`: „Limits for weaker 
        - `mpm-3k`: gpu **3,40 ms** (było 8,4 — **2,5× szybciej**; `mpmGridSolve(×4)` **0,17 ms**, `mpmG2p(×4)` 0,33 ms, `mpmReactions(×4)` 0,21 ms)
        - `mpm-10k`: gpu **6,33 ms** (było 13,0 — **2,1× szybciej**; `mpmGridSolve(×4)` < 0,35 ms, `mpmG2p(×4)` 0,69 ms, `mpmReactions(×4)` 0,49 ms)
        - `mixed-s` (400 P, 896 C, 2000 MPM): gpu **10,56 ms** (`mpmGridSolve(×4)` < 0,35 ms)
+   - **Sweep minimalnych parametrów solvera na 212 testach `--suite engine` (2026-12-26):**
+     Górny limit (`Math.min`) nakładany na `substeps`, `collisionIterations` i `constraintIterations`. 10 testów (`1.5`, `5.20`, `5.21`, `5.22`, `5.23`, `5.24`, `5.24b`, `5.32`, `5.33`, `10.2d`) ma w kodzie twarde `subDt = 0.016 / 4` (np. liczenie `prevPos` lub asercja `params.dt`), więc przy `sub < 4` oblewają niezależnie od stabilności fizyki — wydzielono je w osobnej kolumnie.
+
+     | limit `sub / col / iter` | pass / 212 | realne faile | twarde `dt/4` | co puszcza |
+     |---|---:|---:|---:|---|
+     | **`4 / 2 / 8`** | **212** | **0** | 0 | nic — 100% testów przechodzi |
+     | **`4 / 1 / 16`** | **211** | **1** | 0 | tylko `5.68` (ciężka bryła na drugą prosto i rogiem) |
+     | **`4 / 1 / 8`** | **211** | **1** | 0 | identycznie jak `4 / 1 / 16` |
+     | `4 / 1 / 4` | 202 | 10 | 0 | rozplątywanie (`5.10`, `5.63`, `5.27`, `5.70`), półka (`5.19`), sprzężenie MPM (`5.37`), `10.4f` |
+     | `3 / 2 / 16` | 197 | **5** | 10 | `5.4d`, `5.4e` (woda przy ścianach/ostrych kątach), `5.60` (żwir pod wodą), `5.27`, `10.4f` |
+     | `3 / 1 / 16` | 196–197 | **5–6** | 10 | jw. + `5.68` |
+     | `3 / 1 / 8` | 196 | **6** | 10 | jw. (8 iteracji nadal równe 16) |
+     | `2 / 2 / 16` | 187 | **15** | 10 | MPM przy ścianach i żwirze (`5.4d`, `5.4e`, `5.17`, `5.25`, `5.28`, `5.28b`, `5.59`–`5.61`, `5.75`), półki (`5.19`, `5.48`), `5.27`, `5.68`, `10.4f` |
+     | `2 / 1 / 16` | 184 | **18** | 10 | jw. + `5.63`, `5.31`, `5.36` |
+     | `2 / 1 / 8` | 185 | **17** | 10 | praktycznie to samo co `2 / 1 / 16` |
+     | `1 / 1 / 16` | 161 | **41** | 10 | masowa degradacja MPM (przemiany fazowe, para, ogień, kolidery, pompy, woda/żwir) |
+
+     **Wnioski do presetów:**
+     - `constraintIterations = 8` (zamiast 16) nie powoduje ani jednego nowego faila przy `sub = 4, 3, 2`; poniżej 8 (przy 4) sypią się kolizje i rozplątywanie.
+     - `collisionIterations = 2` (zamiast 3) przechodzi **212/212**; `collisionIterations = 1` psuje wyłącznie ekstremalne zderzenie ciężkiej bryły (`5.68`), a tnie koszt `solveMeshCollisions` 3× względem gier na `col = 3`.
+     - **Pełna jakość bez nadmiaru:** `sub = 4, col = 2, iter = 8` (212/212).
+     - **Profil low-end:** `sub = 3, col = 1, iter = 8` (6 realnych failów brzegowych; 4× mniej `solveMeshCollisions`, 25% mniej MPM).
+     - **Profil mobile „lite” (Adreno 610):** `sub = 2, col = 1, iter = 8` (6× mniej `solveMeshCollisions`, 2× mniej MPM; bez gwarancji na gęsty żwir pod wodą i ostre kąty konturu z samych krawędzi). `sub = 1` nie nadaje się do MPM.
    - Godot (`build-shaders.ts`: 66 compute + 8 MPM render SPIR-V) zaktualizowany i przebudowany.
 4. **Shadery saliny:** workgroup 128 w dwóch przebiegach, usunięcie CAS (najpierw sumy w `solveMpmXpbdCollisions` i `mpmGridSolve`, tablice haszujące na końcu), dane vertex bez `storage` tam, gdzie urządzenie go nie daje.
 5. **Adapter compatibility:** gdy `requestAdapter()` zwraca `null`, druga próba z `featureLevel: "compatibility"`. Dopiero gdy powyższe działa, bo inaczej urządzenie wystartuje i padnie na limitach.
