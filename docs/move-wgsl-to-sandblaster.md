@@ -22,17 +22,26 @@ Policzone z artefaktów 2026-12-26, po przełączeniu `Simulation`. Użycie w sh
 
 Do sprawdzenia osobno: pozostałe ograniczenia trybu compatibility (tekstury, reguły WGSL) w rendererze saliny.
 
-**Firefox** (162.0.1, Linux, NVIDIA, headless): poprawność jest, wydajność nie.
+**Firefox** (162.0.1, Linux, RTX 3060, headless):
 - Kompiluje się 78/78 pipeline'ów saliny (fizyka 61, renderer 17), testy fizyki z `/tests` przechodzą.
-- Wydajność jest fatalna (obserwacja, bez pomiaru). Osobny temat na później: rozdzielić czas GPU, czas JS i czekanie na odczyty (`mapAsync`), dopiero potem szukać poprawek.
+- Najwięcej kosztowały pętle, które kopiowały słowa do `tmp` w `unpack_*` i getterach. Tint się ich pozbywa, Naga nie. Generator czyta teraz takie wartości (do 64 słów) jednym wyrażeniem. Czas kroku fizyki w ms, sceny ze `stress.suite.ts`:
+
+  | scena | Firefox przed | Firefox teraz | Chromium |
+  |---|---|---|---|
+  | `xpbd-m` | 13,9 | 9,0 | 6,7 |
+  | `mixed-heavy` | 45,0 | 17,1 | 15,4 |
+
+  `mpm-10k` jest za krótka na ten pomiar (czekanie w Firefoksie ma ziarno 100 ms). Kolumna Chromium jest sprzed tej zmiany.
+- `onSubmittedWorkDone()` i `mapAsync()` kończą się dopiero przy następnym `submit` albo co 100 ms. W pętli rysującej co klatkę to ok. 16 ms (w Chromium 1 ms), bez niej pełne 100 ms. Kod, który czeka na GPU krok po kroku, będzie w Firefoksie wolny mimo szybkich shaderów.
+- Następny do sprawdzenia jest `resolvePenetrations` w `xpbd-m`: ok. 5 ms, w Chromium 2,4 ms.
 
 ## Kroki, od najtańszego
 
 Kroki 1 i 2 są zrobione (2026-12-26), opis w `README.md`: „Limits for weaker devices” (`src/limits.ts`) i „Field accessors of packed buffers” (`src/accessors.ts`). Wszystkie akcesory pięciu dużych buforów saliny w wersji płaskiej kompilują się w Dawnie i Nadze.
 
 3. **Przełączenie 5 buforów w salinie i pomiar na realnym sprzęcie** (telefon Adreno 610 + laptop `10.1.1.4`). Na podstawie pomiarów decyzja o profilu „lite” w salinie albo osobnym `salina-lite`.
-   - Zmiana: `representation: "packed"` w `physics.layout.ts` i `render.layout.ts`, a w shaderach akcesory zamiast pól. Unie w tablicach zostają przy obecnych helperach: `unpack_game_object_as_force(simulation_forces(k))`.
-   - **`Simulation` jest przełączony** (207 odwołań w 23 plikach). Na RTX 3060 krok fizyki kosztuje tyle samo: różnice median od −2,8% do +1,0% w scenach `xpbd-m`, `xpbd-max`, `mpm-10k` i `mixed-heavy`, po 3 przebiegi na przemian. Na Adreno 610 jeszcze niezmierzone. Artefakt renderera urósł o 17% (1,86 → 2,19 MB), bo linker wkleja `pack_*`/`unpack_*` wszystkich typów zagnieżdżonych w buforze, także nieużywanych.
+   - Zmiana: `representation: "packed"` w `physics.layout.ts` i `render.layout.ts`, a w shaderach akcesory zamiast pól. W pętli po uniach najpierw `simulation_forces_tag(k)`, a dopiero potem `unpack_game_object_as_force(simulation_forces(k))`: kopiowanie całej unii dla samego tagu spowolniło passy stref w Firefoksie czterokrotnie. Każde przełączenie mierzyć więc też w Firefoksie, bo Dawn tego nie pokazał.
+   - **`Simulation` jest przełączony** (207 odwołań w 23 plikach). Na RTX 3060 krok fizyki kosztuje tyle samo: różnice median od −2,8% do +1,0% w scenach `xpbd-m`, `xpbd-max`, `mpm-10k` i `mixed-heavy`, po 3 przebiegi na przemian. Na Adreno 610 jeszcze niezmierzone. Artefakt renderera urósł o 19% (1,86 → 2,21 MB), bo linker wkleja `pack_*`/`unpack_*` wszystkich typów zagnieżdżonych w buforze, także nieużywanych.
    - Zostały `Spatials`, `XpbdAccumulators`, `SpatialSortWorkspace` i `MeshTopology`. `XpbdAccumulators` (`xpbd_acc`) wiążą w swoich shaderach `bosho-rush` i `mniam`, więc zmiana w nim wymaga poprawek w tych grach.
    - CAS w `buildMeshTopology` i `claimVertexSplits` idzie przez `&mesh_topology[mesh_topology_edges_key_word(slot)]`.
    - Zmierzyć też na desktopie. Zwykłe pola w buforach z atomikami (`collision_next`, `constraint_next`, `jacobiPrev`, `inside`) czyta się teraz przez `atomicLoad`, którego kompilator nie łączy ani nie zapamiętuje. Program, który bufor tylko czyta, powinien wiązać go jako `read-only-storage`: dostaje wtedy zwykłe `u32`.

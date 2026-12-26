@@ -91,11 +91,7 @@ fn get_game_object_tag(val: array<u32, 12>) -> u32 {
 }
 
 fn unpack_game_object_as_obstacle(val: array<u32, 12>) -> Obstacle {
-	var tmp: array<u32, 6>;
-	for (var j_0 = 0u; j_0 < 6u; j_0++) {
-		tmp[j_0] = val[4u + j_0];
-	}
-	return unpack_words_to_obstacle(tmp);
+	return unpack_words_to_obstacle(array<u32, 6>(val[4u], val[5u], val[6u], val[7u], val[8u], val[9u]));
 }
 
 fn pack_game_object_from_obstacle(unpacked: Obstacle) -> array<u32, 12> {
@@ -111,11 +107,7 @@ fn pack_game_object_from_obstacle(unpacked: Obstacle) -> array<u32, 12> {
 }
 
 fn unpack_game_object_as_zone(val: array<u32, 12>) -> Zone {
-	var tmp: array<u32, 4>;
-	for (var j_0 = 0u; j_0 < 4u; j_0++) {
-		tmp[j_0] = val[4u + j_0];
-	}
-	return unpack_words_to_zone(tmp);
+	return unpack_words_to_zone(array<u32, 4>(val[4u], val[5u], val[6u], val[7u]));
 }
 
 fn pack_game_object_from_zone(unpacked: Zone) -> array<u32, 12> {

@@ -12,6 +12,7 @@
 //   sim_params_dt()                → pole zagnieżdżonego structa (binding bez tablicy)
 //   sim_colliders(i)               → jeden element tablicy; każda tablica po drodze to kolejny indeks
 //   sim_colliders_pos(i)           → pole structa z tablicy
+//   sim_forces_tag(i)              → tag unii z tablicy; sim_forces_wind_speed(i) to pole wariantu
 //
 // Całej tablicy żaden akcesor nie zwraca: kompilatory ograniczają rozmiar wartości podawanych do
 // funkcji (patrz MAX_BY_VALUE_BYTES w wgslEmit.ts), a program i tak czyta ją po elemencie.
@@ -59,11 +60,11 @@ export interface FieldAccessor {
 	name: string;
 	/** `atomic`: operacja na polu atomowym; `word`: indeks jego słowa w elemencie bufora. */
 	kind: "get" | "set" | "tag" | "atomic" | "word";
-	/** Ścieżka pola od korzenia typu (wariantu dla unii), np. ["params", "dt"]. */
+	/** Ścieżka pola od korzenia typu, np. ["params", "dt"]. Wariantów unii po drodze w niej nie ma. */
 	path: string[];
 	/** Długości tablic na tej ścieżce. Akcesor bierze po jednym indeksie na każdą, po `i` bufora. */
 	lengths: number[];
-	/** Wariant unii, którego polem jest akcesor. */
+	/** Wariant unii (najgłębszej na ścieżce), którego polem jest akcesor. */
 	variant?: string;
 	/** Typ WGSL pola (zwracany przez getter, przyjmowany przez setter). */
 	type: string;
@@ -163,13 +164,16 @@ export function fieldAccessorsFor(binding: AccessorBinding, plan: LayoutPlan): F
 					? [`return ${value};`]
 					: [`var out: ${type};`, ...layout.read(f, place, "out", at), "return out;"]),
 			});
-			if (writable) {
+			// Unia zajmuje całe słowa, ale pole jej wariantu może być węższe, a wtedy atomik go nie zapisze.
+			if (writable && !(at.atomic && layout.narrowField(f, set))) {
 				out.push({ name: set, kind: "set", ...rest, type, code: fn(`${set}(${params(target, type)})`, layout.write(f, place, "v", at)) });
 				if (isAtomic(f)) addAtomic(f, type, place, target);
 			}
 		}
-		// Zagnieżdżony struct: jego pola też są dostępne bez rozpakowywania całości.
-		if (nested?.kind === "struct" && target.path.length < 5) addFields(nested, place, target);
+		// Zagnieżdżony struct albo unia: ich pola też są dostępne bez rozpakowywania całości.
+		if (target.path.length >= 5) return;
+		if (nested?.kind === "struct") addFields(nested, place, target);
+		if (nested?.kind === "union") addUnion(nested, place, target);
 	};
 
 	/** Pola structa leżącego od `base`; `owner` opisuje drogę do niego samego. */
@@ -184,37 +188,31 @@ export function fieldAccessorsFor(binding: AccessorBinding, plan: LayoutPlan): F
 		}
 	};
 
+	/** Unia leżąca od `base`: jej tag i pola każdego wariantu-structa. */
+	const addUnion = (union: Extract<TypePlan, { kind: "union" }>, base: Place, owner: Target): void => {
+		const { get, set, ...rest } = owner;
+		const tag = readBits(moved(base, union.tagOffset), union.tagSize * 8, at);
+		out.push({ name: `${get}_tag`, kind: "tag", ...rest, type: "u32", code: fn(`${get}_tag(${params(owner)}) -> u32`, [`return ${tag};`]) });
+		for (const variant of union.variants) {
+			const struct = variant.type.kind === "reference" ? layout.types.get(variant.type.name) : undefined;
+			if (struct?.kind !== "struct") continue;
+			const snake = toSnakeCase(struct.name);
+			addFields(struct, moved(base, payloadOffset(union)), { ...rest, get: `${get}_${snake}`, set: `${set}_${snake}`, variant: struct.name });
+		}
+	};
+
+	const owner: Target = { get: name, set: `${name}_set`, path: [], lengths: [] };
 	if (root.kind === "struct") {
-		addFields(root, START, { get: name, set: `${name}_set`, path: [], lengths: [] });
-		// Pole `temp_max` ma tę samą nazwę co operacja `max` na polu `temp`. Wygrywa pole, a operację
-		// program może zrobić sam przez `_word`.
-		const isExtra = ({ kind }: FieldAccessor): boolean => kind === "atomic" || kind === "word";
+		addFields(root, START, owner);
+		// Pole `temp_max` ma tę samą nazwę co operacja `max` na polu `temp`, a `joint_tag` co tag unii
+		// `joint`. Wygrywa pole; operację program może zrobić sam przez `_word`.
+		const isExtra = ({ kind, variant }: FieldAccessor): boolean =>
+			kind === "atomic" || kind === "word" || kind === "tag" || variant !== undefined;
 		const taken = new Set(out.filter((accessor) => !isExtra(accessor)).map((accessor) => accessor.name));
 		return out.filter((accessor) => !isExtra(accessor) || !taken.has(accessor.name));
 	}
 
-	// Unia: tag i pola każdego wariantu-structa.
-	out.push({
-		name: `${name}_tag`,
-		kind: "tag",
-		path: [],
-		lengths: [],
-		type: "u32",
-		code: fn(`${name}_tag(${params({ lengths: [] })}) -> u32`, [`return ${readBits(moved(START, root.tagOffset), root.tagSize * 8, at)};`]),
-	});
-	for (const variant of root.variants) {
-		if (variant.type.kind !== "reference") continue;
-		const struct = layout.types.get(variant.type.name);
-		if (struct?.kind !== "struct") continue;
-		const snake = toSnakeCase(struct.name);
-		addFields(struct, moved(START, payloadOffset(root)), {
-			get: `${name}_${snake}`,
-			set: `${name}_set_${snake}`,
-			path: [],
-			lengths: [],
-			variant: struct.name,
-		});
-	}
+	addUnion(root, START, owner);
 	return out;
 }
 

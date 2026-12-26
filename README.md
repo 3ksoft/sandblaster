@@ -130,10 +130,14 @@ buffer bound as `particles`, these functions exist as soon as the code calls the
 | `sim_params_dt()` | A field of a nested struct. |
 | `sim_colliders(i)`, `sim_colliders_pos(i)` | One element of an array field, or one field of that element. |
 | `constraints_tag(i)`, `constraints_rope_length(i)` | The tag of a union, and a field of its `Rope` variant. |
+| `sim_forces_tag(k)`, `sim_forces_wind_speed(k)` | The same for a union inside a struct or an array. |
 
 - Every array on the way to a field adds an index, after the one of the buffer.
   Vectors (two to four numbers) are read whole. No accessor returns a whole
   array: WGSL compilers limit the size of values passed by value.
+- In a loop over unions, check `_tag(k)` before you read anything else. Reading
+  the whole union for its tag copies every word of it, and not every browser
+  removes the copy: in Firefox it made such loops four times slower.
 - An index past the end of an array field reaches the next field, because the
   buffer is one flat array. Nothing clamps it.
 - Values narrower than a word share it with their neighbours, and a setter reads

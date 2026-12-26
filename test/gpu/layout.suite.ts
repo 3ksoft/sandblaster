@@ -413,6 +413,28 @@ for (const [name, entry] of Object.entries(CASES)) {
 	});
 }
 
+test("unions as fields: tags and the fields of their variants", async () => {
+	const entry = CASES["unions as fields"]!;
+	const first = entry.value(new Values(0)) as any;
+	const second = entry.value(new Values(100)) as any;
+	await bench(entry, "packed", (b) => probes(b, { source: b.records([first, second]) }, "", {
+		"f32(u32(source_j_tag(1u) == BytesTag_Wee))": 1,
+		"f32(u32(source_k_tag(1u) == ShortsTag_Mid))": 1,
+		"f32(u32(source_b_tag(1u) == BigTag_Rope))": 1,
+		"f32(u32(source_list_tag(1u, 2u) == ShortsTag_Mid))": 1,
+		"f32(source_j_wee_m(1u))": second.j.m,
+		"f32(source_list_mid_s(1u, 1u))": second.list[1].s,
+		"source_b_rope_v(1u).z": second.b.v[2],
+		"source_b_rope_w(1u)": second.b.w,
+	}));
+	const after = structuredClone(first);
+	after.j.n = 9;
+	after.list[1].s = 777;
+	after.b.w = 2.5;
+	await writes(entry, "packed", [first, first],
+		"sink_set_j_wee_n(1u, 9u); sink_set_list_mid_s(1u, 1u, 777u); sink_set_b_rope_w(1u, 2.5);", [first, after]);
+});
+
 // Without the codec, which can't write these yet (see the `todo` above): the word follows from the plan.
 test("bit fields past the first byte take the bits the plan gives them", () => {
 	const types = { Case: { a: "u1", b: "u3", c: "u4", x: "u5", y: "u5", tail: "u32" } };

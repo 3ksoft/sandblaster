@@ -171,6 +171,33 @@ describe("Sandblaster accessors of array elements", () => {
 		]);
 	});
 
+	test("a union inside a struct has its tag and the fields of its variants", () => {
+		const union = {
+			Wind: { kind: "'wind'", speed: "f32", at: "vec2f" },
+			Pull: { kind: "'pull'", n: "u32" },
+			Zone: "Pull | Wind",
+			Case: { head: "u32", zones: "Zone[] == 8", one: "Zone", one_tag: "u32" },
+		};
+		const source = linkCase(union, `
+			if (data_zones_tag(id.x) == ZoneTag_Wind) { data_set_zones_wind_speed(id.x, data_zones_wind_at(id.x).y); }
+			_ = data_one_tag(); _ = data_one_pull_n();`);
+		// Reading the tag must not copy the zone.
+		expect(bodyOf(source, "data_zones_tag")).toMatch(/\{\n\treturn extractBits\(data\[[^;]*\], 0u, 8u\);$/);
+		expect(source).toContain("fn data_zones_wind_at(i: u32) -> vec2<f32>");
+		expect(source).toContain("fn data_set_zones_wind_speed(i: u32, v: f32)");
+		expect(source).toContain("fn data_one_pull_n() -> u32");
+		// The field `one_tag` wins over the tag of `one`.
+		expect(source.match(/fn data_one_tag\(/g)).toHaveLength(1);
+		expect(bodyOf(source, "data_one_tag")).toContain("bitcast<u32>(");
+	});
+
+	test("a whole element is read without a loop", () => {
+		const source = linkCase(types, "let s = data_shapes(id.x);");
+		const body = bodyOf(source, "data_shapes");
+		expect(body).toContain("return unpack_words_to_shape(array<u32, 10>(data[2u + (i * 10u)], data[3u + (i * 10u)], ");
+		expect(body).not.toContain("for (");
+	});
+
 	test("the index of the buffer comes first", () => {
 		const source = linkCase(types, "data_set_shapes_tags(id.x, 2u, 3u, 7u);", { count: 4 });
 		expect(source).toContain("fn data_set_shapes_tags(i: u32, j: u32, k: u32, v: u32)");
@@ -245,6 +272,19 @@ describe("Sandblaster packed buffers with atomics", () => {
 		expect(source).toContain("fn data_deltas_x(i: u32) -> u32");
 		expect(source).not.toContain("fn data_deltas_x_add(");
 		expect(source).not.toContain("atomicLoad");
+	});
+
+	test("a narrow field of a union variant can be read but not written", () => {
+		const union = {
+			Wind: { kind: "'wind'", speed: "f32", level: "u8" },
+			Pull: { kind: "'pull'", n: "u32" },
+			Zone: "Pull | Wind",
+			Case: { n: "au32", zones: "Zone[] == 4" },
+		};
+		const source = linkCase(union, "data_set_zones_wind_speed(1u, 2.0); data_set_zones_wind_level(1u, data_zones_wind_level(0u));");
+		expect(source).toContain("fn data_set_zones_wind_speed(i: u32, v: f32)");
+		expect(source).toContain("fn data_zones_wind_level(i: u32) -> u32");
+		expect(source).not.toContain("fn data_set_zones_wind_level(");
 	});
 
 	test("a value narrower than a word is refused where it could be written", () => {

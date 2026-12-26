@@ -49,6 +49,9 @@ export function toSnakeCase(str: string): string {
 		.toLowerCase();
 }
 
+/** Longest value read as a list of words. Above it the source would grow more than the loop costs. */
+const MAX_INLINE_WORDS = 64;
+
 export const wordsFor = (bytes: number): number => Math.max(1, Math.ceil(bytes / 4));
 
 /** WGSL type of `words` raw words. */
@@ -225,21 +228,23 @@ export class WgslLayout {
 	 * value can't live in atomic words: see writeBits.
 	 */
 	narrowValue(type: TypePlan, path = type.name): string | null {
-		const inField = (f: Field, at: string): string | null => {
-			if (f.kind === "unit") return null;
-			if (f.kind === "primitive") return scalarBits(f) < 32 ? at : null;
-			if (f.kind === "array") return inField(f.item, `${at}[]`);
-			const named = f.kind === "reference" ? this.types.get(f.name) : undefined;
-			return named ? this.narrowValue(named, at) : this.sizeOf(f) % 4 === 0 ? null : at;
-		};
-		if (type.kind === "alias") return inField(type.type as Field, path);
+		if (type.kind === "alias") return this.narrowField(type.type as Field, path);
 		// Enums and unions are written whole.
 		if (type.kind !== "struct") return type.size % 4 === 0 ? null : path;
 		for (const field of type.fields) {
-			const narrow = inField(field.type, `${path}.${field.name}`);
+			const narrow = this.narrowField(field.type, `${path}.${field.name}`);
 			if (narrow) return narrow;
 		}
 		return null;
+	}
+
+	/** The same for the value of a field. */
+	narrowField(f: Field, path: string): string | null {
+		if (f.kind === "unit") return null;
+		if (f.kind === "primitive") return scalarBits(f) < 32 ? path : null;
+		if (f.kind === "array") return this.narrowField(f.item, `${path}[]`);
+		const named = f.kind === "reference" ? this.types.get(f.name) : undefined;
+		return named ? this.narrowValue(named, path) : this.sizeOf(f) % 4 === 0 ? null : path;
 	}
 
 	/**
@@ -433,10 +438,24 @@ export class WgslLayout {
 			return `${this.valueType(f)}(${items.join(", ")})`;
 		}
 		const kind = this.rawKind(f);
-		const bits = this.sizeOf(f) * 8;
-		if (!kind || this.wordsIn(f) > 1 || !fitsInWord(place, bits)) return null;
-		const raw = readBits(place, bits, at);
-		return kind === "words" ? raw : `unpack_words_to_${toSnakeCase((f as { name: string }).name)}(${raw})`;
+		const raw = kind && this.rawValue(f, place, at);
+		return !raw || kind === "words" ? raw : `unpack_words_to_${toSnakeCase((f as { name: string }).name)}(${raw})`;
+	}
+
+	/**
+	 * Raw words of the value as one expression, or null when copying them takes a loop. Tint makes
+	 * the two equally fast; Firefox compiles the loop as written, several times slower.
+	 */
+	private rawValue(f: Field, place: Place, at: Words): string | null {
+		const words = this.wordsIn(f);
+		const bytes = this.sizeOf(f);
+		if (words === 1) return fitsInWord(place, bytes * 8) ? readBits(place, bytes * 8, at) : null;
+		if (words > MAX_INLINE_WORDS || alignmentOf(place) < 4) return null;
+		const items = Array.from({ length: words }, (_, k) => {
+			const left = Math.min(4, bytes - k * 4);
+			return left > 0 ? readBits(moved(place, k * 4), left * 8, at) : "0u";
+		});
+		return `${rawType(words)}(${items.join(", ")})`;
 	}
 
 	/** Statements that read the value at `place` into `target`, a variable that starts out zeroed. */
