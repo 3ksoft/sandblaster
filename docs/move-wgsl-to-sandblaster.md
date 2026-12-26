@@ -53,20 +53,28 @@ Kroki 1 i 2 są zrobione (2026-12-26), opis w `README.md`: „Limits for weaker 
        - `mpm-3k` (3000 MPM): wall **120,7 ms**, gpu 89,6 ms — `mpmGridSolve(×4)` 35,2 ms, `mpmG2p(×4)` 34,0 ms, `solveMpmXpbdCollisions(×4)` 8,5 ms, `mpmP2g(×4)` 5,8 ms
        - `mpm-10k` (10000 MPM): wall **249,6 ms**, gpu 215,9 ms — `mpmG2p(×4)` 113,3 ms, `mpmGridSolve(×4)` 34,6 ms, `solveMpmXpbdCollisions(×4)` 28,0 ms, `mpmP2g(×4)` 18,3 ms
        - `mixed-s` (400 P, 896 C, 2000 MPM) — **po naprawie `OpArrayLength`/sparse `@group`** (`compactGroups: true` + `denseBindGroups: true`): wall **163,8 ms**, gpu **115,5 ms**, `zeroMpmStart = 0/2000` — `mpmGridSolve(×4)` 37,6 ms, `mpmG2p(×4)` 26,1 ms, `solveMeshCollisions(×12)` 18,0 ms, `solveConstraints(×4)` 8,3 ms, **`solveMpmXpbdCollisions(×4)` 5,3 ms** (przed naprawą: 1040,0 ms, bo `buildMpmSortKeys` z `@group(0,2,3)` po `finalizeConstraintGrid` `@group(0,1,3)` dostawało `arrayLength(&mpm_particles) == 0` — patrz [device-quirks.md](device-quirks.md#adreno-610-arraylength-with-sparse-bind-groups)).
+     - **Po optymalizacjach MPM (aktywne kafle 8×8 `dispatchWorkgroupsIndirect` w `mpmGridSolve` + wydzielenie `mpmReactions` z `mpmG2p`, 100% bez zmiany fizyki, 2026-12-26):**
+       - `mixed-s` (400 P, 896 C, 2000 MPM, 26 aktywnych kafli): wall **118,8 ms**, gpu **70,1 ms** — `solveMeshCollisions(×12)` 17,4 ms, `mpmG2p(×4)` **12,8 ms** (było 26,1), `mpmReactions(×4)` 5,0 ms, `mpmGridSolve(×4)` **2,1 ms** (było 37,6 — **18× szybciej!**)
+       - `mpm-3k` (3000 MPM, 26 aktywnych kafli): wall **93,8 ms**, gpu **49,3 ms** (było 89,6) — `mpmG2p(×4)` **18,9 ms** (było 40,0), `mpmReactions(×4)` 6,9 ms, `mpmGridSolve(×4)` **2,3 ms** (było 36,2 — **16× szybciej!**)
+       - `mpm-10k` (10000 MPM, 72 aktywne kafle): wall **208,1 ms**, gpu **163,8 ms** (było 215,9) — `mpmG2p(×4)` **62,8 ms** (było 113,3), `mpmReactions(×4)` 25,0 ms, `mpmGridSolve(×4)` **6,9 ms** (było 34,6 — **5× szybciej!**)
      - **Wnioski pod wydajność na low-end GPU:**
-       1. **`mpmGridSolve` ma stały koszt ~35–38 ms** niezależnie od liczby cząstek MPM (skanuje całą siatkę 256² × 4 podkroki z 120-bajtowym `MpmGridNode`; na Vega 7 to ~4,7 ms); mniejsza siatka (128²) albo dispatch tylko po aktywnych komórkach zetnie to 4×+.
-       2. **`mpmG2p`** (52 KB uber-shader z pełną chemią/reakcjami/powietrzem) kosztuje ~11–13 ms/1k cząstek na Adreno 610 (vs 0,16 ms/1k na Vega 7 — 70× wolniej, prawdopodobny register spill); dla trybu lite/mobilnego największy zysk da lżejszy `mpmG2p` (bez chemii/reakcji).
-       3. **`solveMeshCollisions(×12)`** (60–66% kosztu XPBD: 29 ms dla 400 P, 79 ms dla 1200 P, 190 ms dla 1920 P) — mnożnik `substeps=4 × collisionIterations=3`; profil mobilny (`substeps=2`, `collisionIterations=1`) zetnie to ~6×.
+       1. `mpmGridSolve` nie jest już wąskim gardłem (~2 ms na Adreno 610, **0,17 ms** na Vega 7).
+       2. W `mpmG2p` (ablacja na 10k MPM na Adreno 610) ~59% czasu zajmują nadal pętle po `spatials_constraint_grid` (`nearest_mpm_edge` i kotwica `boundary_dist`).
+       3. `solveMeshCollisions(×12)` (60–66% kosztu XPBD) to mnożnik `substeps=4 × collisionIterations=3`; profil mobilny (`substeps=2`, `collisionIterations=1`) zetnie całość ~2–4×.
    - **Pomiar na laptopie `lap-kr` (`10.1.1.4`, AMD Ryzen 7 PRO 4750U / Radeon Vega 7 `amd/gcn-5`, NixOS, Chromium 150 headless z `--ozone-platform=headless --disable-gpu-sandbox`, 2026-12-26):**
      - Adapter: `amd/gcn-5`, `timestamp-query: true`, `maxStorageBuffersPerShaderStage = 16`, `maxComputeWorkgroupStorageSize = 65536`.
-     - **Sandometer (te same 6 scen, ms/krok):**
+     - **Sandometer przed optymalizacjami MPM (ms/krok):**
        - `empty`: wall 1,26 ms (gpu 0 ms)
        - `xpbd-tiny` (400 P, 1050 C): wall **10,3 ms**, gpu **8,1 ms** — `solveMeshCollisions(×12)` 2,62 ms, `solveConstraints(×4)` 1,49 ms, `resolvePenetrations(×4)` 1,15 ms
        - `xpbd-s` (1920 P, 5040 C): wall **31,9 ms**, gpu **15,7 ms** — `solveConstraints(×4)` 4,91 ms, `solveMeshCollisions(×12)` 3,70 ms, `resolvePenetrations(×4)` 3,29 ms
        - `mpm-3k` (3000 MPM): wall **17,8 ms**, gpu **8,4 ms** (span 15,7 ms) — `mpmGridSolve(×4)` 4,66 ms, `radix_sort_mpm(×4)` 1,41 ms, `mpmP2g(×4)` 0,62 ms, `mpmG2p(×4)` 0,58 ms
        - `mpm-10k` (10000 MPM): wall **23,7 ms**, gpu **13,0 ms** (span 20,5 ms) — `mpmGridSolve(×4)` 5,00 ms, `radix_sort_mpm(×4)` 3,24 ms, `mpmG2p(×4)` 1,60 ms, `mpmP2g(×4)` 1,44 ms
-       - `mixed-s` (640 P, 1680 C, 2000 MPM): wall **29,3 ms**, gpu **16,5 ms** (span 24,3 ms) — `mpmGridSolve(×4)` 4,64 ms, `solveMeshCollisions(×12)` 2,83 ms, `solveConstraints(×4)` 1,98 ms (`solveMpmXpbdCollisions` poniżej 0,79 ms — na Adreno 610 było 1040 ms!)
-   - Zostało przebudowanie Godota (`bun run build:godot`).
+       - `mixed-s` (640 P, 1680 C, 2000 MPM): wall **29,3 ms**, gpu **16,5 ms** (span 24,3 ms) — `mpmGridSolve(×4)` 4,64 ms, `solveMeshCollisions(×12)` 2,83 ms, `solveConstraints(×4)` 1,98 ms
+     - **Sandometer po aktywnych kaflach 8×8 i wydzieleniu `mpmReactions` (gpu ms/krok):**
+       - `mpm-3k`: gpu **3,40 ms** (było 8,4 — **2,5× szybciej**; `mpmGridSolve(×4)` **0,17 ms**, `mpmG2p(×4)` 0,33 ms, `mpmReactions(×4)` 0,21 ms)
+       - `mpm-10k`: gpu **6,33 ms** (było 13,0 — **2,1× szybciej**; `mpmGridSolve(×4)` < 0,35 ms, `mpmG2p(×4)` 0,69 ms, `mpmReactions(×4)` 0,49 ms)
+       - `mixed-s` (400 P, 896 C, 2000 MPM): gpu **10,56 ms** (`mpmGridSolve(×4)` < 0,35 ms)
+   - Godot (`build-shaders.ts`: 66 compute + 8 MPM render SPIR-V) zaktualizowany i przebudowany.
 4. **Shadery saliny:** workgroup 128 w dwóch przebiegach, usunięcie CAS (najpierw sumy w `solveMpmXpbdCollisions` i `mpmGridSolve`, tablice haszujące na końcu), dane vertex bez `storage` tam, gdzie urządzenie go nie daje.
 5. **Adapter compatibility:** gdy `requestAdapter()` zwraca `null`, druga próba z `featureLevel: "compatibility"`. Dopiero gdy powyższe działa, bo inaczej urządzenie wystartuje i padnie na limitach.
 
