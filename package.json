@@ -54,8 +54,7 @@
 	"dependencies": {
 		"arktype": "3.0.11",
 		"@schema-pop/schema": "link:@schema-pop/schema",
-		"@schema-pop/core": "link:@schema-pop/core",
-		"@schema-pop/exporter": "link:@schema-pop/exporter"
+		"@schema-pop/core": "link:@schema-pop/core"
 	},
 	"devDependencies": {
 		"@types/bun": "^1.4.0",

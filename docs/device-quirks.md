@@ -7,7 +7,7 @@ consumer's notes, not here.
 
 | device | quirk | status |
 |---|---|---|
-| Adreno 610, Chrome 158 (Android 13) | [storage struct member at byte offset ≥ 32 KiB is mis-addressed](#adreno-610-struct-member-offsets-above-32-kib) | not worked around |
+| Adreno 610, Chrome 158 (Android 13) | [storage struct member at byte offset ≥ 32 KiB is mis-addressed](#adreno-610-struct-member-offsets-above-32-kib) | not worked around yet; planned |
 | Safari, iOS 18.7 | [`atomicCompareExchangeWeak` fails to compile to Metal](#safari-ios-atomiccompareexchangeweak-does-not-compile) | not worked around; [untested leads](#untested-leads) |
 | Adreno 8xx, Chrome 158 | none found: struct layout probe and a full salina game pass | — |
 | Adreno 630, Chrome 138 (Android 9) | [no core adapter, only `featureLevel: "compatibility"`](#adreno-630-on-android-9-compatibility-adapter-only) | unsupported |
@@ -57,7 +57,9 @@ then the watchdog fires and Chrome reports `VK_ERROR_DEVICE_LOST` / `VK_TIMEOUT`
    member, unpacking `f32` and nested structs to words. This works for any number of members,
    but it is a large linker change.
 
-On 2026-12-03 we decided not to work around this for a single old GPU.
+On 2026-12-03 we decided not to work around this for a single old GPU. That changed on 2026-12-26:
+we now want the lowest device requirements we can reach, and workaround 2 is planned
+([stage 4 of the WGSL move](move-wgsl-to-sandblaster.md)).
 
 ## Safari iOS: `atomicCompareExchangeWeak` does not compile
 

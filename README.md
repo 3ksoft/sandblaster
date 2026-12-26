@@ -28,8 +28,8 @@ The browser entry and its build do not depend on Dawn or scriptc.
 
 - A WebGPU runtime (`navigator.gpu`, or any object satisfying `GPUDevice`).
 - `arktype` 3.0.11.
-- `@schema-pop/schema`, `@schema-pop/core`, `@schema-pop/exporter` — these carry
-  the WGSL vocabulary, the schema analyzer and the WGSL exporter.
+- `@schema-pop/schema`, `@schema-pop/core` — these carry the WGSL vocabulary and
+  the schema analyzer.
 - Bun for the test and build scripts.
 
 ## Quick start — compute
@@ -444,8 +444,8 @@ through options:
 Generate the two halves at build time from the same plan:
 
 ```ts
-exportPlan(plan, "ts")        // interfaces — the T in resource<T>()
-exportPlan(plan, "ts:codec")  // serializeX / deserializeX, exactly TypeCodec's shape
+exportPlan(plan, "ts:exports")  // types inferred from the scope — the T in resource<T>()
+exportPlan(plan, "ts:codec")    // serializeX / deserializeX, exactly TypeCodec's shape
 ```
 
 An artifact-backed engine owns no scope, so `type()`, `define()`, `buffer()`,
@@ -464,7 +464,7 @@ Measured on this repo, bundling an entry that only calls `fromArtifact()`:
 `fromArtifact()` plus generated codecs removes every dynamic site from the
 *execution* path. It does not remove them from the *import* path: `engine.ts`
 statically imports `SchemaAnalyzer` and the codec factories from
-`@schema-pop/core`, the linker (and through it `@schema-pop/exporter`), and the
+`@schema-pop/core`, the linker (and through it the WGSL emitter), and the
 `wgsl` scope for `Sandblaster.blank()`. Importing `@schema-pop/schema` alone
 costs ~500 ms and 304 `new Function` calls, because its `wgsl` scope is built at
 module load.
@@ -613,6 +613,7 @@ bun run typecheck
 | File | Covers |
 | --- | --- |
 | `test/link.test.ts` | Pure linking: scope resolution, binding assignment, includes, uniform uses, legacy shader adaptation. No GPU. |
+| `test/wgslEmit.test.ts` | Layout plan → WGSL: type declarations, constants, pack/unpack helpers, unions, bitfields, the by-value size limit. |
 | `test/surgical.test.ts` | Surgical scope isolation, packed vs native declarations, anonymous types, mixed engines. |
 | `test/render.test.ts` | Vertex/fragment interface generation, render pipeline creation, bind visibility, render includes, location vocabulary. |
 | `test/compile.test.ts` | Lifecycle, group gaps, dispatch math, dynamic offsets, aggregated compile failures and rollback, foreign-encoder encoding. |

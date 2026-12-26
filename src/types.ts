@@ -172,8 +172,8 @@ export type AnySamplerResource = SamplerResource;
  * inferred from an ArkType.
  *
  * Artifacts cannot carry type parameters, so `fromArtifact()` produces untyped
- * resources. Generating the matching interfaces at build time with
- * schema-pop's `exportPlan(plan, "ts")` restores them:
+ * resources. Generating the matching types at build time with
+ * schema-pop's `exportPlan(plan, "ts:exports")` restores them:
  *
  * ```ts
  * import type { Particle } from "./schema.generated";

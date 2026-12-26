@@ -6,13 +6,14 @@ buffer layouts and generated WGSL. Human-facing docs and the full API: `README.m
 ## Where it sits
 
 ```text
-@schema-pop/{schema,core,exporter}  ──►  @sandblaster/core  ──►  salina (engine, renderer)
-                                                            ──►  krystal (webgpu)
-                                                            ──►  games using it directly
+@schema-pop/{schema,core}  ──►  @sandblaster/core  ──►  salina (engine, renderer)
+                                                   ──►  krystal (webgpu)
+                                                   ──►  games using it directly
 ```
 
-- Upstream is schema-pop (WGSL vocabulary, layout analyzer, WGSL exporter), consumed as its built `dist/`.
-  A WGSL layout bug often originates there, so fix it at the source.
+- Upstream is schema-pop (WGSL vocabulary, layout analyzer), consumed as its built `dist/`.
+  It owns the layout plan: wrong offsets, sizes or strides are fixed there. All WGSL text is
+  generated here (`src/wgslEmit.ts`, `src/accessors.ts`) from that plan, which is read-only.
 - **Consumers get `dist/`, not `src/`** (`exports` → `./dist/index.js`, wired by `bun link`).
   After changing `src/`, run `bun run build` (or `bun run link:local`), or nothing downstream changes.
 - salina and krystal bake linked WGSL into generated artifacts (`*.artifact.generated.ts`).
@@ -30,9 +31,10 @@ bun run report <artifact.json>   # HTML inspector of a linked artifact
 
 ## Layout
 
-`src/engine.ts` (Sandblaster class, lifecycle), `linker.ts` (pure, device-free link), `wgsl.ts`,
-`vocabulary.ts`, `arktype.ts` (scope → WGSL types), `compute.ts`, `render.ts`, `resource.ts`,
-`texture.ts`, `sandometer.ts` (GPU timestamp profiler), `report.ts` (artifact inspector).
+`src/engine.ts` (Sandblaster class, lifecycle), `linker.ts` (pure, device-free link), `wgslEmit.ts`
+(layout plan → WGSL types and pack/unpack), `accessors.ts` (per-field accessors of packed buffers),
+`wgslUse.ts` (which stage reaches which binding), `wgsl.ts`, `vocabulary.ts`, `arktype.ts`
+(scope → WGSL types), `compute.ts`, `render.ts`, `resource.ts`, `texture.ts`, `sandometer.ts` (GPU timestamp profiler), `report.ts` (artifact inspector).
 Tests map one-to-one to these areas; see the table in `README.md`.
 
 ## Headless frames: `tools/frames.ts`

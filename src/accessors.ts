@@ -1,5 +1,5 @@
 // Akcesory pól dla buforów „packed”. Bufor packed leży w shaderze jako surowe słowa
-// (`array<array<u32, N>>`), a helpery schema-pop umieją tylko całą strukturę naraz:
+// (`array<array<u32, N>>`), a helpery z wgslEmit.ts umieją tylko całą strukturę naraz:
 // `unpack_x(buf[i])` czyta N słów, `buf[i] = pack_x(v)` zeruje, składa i zapisuje N słów,
 // nawet gdy zmieniło się jedno pole. Linker zna nazwę bindingu i layout, więc generuje
 // funkcje na pojedyncze pole — odpowiednik `patch*` z tsCodec po stronie GPU:
@@ -11,12 +11,12 @@
 //   constraints_distance_constraint_lambda(i) / constraints_set_distance_constraint_lambda(i, v)
 //   sim_params_dt()                → pole zagnieżdżonego structa (binding bez tablicy)
 //
-// Układ słów i bitów jest DOKŁADNIE ten, którego używa eksporter wgsl schema-pop w pack/unpack
+// Układ słów i bitów jest DOKŁADNIE ten, którego używa emiter (wgslEmit.ts) w pack/unpack
 // (getFieldLayout, getFieldSizeInWords, offset payloadu unii) — akcesor i pack muszą się zgadzać
 // co do bitu, bo ten sam bufor czytają oba. Akcesor trafia do źródła tylko wtedy, gdy kod programu
 // go woła: istniejące shadery nie zmieniają się ani o znak.
-import { toSnakeCase } from "@schema-pop/exporter";
 import type { LayoutPlan, TypePlan } from "@schema-pop/schema";
+import { toSnakeCase } from "./wgslEmit";
 
 export interface AccessorBinding {
 	/** Nazwa zmiennej bindingu w WGSL. */

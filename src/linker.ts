@@ -1,5 +1,4 @@
 import { SchemaAnalyzer } from "@schema-pop/core";
-import { exportPlan } from "@schema-pop/exporter";
 import type {
 	LayoutPlan,
 	PopSchemaSettingsPartial,
@@ -22,6 +21,7 @@ import { BufferResourceImpl } from "./resource";
 import { SamplerResourceImpl, TextureResourceImpl } from "./texture";
 import { wgslIdentifierProblem } from "./wgslReserved";
 import { identifiersReachable } from "./wgslUse";
+import { emitWgsl } from "./wgslEmit";
 import { emitFieldAccessors } from "./accessors";
 import type {
 	AnyBufferResource,
@@ -708,10 +708,10 @@ export class ShaderLinker {
 		);
 
 		const typesSource = typesPlan
-			? exportPlan(typesPlan, "wgsl", { outputStyle: "types" })
+			? emitWgsl(typesPlan).types
 			: "";
 		const helpersSource = helpersPlan
-			? exportPlan(helpersPlan, "wgsl", { outputStyle: "helpers" })
+			? emitWgsl(helpersPlan).helpers
 			: "";
 
 		const declarations = emitResourceDeclarations(uses, typesPlan, helpersPlan);
@@ -793,10 +793,10 @@ export class ShaderLinker {
 		);
 
 		const typesSource = typesPlan
-			? exportPlan(typesPlan, "wgsl", { outputStyle: "types" })
+			? emitWgsl(typesPlan).types
 			: "";
 		const helpersSource = helpersPlan
-			? exportPlan(helpersPlan, "wgsl", { outputStyle: "helpers" })
+			? emitWgsl(helpersPlan).helpers
 			: "";
 		const declarations = emitResourceDeclarations(uses, typesPlan, helpersPlan);
 		const accessors = emitBindingAccessors(

@@ -359,7 +359,7 @@ export class Sandblaster<$ extends object = object> {
 	 *
 	 * The record type is the caller's to supply, since an artifact carries no
 	 * type parameters. Generating it alongside the codec — `exportPlan(plan,
-	 * "ts")` for the interfaces, `exportPlan(plan, "ts:codec")` for the
+	 * "ts:exports")` for the types, `exportPlan(plan, "ts:codec")` for the
 	 * functions — restores full checking on write() and readback().
 	 */
 	resource<V = any>(key: string | number): TypedBufferResource<V> {

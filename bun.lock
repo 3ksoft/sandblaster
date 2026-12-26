@@ -6,7 +6,6 @@
       "name": "@sandblaster/core-next",
       "dependencies": {
         "@schema-pop/core": "link:@schema-pop/core",
-        "@schema-pop/exporter": "link:@schema-pop/exporter",
         "@schema-pop/schema": "link:@schema-pop/schema",
         "arktype": "3.0.11",
       },
@@ -51,8 +50,6 @@
     "@rolldown/pluginutils": ["@rolldown/pluginutils@1.0.1", "", {}, "sha512-2j9bGt5Jh8hj+vPtgzPtl72j0yRxHAyumoo6TNfAjsLB04UtpSvPbPcDcBMxz7n+9CYB0c1GxQFxYRg2jimqGw=="],
 
     "@schema-pop/core": ["@schema-pop/core@link:@schema-pop/core", {}],
-
-    "@schema-pop/exporter": ["@schema-pop/exporter@link:@schema-pop/exporter", {}],
 
     "@schema-pop/schema": ["@schema-pop/schema@link:@schema-pop/schema", {}],
 
