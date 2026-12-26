@@ -104,42 +104,66 @@ describe("Sandblaster render pipeline", () => {
 		expect(log.renderPipelines[0]?.fragment?.targets).toEqual([{ format: "bgra8unorm" }]);
 	});
 
-	test("binds render resources with vertex and fragment visibility", async () => {
+	test("a binding is visible only to the stages that reach it", async () => {
 		const $ = scope({
 			...wgsl.import(),
 			...shaderIO,
-			Data: { value: "u32" },
+			Data: { value: "u32", level: "u8" },
 		});
 		const engine = Sandblaster.create($);
 		const data = engine.buffer(engine.type("Data"));
-		const vertexParams = engine.type({ vertexIndex: "vertex_index" });
-		const vertexReturns = engine.type({ position: "builtin_position" });
-		const fragmentReturns = engine.type({ color: "location0_vec4f" });
+		const cells = engine.buffer(engine.type("Data"), { representation: "packed", count: 4 });
+		const readOnly = (resource: typeof data | typeof cells) =>
+			({ resource, group: 1, buffer: { type: "read-only-storage" } }) as const;
 		engine.render({
 			resources: {
-				data: { resource: data, group: 1, buffer: { type: "read-only-storage" } },
+				inVertex: readOnly(data),
+				inFragment: readOnly(data),
+				inBoth: readOnly(data),
+				inHelper: readOnly(data),
+				inAccessor: readOnly(cells),
+				inComment: readOnly(data),
+				unused: readOnly(data),
 			},
+			includes: [
+				"fn outer() -> u32 { return inner(); }",
+				"fn inner() -> u32 { return inHelper.value; }",
+				"fn neverCalled() -> u32 { return unused.value; }",
+			],
 			vertex: {
-				params: vertexParams,
-				returns: vertexReturns,
-				code: "out.position = vec4f(0.0, 0.0, 0.0, 1.0);",
+				params: engine.type({ vertexIndex: "vertex_index" }),
+				returns: engine.type({ position: "builtin_position" }),
+				code: `
+					// inComment.value
+					/* inComment /* zagnieżdżony */ inComment */
+					let a = inVertex.value + inBoth.value + inAccessor_level(0u);
+					out.position = vec4f(f32(a), 0.0, 0.0, 1.0);`,
 			},
 			fragment: {
-				returns: fragmentReturns,
-				code: "out.color = vec4f(1.0);",
+				returns: engine.type({ color: "location0_vec4f" }),
+				code: "out.color = vec4f(f32(inFragment.value + inBoth.value + outer()));",
 				targets: [{ format: "bgra8unorm" }],
 			},
 		});
 
 		const linked = engine.link().programs[0]!;
-		expect(linked.manifest.bindings[0]!.group).toBe(1);
-		expect(linked.manifest.bindings[0]!.binding).toBe(0);
-		expect(linked.manifest.bindings[0]!.visibility).toBe(3);
+		expect(linked.manifest.bindings.every((binding) => binding.group === 1)).toBe(true);
+		expect(linked.manifest.bindings.map((binding) => binding.binding)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+		const [none, vertex, fragment] = [0, 1, 2];
+		expect(Object.fromEntries(linked.manifest.bindings.map((b) => [b.name, b.visibility]))).toEqual({
+			inVertex: vertex,
+			inFragment: fragment,
+			inBoth: vertex | fragment,
+			inHelper: fragment,
+			inAccessor: vertex,
+			inComment: none,
+			unused: none,
+		});
 
 		const { device, log } = createFakeDevice();
 		await engine.compile({ device });
 		const entries = [...(log.bindGroupLayouts.at(-1)!.entries as Iterable<GPUBindGroupLayoutEntry>)];
-		expect(entries[0]!.visibility).toBe(3);
+		expect(entries.map((entry) => entry.visibility)).toEqual([1, 2, 3, 2, 1, 0, 0]);
 	});
 
 	test("links, materializes and rebinds sampled textures and samplers", async () => {

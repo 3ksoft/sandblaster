@@ -21,6 +21,7 @@ import { RenderHandleImpl } from "./render";
 import { BufferResourceImpl } from "./resource";
 import { SamplerResourceImpl, TextureResourceImpl } from "./texture";
 import { wgslIdentifierProblem } from "./wgslReserved";
+import { identifiersReachable } from "./wgslUse";
 import { emitFieldAccessors } from "./accessors";
 import type {
 	AnyBufferResource,
@@ -359,9 +360,10 @@ function buildBindingManifest(
 	uses: NormalizedUse[],
 	typesPlan: LayoutPlan | null,
 	helpersPlan: LayoutPlan | null,
-	visibility: GPUShaderStageFlags,
+	visibilityOf: (name: string) => GPUShaderStageFlags,
 ): LinkedBindingManifest[] {
 	return uses.map((use) => {
+		const visibility = visibilityOf(use.name);
 		if (use.kind === "sampler") {
 			return {
 				kind: "sampler",
@@ -744,7 +746,7 @@ export class ShaderLinker {
 			label,
 			entryPoint,
 			workgroupSize: [x, y, z],
-			bindings: buildBindingManifest(uses, typesPlan, helpersPlan, GPU_SHADER_STAGE.COMPUTE),
+			bindings: buildBindingManifest(uses, typesPlan, helpersPlan, () => GPU_SHADER_STAGE.COMPUTE),
 			groups: [...new Set(uses.map((use) => use.group))].sort((a, b) => a - b),
 			typeRoots: allTypeRoots,
 		};
@@ -879,8 +881,14 @@ export class ShaderLinker {
 			}));
 		}
 		const source = sourceParts.filter((part) => part.length > 0).join("\n\n") + "\n";
-		const visibility = GPU_SHADER_STAGE.VERTEX |
-			(descriptor.fragment ? GPU_SHADER_STAGE.FRAGMENT : 0);
+		// Binding nieużywany w żadnym etapie zostaje w layoucie z widocznością 0: nie zajmuje limitu,
+		// a grupa bindingów i nadpisywanie zasobów działają bez wyjątków.
+		const reachedFrom = identifiersReachable(source);
+		const inVertex = reachedFrom(vertexEntryPoint);
+		const inFragment = fragmentEntryPoint ? reachedFrom(fragmentEntryPoint) : undefined;
+		const visibilityOf = (name: string): GPUShaderStageFlags =>
+			(inVertex.has(name) ? GPU_SHADER_STAGE.VERTEX : 0) |
+			(inFragment?.has(name) ? GPU_SHADER_STAGE.FRAGMENT : 0);
 		const manifest: LinkedRenderProgramManifest = {
 			kind: "render",
 			id: handle.id,
@@ -896,7 +904,7 @@ export class ShaderLinker {
 						...(fragmentOutputStruct ? { outputStruct: fragmentOutputStruct } : {}),
 					},
 				} : {}),
-			bindings: buildBindingManifest(uses, typesPlan, helpersPlan, visibility),
+			bindings: buildBindingManifest(uses, typesPlan, helpersPlan, visibilityOf),
 			groups: [...new Set(uses.map((use) => use.group))].sort((a, b) => a - b),
 			typeRoots: allTypeRoots,
 		};

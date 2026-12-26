@@ -315,8 +315,9 @@ vertex/fragment interface is validated during linking: vertex output must contai
 output of the same WGSL type.
 
 Render programs use the same buffer resource-use descriptors as compute, and the
-same `includes`. Their generated bind-group visibility is currently
-`VERTEX | FRAGMENT`.
+same `includes`. Each binding is visible only to the stages whose code reaches it,
+directly or through a called function, because WebGPU counts its per-stage limits
+by visibility. A binding no stage uses stays in the layout with visibility 0.
 
 ### Shader-IO vocabulary
 
