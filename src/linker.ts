@@ -2,6 +2,7 @@ import { SchemaAnalyzer } from "@schema-pop/core";
 import type {
 	LayoutPlan,
 	PopSchemaSettingsPartial,
+	TypePlan,
 } from "@schema-pop/schema";
 import type { Scope } from "arktype";
 import {
@@ -20,6 +21,7 @@ import { BufferResourceImpl } from "./resource";
 import { SamplerResourceImpl, TextureResourceImpl } from "./texture";
 import { wgslIdentifierProblem } from "./wgslReserved";
 import { identifiersReachable } from "./wgslUse";
+import { limitProblems } from "./limits";
 import { emitWgsl } from "./wgslEmit";
 import { WgslLayout } from "./wgslLayout";
 import { emitFieldAccessors } from "./accessors";
@@ -39,12 +41,14 @@ import type {
 	LinkedProgram,
 	LinkedRenderProgram,
 	LinkedRenderProgramManifest,
+	LinkLimits,
 	ShaderResources,
 	WorkgroupSize,
 } from "./types";
 
 export interface LinkerOptions {
 	schema?: PopSchemaSettingsPartial | undefined;
+	limits?: LinkLimits | undefined;
 }
 
 interface NormalizedUseBase {
@@ -236,16 +240,52 @@ function planForUse(
 	return primary ?? (use.representation === "packed" ? typesPlan : helpersPlan);
 }
 
+function layoutForUse(
+	use: NormalizedBufferUse,
+	typesPlan: LayoutPlan | null,
+	helpersPlan: LayoutPlan | null,
+): { layout: WgslLayout; type: TypePlan } {
+	const plan = planForUse(use, typesPlan, helpersPlan);
+	const type = plan?.types.find((candidate) => candidate.name === use.typeName);
+	if (!plan || !type) throw new Error(`Type '${use.typeName}' was not emitted into the shader plan.`);
+	return { layout: new WgslLayout(plan), type };
+}
+
+const isWritable = (use: NormalizedBufferUse): boolean => use.buffer.type === "storage";
+
 /** WGSL type of one element of the buffer, as its binding declares it. */
 function elementTypeOf(
 	use: NormalizedBufferUse,
 	typesPlan: LayoutPlan | null,
 	helpersPlan: LayoutPlan | null,
 ): string {
-	const plan = planForUse(use, typesPlan, helpersPlan);
-	const type = plan?.types.find((candidate) => candidate.name === use.typeName);
-	if (!plan || !type) throw new Error(`Type '${use.typeName}' was not emitted into the shader plan.`);
-	return use.representation === "native" ? type.name : new WgslLayout(plan).packedElementType(type);
+	const { layout, type } = layoutForUse(use, typesPlan, helpersPlan);
+	return use.representation === "native" ? type.name : layout.packedElementType(type, isWritable(use));
+}
+
+/** Buffers the chosen representation can't express: the shader would silently see other data than the CPU. */
+function assertRepresentable(
+	uses: NormalizedUse[],
+	typesPlan: LayoutPlan | null,
+	helpersPlan: LayoutPlan | null,
+	label: string,
+): void {
+	for (const use of uses) {
+		if (use.kind !== "buffer") continue;
+		const { layout, type } = layoutForUse(use, typesPlan, helpersPlan);
+		const where = `Buffer '${use.name}' in '${label}'`;
+		if (use.representation === "native") {
+			const mismatch = layout.nativeMismatch(type);
+			if (!mismatch) continue;
+			throw new Error(`${where} can't be bound as a native struct: ${mismatch}. Use representation: "packed", or fields that fill whole words.`);
+		}
+		const narrow = isWritable(use) && layout.hasAtomics(type) ? layout.narrowValue(type) : null;
+		if (!narrow) continue;
+		throw new Error(
+			`${where} is packed and has atomics, but ${narrow} is narrower than a word. ` +
+			"Writing it could undo another invocation's write to the same word; make it a u32, i32 or f32.",
+		);
+	}
 }
 
 function emitResourceDeclarations(
@@ -309,7 +349,7 @@ function emitBindingAccessors(
 			name: use.name,
 			typeName: use.typeName,
 			indexed: (use.resource.descriptor.count ?? 1) !== 1,
-			writable: use.buffer.type === "storage",
+			writable: isWritable(use),
 			packed: use.representation === "packed",
 		}], planForUse(use, typesPlan, helpersPlan), code, helpersSource))
 		.filter((source) => source.length > 0)
@@ -569,6 +609,10 @@ export class ShaderLinker {
 			...renderPrograms.map((program) => this.linkRenderProgram(program)),
 		];
 		programs.sort((a, b) => a.manifest.id - b.manifest.id);
+		const problems = limitProblems(programs, this.options.limits ?? {});
+		if (problems.length > 0) {
+			throw new Error(`Linked programs exceed the requested limits:\n${problems.map((problem) => `- ${problem}`).join("\n")}`);
+		}
 		return { programs };
 	}
 
@@ -661,6 +705,7 @@ export class ShaderLinker {
 			label,
 		);
 
+		assertRepresentable(uses, typesPlan, helpersPlan, label);
 		const typesSource = typesPlan
 			? emitWgsl(typesPlan).types
 			: "";
@@ -746,6 +791,7 @@ export class ShaderLinker {
 			label,
 		);
 
+		assertRepresentable(uses, typesPlan, helpersPlan, label);
 		const typesSource = typesPlan
 			? emitWgsl(typesPlan).types
 			: "";

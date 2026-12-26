@@ -50,6 +50,7 @@ export type {
 	LinkedComputeProgramManifest,
 	LinkedProgram,
 	LinkedProgramArtifact,
+	LinkLimits,
 	LinkedRenderPipelineState,
 	LinkedRenderProgram,
 	LinkedRenderProgramArtifact,

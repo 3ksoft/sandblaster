@@ -37,7 +37,7 @@ bun run report <artifact.json>   # HTML inspector of a linked artifact
 `src/engine.ts` (Sandblaster class, lifecycle), `linker.ts` (pure, device-free link), `wgslEmit.ts`
 (layout plan → WGSL types and pack/unpack), `accessors.ts` (per-field accessors of packed buffers),
 `wgslLayout.ts` (plan bytes → words, bits and WGSL types; the read/write generator both share),
-`wgslUse.ts` (which stage reaches which binding), `wgsl.ts`, `vocabulary.ts`, `arktype.ts`
+`wgslUse.ts` (which stage reaches which binding), `limits.ts` (device limits checked while linking), `wgsl.ts`, `vocabulary.ts`, `arktype.ts`
 (scope → WGSL types), `compute.ts`, `render.ts`, `resource.ts`, `texture.ts`, `sandometer.ts` (GPU timestamp profiler), `report.ts` (artifact inspector).
 Tests map one-to-one to these areas; see the table in `README.md`.
 

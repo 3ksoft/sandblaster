@@ -10,19 +10,35 @@
 //   constraints_tag(i)             → tag unii
 //   constraints_distance_constraint_lambda(i) / constraints_set_distance_constraint_lambda(i, v)
 //   sim_params_dt()                → pole zagnieżdżonego structa (binding bez tablicy)
+//   sim_colliders(i)               → jeden element tablicy; każda tablica po drodze to kolejny indeks
+//   sim_colliders_pos(i)           → pole structa z tablicy
+//
+// Całej tablicy żaden akcesor nie zwraca: kompilatory ograniczają rozmiar wartości podawanych do
+// funkcji (patrz MAX_BY_VALUE_BYTES w wgslEmit.ts), a program i tak czyta ją po elemencie.
+//
+// Bufor packed z atomikami to `array<atomic<u32>, N>`, a pola atomowe dostają jeszcze operacje:
+//
+//   acc_deltas_x_add(i, v)         → atomicAdd, zwraca poprzednią wartość; tak samo _sub, _min,
+//                                    _max, _and, _or, _xor i _exchange
+//   topology_edges_key_word(i)     → indeks słowa, dla `&topology[topology_edges_key_word(i)]`
 //
 // Kod odczytu i zapisu pola jest ten sam co w pack/unpack: oba powstają w wgslLayout.ts.
 // Akcesor trafia do źródła tylko wtedy, gdy kod programu go woła.
-import type { LayoutPlan, TypePlan } from "@schema-pop/schema";
+import type { Field, LayoutPlan, TypePlan } from "@schema-pop/schema";
 import {
+	arrayLength,
 	fieldPlace,
+	isAtomic,
+	isList,
 	moved,
+	numberType,
 	payloadOffset,
 	type Place,
 	readBits,
 	START,
 	toSnakeCase,
 	WgslLayout,
+	wordIndex,
 	wordsFor,
 	wordsOf,
 } from "./wgslLayout";
@@ -41,9 +57,12 @@ export interface AccessorBinding {
 
 export interface FieldAccessor {
 	name: string;
-	kind: "get" | "set" | "tag";
+	/** `atomic`: operacja na polu atomowym; `word`: indeks jego słowa w elemencie bufora. */
+	kind: "get" | "set" | "tag" | "atomic" | "word";
 	/** Ścieżka pola od korzenia typu (wariantu dla unii), np. ["params", "dt"]. */
 	path: string[];
+	/** Długości tablic na tej ścieżce. Akcesor bierze po jednym indeksie na każdą, po `i` bufora. */
+	lengths: number[];
 	/** Wariant unii, którego polem jest akcesor. */
 	variant?: string;
 	/** Typ WGSL pola (zwracany przez getter, przyjmowany przez setter). */
@@ -54,62 +73,124 @@ export interface FieldAccessor {
 const fn = (signature: string, body: string[]): string =>
 	`fn ${signature} {\n${body.map((line) => `\t${line}\n`).join("")}}`;
 
+const ATOMIC_OPS = ["add", "sub", "min", "max", "and", "or", "xor", "exchange"] as const;
+
+/** Nazwa n-tego indeksu akcesora: i, j, k, i3, i4… (`v` to wartość). */
+const indexName = (n: number): string => ["i", "j", "k"][n] ?? `i${n}`;
+
 /**
  * Wszystkie akcesory, jakie można wygenerować dla bindingu (bez filtrowania po użyciu).
- * Pusta lista dla typów, które nie leżą jako słowa: enum, alias, struct z atomikami i struct
- * w reprezentacji native (ten ma zwykłe pola WGSL).
+ * Pusta lista dla typów, które nie leżą jako słowa: enum, alias i struct w reprezentacji native
+ * (ten ma zwykłe pola WGSL).
  */
 export function fieldAccessorsFor(binding: AccessorBinding, plan: LayoutPlan): FieldAccessor[] {
 	const layout = new WgslLayout(plan);
 	const root = layout.types.get(binding.typeName);
-	if (!root || (root.kind !== "struct" && root.kind !== "union") || layout.hasAtomics(root)) return [];
+	if (!root || (root.kind !== "struct" && root.kind !== "union")) return [];
 	if (!binding.packed && root.kind !== "union") return [];
 
 	const { name, indexed, writable } = binding;
-	const at = wordsOf(indexed ? `${name}[i]` : name, wordsFor(root.paddedSize));
-	const params = (extra?: string) => [indexed ? "i: u32" : "", extra ?? ""].filter((p) => p).join(", ");
+	const words = wordsFor(root.paddedSize);
+	// Musi się zgadzać z WgslLayout.packedElementType, czyli z deklaracją bindingu.
+	const at = wordsOf(indexed ? `${name}[i]` : name, words, writable && layout.hasAtomics(root));
+	const first = indexed ? 1 : 0;
 	const out: FieldAccessor[] = [];
 
-	// Pola structa leżącego od `base`; `prefix` to nazwa akcesora bez pola.
-	const addFields = (
-		struct: Extract<TypePlan, { kind: "struct" }>,
-		base: Place,
-		prefix: string,
-		setPrefix: string,
-		path: string[] = [],
-		variant?: string,
-	): void => {
-		for (const field of struct.fields) {
-			const f = field.type;
-			if (f.kind === "unit") continue;
-			const place = fieldPlace(field, base);
-			const type = layout.valueType(f);
-			const get = `${prefix}_${field.name}`;
-			const set = `${setPrefix}_${field.name}`;
-			const meta = { path: [...path, field.name], type, ...(variant ? { variant } : {}) };
+	/** `get` i `set` to nazwy akcesorów, reszta opisuje drogę do pola. */
+	interface Target {
+		get: string;
+		set: string;
+		path: string[];
+		lengths: number[];
+		variant?: string;
+	}
 
+	/** Parametry: indeks bufora, indeksy tablic po drodze, na końcu wartość. */
+	const params = ({ lengths }: Pick<Target, "lengths">, value?: string, ofBuffer = indexed): string => [
+		...(ofBuffer ? [`${indexName(0)}: u32`] : []),
+		...lengths.map((_, k) => `${indexName(first + k)}: u32`),
+		...(value ? [`v: ${value}`] : []),
+	].join(", ");
+
+	const addAtomic = (f: Field, type: string, place: Place, target: Target): void => {
+		const { get, set, ...rest } = target;
+		const meta = { ...rest, type };
+		const word = `&${at.at(wordIndex(place))}`;
+		const cast = (to: string, value: string): string => (type === "u32" ? value : `bitcast<${to}>(${value})`);
+		for (const op of ATOMIC_OPS) {
+			// Słowa są `atomic<u32>`, więc liczby ze znakiem porównałyby się źle. Reszta działa na bitach.
+			if (type !== "u32" && (op === "min" || op === "max")) continue;
+			const call = `atomic${op[0]!.toUpperCase()}${op.slice(1)}(${word}, ${cast("u32", "v")})`;
+			out.push({
+				name: `${get}_${op}`,
+				kind: "atomic",
+				...meta,
+				code: fn(`${get}_${op}(${params(target, type)}) -> ${type}`, [`return ${cast(type, call)};`]),
+			});
+		}
+		// Wynik atomicCompareExchangeWeak ma typ bez nazwy, więc CAS musi wywołać sam program.
+		if (words > 1) {
+			out.push({
+				name: `${get}_word`,
+				kind: "word",
+				...meta,
+				type: "u32",
+				code: fn(`${get}_word(${params(target, undefined, false)}) -> u32`, [`return ${wordIndex(place)};`]),
+			});
+		}
+	};
+
+	const addValue = (field: Field, place: Place, target: Target): void => {
+		const f = layout.behindAlias(field);
+		if (f.kind === "unit") return;
+		if (isList(f)) {
+			const index = indexName(first + target.lengths.length);
+			addValue(f.item, layout.elementPlace(f, place, index), { ...target, lengths: [...target.lengths, arrayLength(f)] });
+			return;
+		}
+		const nested = f.kind === "reference" ? layout.types.get(f.name) : undefined;
+		// Structa z atomikami nie da się podać przez wartość; zostają jego pola.
+		if (!layout.hasAtomics(nested)) {
+			const { get, set, ...rest } = target;
+			const type = isAtomic(f) ? numberType(f) : layout.valueType(f);
 			const value = layout.readExpression(f, place, at);
 			out.push({
 				name: get,
 				kind: "get",
-				...meta,
-				code: fn(`${get}(${params()}) -> ${type}`, value !== null
+				...rest,
+				type,
+				code: fn(`${get}(${params(target)}) -> ${type}`, value !== null
 					? [`return ${value};`]
 					: [`var out: ${type};`, ...layout.read(f, place, "out", at), "return out;"]),
 			});
 			if (writable) {
-				out.push({ name: set, kind: "set", ...meta, code: fn(`${set}(${params(`v: ${type}`)})`, layout.write(f, place, "v", at)) });
+				out.push({ name: set, kind: "set", ...rest, type, code: fn(`${set}(${params(target, type)})`, layout.write(f, place, "v", at)) });
+				if (isAtomic(f)) addAtomic(f, type, place, target);
 			}
+		}
+		// Zagnieżdżony struct: jego pola też są dostępne bez rozpakowywania całości.
+		if (nested?.kind === "struct" && target.path.length < 5) addFields(nested, place, target);
+	};
 
-			// Zagnieżdżony struct: jego pola też są dostępne bez rozpakowywania całości.
-			const nested = f.kind === "reference" ? layout.types.get(f.name) : undefined;
-			if (nested?.kind === "struct" && path.length < 4) addFields(nested, place, get, set, meta.path, variant);
+	/** Pola structa leżącego od `base`; `owner` opisuje drogę do niego samego. */
+	const addFields = (struct: Extract<TypePlan, { kind: "struct" }>, base: Place, owner: Target): void => {
+		for (const field of struct.fields) {
+			addValue(field.type, fieldPlace(field, base), {
+				...owner,
+				get: `${owner.get}_${field.name}`,
+				set: `${owner.set}_${field.name}`,
+				path: [...owner.path, field.name],
+			});
 		}
 	};
 
 	if (root.kind === "struct") {
-		addFields(root, START, name, `${name}_set`);
-		return out;
+		addFields(root, START, { get: name, set: `${name}_set`, path: [], lengths: [] });
+		// Pole `temp_max` ma tę samą nazwę co operacja `max` na polu `temp`. Wygrywa pole, a operację
+		// program może zrobić sam przez `_word`.
+		const isExtra = ({ kind }: FieldAccessor): boolean => kind === "atomic" || kind === "word";
+		const taken = new Set(out.filter((accessor) => !isExtra(accessor)).map((accessor) => accessor.name));
+		return out.filter((accessor) => !isExtra(accessor) || !taken.has(accessor.name));
 	}
 
 	// Unia: tag i pola każdego wariantu-structa.
@@ -117,15 +198,22 @@ export function fieldAccessorsFor(binding: AccessorBinding, plan: LayoutPlan): F
 		name: `${name}_tag`,
 		kind: "tag",
 		path: [],
+		lengths: [],
 		type: "u32",
-		code: fn(`${name}_tag(${params()}) -> u32`, [`return ${readBits(moved(START, root.tagOffset), root.tagSize * 8, at)};`]),
+		code: fn(`${name}_tag(${params({ lengths: [] })}) -> u32`, [`return ${readBits(moved(START, root.tagOffset), root.tagSize * 8, at)};`]),
 	});
 	for (const variant of root.variants) {
 		if (variant.type.kind !== "reference") continue;
 		const struct = layout.types.get(variant.type.name);
 		if (struct?.kind !== "struct") continue;
 		const snake = toSnakeCase(struct.name);
-		addFields(struct, moved(START, payloadOffset(root)), `${name}_${snake}`, `${name}_set_${snake}`, [], struct.name);
+		addFields(struct, moved(START, payloadOffset(root)), {
+			get: `${name}_${snake}`,
+			set: `${name}_set_${snake}`,
+			path: [],
+			lengths: [],
+			variant: struct.name,
+		});
 	}
 	return out;
 }

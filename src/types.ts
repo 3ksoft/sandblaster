@@ -45,8 +45,26 @@ export type WorkgroupSize =
 		z?: GPUSize32,
 	];
 
+/**
+ * Limits to hold linked programs to, regardless of the device at hand. Names and meanings follow
+ * `GPUSupportedLimits`, except for `maxStructMemberOffset`. A limit left out is not checked.
+ */
+export interface LinkLimits {
+	/**
+	 * Every member of a struct in a storage buffer has to start before this byte. Not a WebGPU
+	 * limit: Adreno 610 reads members from byte 32768 on at the wrong address.
+	 */
+	maxStructMemberOffset?: number;
+	maxStorageBuffersPerShaderStage?: number;
+	maxStorageBuffersInVertexStage?: number;
+	maxStorageBuffersInFragmentStage?: number;
+	maxComputeInvocationsPerWorkgroup?: number;
+}
+
 export interface SandblasterOptions extends GPUObjectDescriptorBase {
 	schema?: PopSchemaSettingsPartial;
+	/** Checked by link(), which lists everything over a limit in one error. */
+	limits?: LinkLimits;
 	/** Runtime buffer codec. JIT is faster; interpreted works with strict CSP. */
 	codec?: SandblasterCodecMode;
 	/**

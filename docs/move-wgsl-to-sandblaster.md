@@ -28,11 +28,14 @@ Do sprawdzenia osobno: pozostałe ograniczenia trybu compatibility (tekstury, re
 
 ## Kroki, od najtańszego
 
-1. **Strażnik limitów w linkerze:** opcjonalny check (`maxStructMemberOffset: 32768`), który zgłasza błąd przy linkowaniu, jeśli dowolny bufor `native` ma pole structa na offsecie ≥ 32 KiB. To samo dla liczby buforów na etap i rozmiaru workgroup.
-2. **Płaskie bufory bez zmiany ABI w `accessors.ts`:**
-   - indeksowane pola tablicowe w structach `packed` bez atomików (dla `Simulation` w salinie: 58 KB, 207 odwołań, z tego 152 do `simulation.params`),
-   - płaski wariant `array<atomic<u32>, N>` dla dużych structów z atomikami (`Spatials`, `XpbdAccumulators`, `SpatialSortWorkspace`, `MeshTopology`). Akcesory są modułowe i nie biorą `ptr<storage, atomic>` w parametrach, więc działają też w Nadze i Godocie. Tam, gdzie shader potrzebuje wprost `&buf[BASE + i]`, dostaje stałe z bazami słów.
+Kroki 1 i 2 są zrobione (2026-12-26), opis w `README.md`: „Limits for weaker devices” (`src/limits.ts`) i „Field accessors of packed buffers” (`src/accessors.ts`). Wszystkie akcesory pięciu dużych buforów saliny w wersji płaskiej kompilują się w Dawnie i Nadze.
+
 3. **Przełączenie 5 buforów w salinie i pomiar na realnym sprzęcie** (telefon Adreno 610 + laptop `10.1.1.4`). Na podstawie pomiarów decyzja o profilu „lite” w salinie albo osobnym `salina-lite`.
+   - Zmiana: `representation: "packed"` w `physics.layout.ts` i `render.layout.ts`, a w shaderach akcesory zamiast pól. `Simulation` ma 207 odwołań, z tego 152 do `simulation.params`. Unie w tablicach zostają przy obecnych helperach: `unpack_game_object_as_force(simulation_forces(k))`.
+   - CAS w `buildMeshTopology` i `claimVertexSplits` idzie przez `&mesh_topology[mesh_topology_edges_key_word(slot)]`.
+   - Zmierzyć też na desktopie. Zwykłe pola w buforach z atomikami (`collision_next`, `constraint_next`, `jacobiPrev`, `inside`) czyta się teraz przez `atomicLoad`, którego kompilator nie łączy ani nie zapamiętuje. Program, który bufor tylko czyta, powinien wiązać go jako `read-only-storage`: dostaje wtedy zwykłe `u32`.
+   - Indeks poza tablicą trafia w sąsiednie pole, a nie jest przycinany do tablicy.
+   - Po przełączeniu włączyć `limits` w definicjach saliny.
 4. **Shadery saliny:** workgroup 128 w dwóch przebiegach, usunięcie CAS (najpierw sumy w `solveMpmXpbdCollisions` i `mpmGridSolve`, tablice haszujące na końcu), dane vertex bez `storage` tam, gdzie urządzenie go nie daje.
 5. **Adapter compatibility:** gdy `requestAdapter()` zwraca `null`, druga próba z `featureLevel: "compatibility"`. Dopiero gdy powyższe działa, bo inaczej urządzenie wystartuje i padnie na limitach.
 
@@ -44,9 +47,9 @@ Widoczność bindingu według faktycznego użycia w etapie (`src/wgslUse.ts`) je
 - `salina`: `bun run build`, `bun run check` pod `nix develop` (bez tego nie ma Nagi, a jest ostrzejsza od Tinta), `bun run test`.
 - Testy fizyki 5.57 i 5.74 czasem oblewają niezależnie od zmian (5.57 w ok. 3% przebiegów). Powtórz je osobno, zanim uznasz to za regresję.
 
-## Otwarte sprawy po etapach 0–3
+## Otwarte sprawy
 
+- **Bufor `packed` bez jawnego `schema.autoPack`** ma dwa różne układy: CPU pakuje bity (`linkBuffer` w `src/engine.ts` bierze wtedy `autoPack: true`), a shader nie (`buildProgramPlans` w `src/linker.ts` bierze `false`). `{ on: "boolean", off: "boolean", a: "u4", b: "f32" }` ma 8 B po stronie CPU i 16 B w shaderze. Salina ustawia `autoPack: false`, więc jej to nie dotyczy. Do decyzji, który domyślny układ jest właściwy.
 - **`schema-pop`, kodek CPU:** pod `autoPack` wąskie pole za ósmym bitem dostaje w planie `size: 1` i kodek je gubi. `{ x: "u4", y: "u8" }` rzuca `RangeError`. WGSL trzyma się planu; w `test/gpu/layout.suite.ts` ten przypadek jest oznaczony `todo`. Salina nie ma takich pól.
-- **Structy `native` z polami `u8`/`u16`** mogą po cichu rozjechać się z planem, bo WGSL nie ma tych typów. W sprawdzonych artefaktach tak się nie dzieje. Do decyzji: błąd w linkerze, najlepiej razem ze strażnikiem z kroku 1.
 - **`krystal`** jest na razie poza zakresem. Przy powrocie do niego trzeba usunąć z `packages/schema/src/build.ts` wywołania usuniętych eksporterów (`ts` i `wgsl` pod opcją `wgslPath`) i przebudować artefakt.
 - **`~/Projects/salina-mobile-probe`**, stara kopia saliny bez gita, importuje usunięty eksporter `wgsl`, więc `bun run schema` tam nie działa.

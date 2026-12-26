@@ -245,6 +245,31 @@ const literal = (value: unknown): string =>
 const assign = (target: string, value: unknown): string =>
 	leaves(value, target).map((leaf) => `${leaf.path} = ${literal(leaf.value)};`).join("\n");
 
+interface Part {
+	/** Indexes of the element in its field, outermost first. */
+	at: number[];
+	/** The same as a WGSL expression after the field, and as extra arguments of an accessor. */
+	path: string;
+	args: string;
+}
+
+/** What a field has accessors for: every element of a list, or the field itself. Vectors are not lists. */
+function partsOf(value: unknown, at: number[] = []): Part[] {
+	const isList = Array.isArray(value) && (value.length > 4 || value.some((item) => typeof item !== "number"));
+	if (isList) return (value as unknown[]).flatMap((item, k) => partsOf(item, [...at, k]));
+	return [{ at, path: at.map((k) => `[${k}]`).join(""), args: at.map((k) => `, ${k}u`).join("") }];
+}
+
+/** Copy of `record` with one part of a field taken from `other`. */
+function withPart(record: Record<string, any>, other: Record<string, any>, field: string, { at }: Part): Record<string, any> {
+	const copy = structuredClone(record);
+	const steps = [field, ...at];
+	const last = steps.pop()!;
+	const inside = (from: any): any => steps.reduce((value, step) => value[step], from);
+	inside(copy)[last] = structuredClone(inside(other)[last]);
+	return copy;
+}
+
 /** Typed arrays and arrays compare equal; so do 0/1 and booleans. */
 const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value, (_, item) =>
 	ArrayBuffer.isView(item) ? Array.from(item as unknown as number[]) : typeof item === "boolean" ? Number(item) : item));
@@ -255,7 +280,8 @@ interface Bench {
 	engine: any;
 	/** Buffer of `Case` records, written by the CPU codec. */
 	records: (values: unknown[], readback?: boolean) => any;
-	run: (resources: Record<string, unknown>, code: string) => Promise<void>;
+	/** One workgroup; `id.x` numbers its invocations. */
+	run: (resources: Record<string, unknown>, code: string, invocations?: number) => Promise<void>;
 }
 
 async function bench(
@@ -268,9 +294,10 @@ async function bench(
 		schema: { autoPack: entry.autoPack ?? false },
 	} as any) as any;
 	const records = (values: unknown[], readback = false) =>
-		engine.buffer(engine.type("Case"), { representation, count: values.length, value: values, readback });
-	const run = async (resources: Record<string, unknown>, code: string) => {
-		const program = engine.compute({ label: "case", resources, compute: { workgroupSize: 1, code } });
+		engine.buffer(engine.type("Case"), { representation, count: values.length, value: values.length === 1 ? values[0] : values, readback });
+	const run = async (resources: Record<string, unknown>, code: string, invocations = 1) => {
+		const params = engine.type({ id: "global_invocation_id" });
+		const program = engine.compute({ label: "case", resources, compute: { params, workgroupSize: invocations, code } });
 		const result = await engine.compile({ device });
 		const failed = result.programs.find((item: any) => item.status === "failed");
 		if (failed) throw new Error(`${failed.errors.map((e: any) => `${e.lineNum}: ${e.message}`).join("\n")}\n${failed.source}`);
@@ -339,7 +366,8 @@ for (const [name, entry] of Object.entries(CASES)) {
 			));
 			check("field getters and setters", () => writes(
 				entry, "packed", untouched,
-				fields.map((field, k) => `sink_set_${field}(${k + 1}u, source_${field}(1u));`).join("\n"),
+				fields.flatMap((field, k) => partsOf(second[field]).map(({ args }) =>
+					`sink_set_${field}(${k + 1}u${args}, source_${field}(1u${args}));`)).join("\n"),
 				oneFieldEach, [first, second],
 			));
 			return;
@@ -348,14 +376,29 @@ for (const [name, entry] of Object.entries(CASES)) {
 		check("unpack", () => reads(entry, "packed", `let v = ${unpack}(source[1]);`, "v"));
 		check("field getters", () => reads(
 			entry, "packed",
-			[`var v: ${entry.variant ?? "Case"};`, ...fields.map((field) => `v.${field} = ${get}_${field}(1u);`)].join("\n"), "v",
+			[
+				`var v: ${entry.variant ?? "Case"};`,
+				...fields.flatMap((field) => partsOf(second[field]).map(({ path, args }) => `v.${field}${path} = ${get}_${field}(1u${args});`)),
+			].join("\n"), "v",
 		));
 		check("pack", () => writes(entry, "packed", [first, first], `${makeValue}\nsink[1] = ${pack}(v);`, [first, second]));
 		check("field setters leave the neighbours alone", () => writes(
 			entry, "packed", untouched,
-			`${makeValue}\n${fields.map((field, k) => `${set}_${field}(${k + 1}u, v.${field});`).join("\n")}`,
+			`${makeValue}\n${fields.flatMap((field, k) => partsOf(second[field]).map(({ path, args }) =>
+				`${set}_${field}(${k + 1}u${args}, v.${field}${path});`)).join("\n")}`,
 			oneFieldEach,
 		));
+
+		// Record k gets one element of one list.
+		const lists = fields.map((field) => ({ field, part: partsOf(second[field])[1] })).filter(({ part }) => part);
+		if (lists.length > 0) {
+			check("element setters leave the other elements alone", () => writes(
+				entry, "packed", [first, ...lists.map(() => first)],
+				`${makeValue}\n${lists.map(({ field, part }, k) =>
+					`${set}_${field}(${k + 1}u${part!.args}, v.${field}${part!.path});`).join("\n")}`,
+				[first, ...lists.map(({ field, part }) => withPart(first, second, field, part!))],
+			));
+		}
 
 		if (variant) {
 			check("tag", () => bench(entry, "packed", (b) => probes(b, { source: b.records([first, second]) }, "", {
@@ -385,8 +428,72 @@ test("bit fields past the first byte take the bits the plan gives them", () => {
 	));
 });
 
-// A struct with atomics is bound as a WGSL struct whatever the representation, so WGSL itself has
-// to put its members where the plan does.
+describe("packed with atomics", () => {
+	const types = {
+		Pair: { x: "au32", y: "ai32" },
+		Hit: { at: "vec2f", mass: "f32", dir: "vec3f" },
+		Case: { n: "au32", deltas: "Pair[] == 3", next: "u32[] == 5", hits: "Hit[] == 2", v: "vec3f", spin: "ai32", end: "f32" },
+	};
+	const make = (v: Values) => ({
+		n: v.u(), deltas: v.many(3, () => ({ x: v.u(), y: v.i() })), next: v.many(5, () => v.u()),
+		hits: v.many(2, () => ({ at: v.many(2, v.f), mass: v.f(), dir: v.many(3, v.f) })),
+		v: v.many(3, v.f), spin: v.i(), end: v.f(),
+	});
+	const first = make(new Values(0));
+	const second = make(new Values(100));
+	const everyRead = {
+		"f32(source_n(1u))": second.n,
+		"f32(source_deltas_x(1u, 2u))": second.deltas[2]!.x,
+		"f32(source_deltas_y(1u, 1u))": second.deltas[1]!.y,
+		"f32(source_next(1u, 4u))": second.next[4]!,
+		"source_hits(1u, 1u).dir.z": second.hits[1]!.dir[2]!,
+		"source_hits(1u, 1u).mass": second.hits[1]!.mass,
+		"source_hits_at(1u, 1u).y": second.hits[1]!.at[1]!,
+		"source_hits_mass(1u, 0u)": second.hits[0]!.mass,
+		"source_v(1u).z": second.v[2]!,
+		"f32(source_spin(1u))": second.spin,
+		"source_end(1u)": second.end,
+	};
+
+	test("packed with atomics: getters", () => bench({ types }, "packed", (b) =>
+		probes(b, { source: b.records([first, second]) }, "", everyRead)));
+
+	test("packed with atomics: getters of a read-only binding", () => bench({ types }, "packed", (b) =>
+		probes(b, { source: { resource: b.records([first, second]), buffer: { type: "read-only-storage" } } }, "", everyRead)));
+
+	test("packed with atomics: setters leave the neighbours alone", () => bench({ types }, "packed", async ({ records, run }) => {
+		const sink = records([first, first], true);
+		await run({ sink }, `
+			sink_set_n(1u, 7u); sink_set_deltas_y(1u, 1u, -9); sink_set_next(1u, 3u, 11u);
+			sink_set_hits(1u, 0u, Hit(vec2f(1.5, 2.5), 3.5, vec3f(4.5, 5.5, 6.5))); sink_set_hits_mass(1u, 1u, 8.5);
+			sink_set_v(1u, vec3f(1.25, 2.25, 3.25)); sink_set_spin(1u, -4);`);
+		const after = structuredClone(first);
+		Object.assign(after, { n: 7, v: [1.25, 2.25, 3.25], spin: -4 });
+		after.deltas[1]!.y = -9;
+		after.next[3] = 11;
+		after.hits[0] = { at: [1.5, 2.5], mass: 3.5, dir: [4.5, 5.5, 6.5] };
+		after.hits[1]!.mass = 8.5;
+		assert.deepEqual(plain(await sink.readback({ count: 2 })), plain([first, after]));
+	}));
+
+	// One record this time, so the buffer is a flat array and not an array of them.
+	test("packed with atomics: operations from many invocations at once", () => bench({ types }, "packed", async ({ records, run }) => {
+		const sink = records([{ ...first, n: 100, spin: 5, next: [0, 0, 0, 0, 1000] }], true);
+		await run({ sink }, `
+			sink_n_add(3u); sink_spin_sub(2);
+			sink_deltas_x_max(0u, 5000000u + id.x); sink_deltas_x_min(1u, id.x); sink_deltas_y_exchange(0u, -77);
+			let word = &sink[sink_deltas_y_word(2u)];
+			let claimed = atomicCompareExchangeWeak(word, bitcast<u32>(${first.deltas[2]!.y}), 1u);
+			if (id.x < 4u) { sink_set_next(id.x, sink_next(4u) + id.x); }`, 64);
+		const after = structuredClone(first);
+		Object.assign(after, { n: 100 + 64 * 3, spin: 5 - 64 * 2, next: [1000, 1001, 1002, 1003, 1000] });
+		after.deltas = [{ x: 5000063, y: -77 }, { x: 0, y: first.deltas[1]!.y }, { x: first.deltas[2]!.x, y: 1 }];
+		const [got] = [await sink.readback({ count: 1 })].flat();
+		assert.deepEqual(plain(got), plain(after));
+	}));
+});
+
+// Bound natively, a struct with atomics has to have its members where the plan puts them.
 test("struct with atomics: every member is where the codec put it", () => {
 	const types = {
 		Dir: "vec3f",

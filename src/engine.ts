@@ -32,6 +32,7 @@ import type {
 	LinkedTextureArtifact,
 	LinkedComputeProgramArtifact,
 	LinkedProgramArtifact,
+	LinkLimits,
 	LinkedRenderProgramArtifact,
 	ProgramCompileResult,
 	RenderHandle,
@@ -533,6 +534,8 @@ export class Sandblaster<$ extends object = object> {
 	link(options: {
 		autoPack?: boolean | undefined;
 		schema?: PopSchemaSettingsPartial | undefined;
+		/** Overrides the engine's `limits`, one by one. */
+		limits?: LinkLimits | undefined;
 	} = {}): SandblasterLinkResult {
 		if (this.currentState === "destroyed") {
 			throw new Error("Cannot link a destroyed Sandblaster instance.");
@@ -543,7 +546,8 @@ export class Sandblaster<$ extends object = object> {
 			...this.options.schema,
 			...options.schema,
 		};
-		const linker = new ShaderLinker(scope, aliases, { schema });
+		const limits = { ...this.options.limits, ...options.limits };
+		const linker = new ShaderLinker(scope, aliases, { schema, limits });
 		const linkedPrograms = linker.link(this.computePrograms, this.renderPrograms);
 		const buffers = this.resources.map((resource) =>
 			this.linkBuffer(resource, schema)

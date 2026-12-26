@@ -12,6 +12,7 @@
 import type { Field, FieldPlan, LayoutPlan, TypePlan } from "@schema-pop/schema";
 
 type ArrayField = Extract<Field, { kind: "array" }>;
+type NumberField = Extract<Field, { kind: "primitive" }>;
 type StructPlan = Extract<TypePlan, { kind: "struct" }>;
 
 /** Where a value starts, counted from the start of the buffer element (or of a helper's `raw`). */
@@ -22,8 +23,16 @@ export interface Place {
 	steps: readonly { index: string; bytes: number }[];
 }
 
-/** WGSL expression (also assignable) for the word at the given index. */
-export type WordAt = (index: string) => string;
+/** A run of raw words, and how a shader gets at one of them. */
+export interface Words {
+	/** The word itself. Atomic words can only be pointed at; plain ones are also values. */
+	at: (index: string) => string;
+	/** Expression with the word's value. */
+	read: (index: string) => string;
+	/** Statement that replaces the word. */
+	write: (index: string, value: string) => string;
+	atomic: boolean;
+}
 
 /** One member of an emitted WGSL struct; `size` is set when it needs an `@size` attribute. */
 export interface StructMember {
@@ -43,11 +52,18 @@ export function toSnakeCase(str: string): string {
 export const wordsFor = (bytes: number): number => Math.max(1, Math.ceil(bytes / 4));
 
 /** WGSL type of `words` raw words. */
-export const rawType = (words: number): string => (words === 1 ? "u32" : `array<u32, ${words}>`);
+export function rawType(words: number, atomic = false): string {
+	const word = atomic ? "atomic<u32>" : "u32";
+	return words === 1 ? word : `array<${word}, ${words}>`;
+}
 
-/** Words of a value declared as `rawType(words)`: a single word is a plain `u32`, not an array. */
-export const wordsOf = (name: string, words: number): WordAt =>
-	(index) => (words === 1 ? name : `${name}[${index}]`);
+/** Words of a value declared as `rawType(words, atomic)`: a single word is not an array there. */
+export function wordsOf(name: string, words: number, atomic = false): Words {
+	const at = (index: string): string => (words === 1 ? name : `${name}[${index}]`);
+	return atomic
+		? { at, atomic, read: (index) => `atomicLoad(&${at(index)})`, write: (index, value) => `atomicStore(&${at(index)}, ${value});` }
+		: { at, atomic, read: at, write: (index, value) => `${at(index)} = ${value};` };
+}
 
 export const START: Place = { bit: 0, steps: [] };
 
@@ -98,20 +114,29 @@ function assertInWord(place: Place, bits: number): void {
 	throw new Error(`A ${bits}-bit value at byte ${place.bit / 8} crosses a word boundary; WGSL can only address it whole.`);
 }
 
-/** `bits` bits at `place`; a signed value has its sign bit extended to the whole word. */
-export function readBits(place: Place, bits: number, at: WordAt, signed = false): string {
-	assertInWord(place, bits);
-	const { index, shift } = slotOf(place);
-	if (bits === 32) return at(index);
-	return `extractBits(${signed ? `bitcast<i32>(${at(index)})` : at(index)}, ${shift}, ${bits}u)`;
+/** WGSL index of the whole word at `place`. */
+export function wordIndex(place: Place): string {
+	assertInWord(place, 32);
+	return slotOf(place).index;
 }
 
-/** Assignment of the low `bits` bits of `value` at `place`; the rest of the word stays as it was. */
-export function writeBits(place: Place, bits: number, value: string, at: WordAt): string {
+/** `bits` bits at `place`; a signed value has its sign bit extended to the whole word. */
+export function readBits(place: Place, bits: number, words: Words, signed = false): string {
 	assertInWord(place, bits);
 	const { index, shift } = slotOf(place);
-	const word = at(index);
-	return bits === 32 ? `${word} = ${value};` : `${word} = insertBits(${word}, ${value}, ${shift}, ${bits}u);`;
+	const word = words.read(index);
+	if (bits === 32) return word;
+	return `extractBits(${signed ? `bitcast<i32>(${word})` : word}, ${shift}, ${bits}u)`;
+}
+
+/** Statement that writes the low `bits` bits of `value` at `place`; the rest of the word stays as it was. */
+export function writeBits(place: Place, bits: number, value: string, words: Words): string {
+	assertInWord(place, bits);
+	const { index, shift } = slotOf(place);
+	if (bits === 32) return words.write(index, value);
+	// Reading the word and writing it back would undo what another invocation did to its other bits.
+	if (words.atomic) throw new Error(`A ${bits}-bit value can't be written into an atomic word on its own.`);
+	return words.write(index, `insertBits(${words.read(index)}, ${value}, ${shift}, ${bits}u)`);
 }
 
 const indent = (lines: readonly string[]): string[] => lines.map((line) => `\t${line}`);
@@ -121,7 +146,7 @@ const loop = (index: string, count: number, lines: readonly string[]): string[] 
 
 interface Span {
 	place: Place;
-	at: WordAt;
+	at: Words;
 }
 
 /**
@@ -142,15 +167,27 @@ export function copyBytes(bytes: number, from: Span, to: Span, depth = 0): strin
 	return lines;
 }
 
-const isAtomic = (f: Field): boolean => (f as { atomic?: boolean }).atomic === true;
+export const isAtomic = (f: Field): f is NumberField => (f as { atomic?: boolean }).atomic === true;
 
 /** Two to four plain numbers become a WGSL vector. */
 const isVector = (f: ArrayField): boolean =>
 	f.item.kind === "primitive" && !isAtomic(f.item)
 	&& arrayLength(f) >= 2 && arrayLength(f) <= 4;
 
+/** An array a shader takes one element at a time, unlike a vector. */
+export const isList = (f: Field): f is ArrayField => f.kind === "array" && !isVector(f);
+
 /** Bits a number takes in memory. WGSL has nothing wider than a word, so u64 keeps its low one. */
-const scalarBits = (f: Extract<Field, { kind: "primitive" }>): number => Math.min(32, f.bitSize || f.size * 8);
+const scalarBits = (f: NumberField): number => Math.min(32, f.bitSize || f.size * 8);
+
+/** WGSL type of a number, also of one that is atomic in memory. */
+export function numberType(f: NumberField): "f32" | "i32" | "u32" {
+	const { atomic, binaryType, name: own } = f as { atomic?: boolean; binaryType?: string; name?: string };
+	const name = atomic ? binaryType : own;
+	if (name === "f32") return "f32";
+	// Includes booleans: `bool` is not host-shareable, so they are a u32 of 0 or 1.
+	return name === "i32" || name === "i16" || name === "i8" ? "i32" : "u32";
+}
 
 export class WgslLayout {
 	readonly types: ReadonlyMap<string, TypePlan>;
@@ -159,7 +196,7 @@ export class WgslLayout {
 		this.types = new Map(plan.types.map((type) => [type.name, type]));
 	}
 
-	/** Such a type can't be passed by value, so it is bound as a WGSL struct even when packed. */
+	/** Such a type can't be passed by value, so it has no pack/unpack helpers. */
 	hasAtomics(type: TypePlan | undefined, seen = new Set<string>()): boolean {
 		if (!type || seen.has(type.name)) return false;
 		seen.add(type.name);
@@ -174,21 +211,103 @@ export class WgslLayout {
 		return type.kind === "alias" && inField(type.type as Field);
 	}
 
-	/** Element type of a packed binding. */
-	packedElementType(type: TypePlan): string {
+	/**
+	 * Element type of a packed binding. With atomics in it every word is an `atomic<u32>`, unless
+	 * the binding is read-only: WGSL has no read-only atomics, and nothing changes there anyway.
+	 */
+	packedElementType(type: TypePlan, writable: boolean): string {
 		if (type.kind === "enum" || type.kind === "union") return type.name;
-		if (type.kind === "struct" && this.hasAtomics(type)) return type.name;
-		return rawType(wordsFor(type.paddedSize));
+		return rawType(wordsFor(type.paddedSize), writable && this.hasAtomics(type));
+	}
+
+	/**
+	 * Path to the first value in `type` that shares a word with something else, or null. Such a
+	 * value can't live in atomic words: see writeBits.
+	 */
+	narrowValue(type: TypePlan, path = type.name): string | null {
+		const inField = (f: Field, at: string): string | null => {
+			if (f.kind === "unit") return null;
+			if (f.kind === "primitive") return scalarBits(f) < 32 ? at : null;
+			if (f.kind === "array") return inField(f.item, `${at}[]`);
+			const named = f.kind === "reference" ? this.types.get(f.name) : undefined;
+			return named ? this.narrowValue(named, at) : this.sizeOf(f) % 4 === 0 ? null : at;
+		};
+		if (type.kind === "alias") return inField(type.type as Field, path);
+		// Enums and unions are written whole.
+		if (type.kind !== "struct") return type.size % 4 === 0 ? null : path;
+		for (const field of type.fields) {
+			const narrow = inField(field.type, `${path}.${field.name}`);
+			if (narrow) return narrow;
+		}
+		return null;
+	}
+
+	/**
+	 * Why WGSL would read `type` from the wrong bytes when it is bound as a struct, or null. The CPU
+	 * fills the buffer by the plan, so nothing else would report it.
+	 */
+	nativeMismatch(type: TypePlan, path = type.name): string | null {
+		if (type.kind === "alias") return this.fieldMismatch(type.type as Field, path, false);
+		if (type.kind !== "struct") return null;
+		const fields = type.fields.filter((field) => field.type.kind !== "unit");
+		const atomics = this.hasAtomics(type);
+		let end = 0;
+		for (const [k, member] of this.structMembers(type).entries()) {
+			const field = fields[k]!;
+			const here = `${path}.${field.name}`;
+			const own = this.wgslSize(member.type);
+			const offset = roundUp(end, own.align);
+			if (offset !== field.offset || field.bitOffset) {
+				const bit = field.bitOffset ? `, bit ${field.bitOffset}` : "";
+				return `${here} is at byte ${field.offset}${bit}, WGSL would put it at byte ${offset}`;
+			}
+			const inside = this.fieldMismatch(field.type, here, atomics);
+			if (inside) return inside;
+			end = offset + (member.size ?? own.size);
+		}
+		return null;
+	}
+
+	private fieldMismatch(f: Field, path: string, besideAtomics: boolean): string | null {
+		if (f.kind === "primitive") {
+			// An unsigned number has zeros after it, up to the next word. A negative one would need ones.
+			const bits = scalarBits(f);
+			return bits < 32 && numberType(f) === "i32" ? `${path} is a signed ${bits}-bit number, WGSL would read 32 bits` : null;
+		}
+		const named = f.kind === "reference" ? this.types.get(f.name) : undefined;
+		if (named) {
+			// Raw words there, see storageType.
+			if (besideAtomics && named.kind === "struct" && !this.hasAtomics(named)) return null;
+			return this.nativeMismatch(named, path);
+		}
+		if (f.kind !== "array" || besideAtomics) return null;
+		const { size, align } = this.wgslSize(this.valueType(f.item));
+		const stride = roundUp(size, align);
+		if (stride !== this.strideOf(f)) {
+			return `an element of ${path} takes ${this.strideOf(f)} B, WGSL would give it ${stride} B`;
+		}
+		return this.fieldMismatch(f.item, `${path}[]`, false);
+	}
+
+	/**
+	 * What a field stands for when that is something a shader can't take whole: a list or an atomic,
+	 * also behind an alias. Any other field comes back as it is.
+	 */
+	behindAlias(f: Field): Field {
+		const type = f.kind === "reference" ? this.types.get(f.name) : undefined;
+		if (type?.kind !== "alias") return f;
+		const target = this.behindAlias(type.type as Field);
+		return isAtomic(target) || isList(target) ? target : f;
+	}
+
+	/** Place of the element of `list` at a WGSL index. */
+	elementPlace(list: ArrayField, place: Place, index: string): Place {
+		return stepped(place, index, this.strideOf(list));
 	}
 
 	/** Type a shader works with: what a getter returns and a struct member declares. */
 	valueType(f: Field): string {
-		if (f.kind === "primitive") {
-			if (isAtomic(f)) return `atomic<${(f as { binaryType?: string }).binaryType || "u32"}>`;
-			if (f.name === "f32") return "f32";
-			// Includes booleans: `bool` is not host-shareable, so they are a u32 of 0 or 1.
-			return f.name === "i32" || f.name === "i16" || f.name === "i8" ? "i32" : "u32";
-		}
+		if (f.kind === "primitive") return isAtomic(f) ? `atomic<${numberType(f)}>` : numberType(f);
 		if (f.kind === "reference") return f.name;
 		// Raw words: an anonymous struct has no name to declare it under, and the names of its
 		// fields are local, so two different ones could collide.
@@ -301,9 +420,9 @@ export class WgslLayout {
 	}
 
 	/** The value as a single expression, or null when reading it takes statements. */
-	readExpression(f: Field, place: Place, at: WordAt): string | null {
+	readExpression(f: Field, place: Place, at: Words): string | null {
 		if (f.kind === "primitive") {
-			const type = this.valueType(f);
+			const type = numberType(f);
 			const bits = scalarBits(f);
 			return `${bits === 32 ? `bitcast<${type}>` : type}(${readBits(place, bits, at, type === "i32" && bits < 32)})`;
 		}
@@ -321,7 +440,7 @@ export class WgslLayout {
 	}
 
 	/** Statements that read the value at `place` into `target`, a variable that starts out zeroed. */
-	read(f: Field, place: Place, target: string, at: WordAt, depth = 0): string[] {
+	read(f: Field, place: Place, target: string, at: Words, depth = 0): string[] {
 		const value = this.readExpression(f, place, at);
 		if (value !== null) return [`${target} = ${value};`];
 		if (f.kind === "array") {
@@ -342,7 +461,7 @@ export class WgslLayout {
 	}
 
 	/** Statements that write `source` at `place` and leave everything around it alone. */
-	write(f: Field, place: Place, source: string, at: WordAt, depth = 0): string[] {
+	write(f: Field, place: Place, source: string, at: Words, depth = 0): string[] {
 		if (f.kind === "primitive") {
 			const bits = scalarBits(f);
 			return [writeBits(place, bits, `${bits === 32 ? "bitcast<u32>" : "u32"}(${source})`, at)];

@@ -119,15 +119,167 @@ describe("Sandblaster field accessors", () => {
 	});
 });
 
+/** Source of a program with one buffer of `Case`, called `data`. */
+function linkCase(
+	types: Record<string, unknown>,
+	code: string,
+	options: { count?: number; readOnly?: boolean; representation?: "packed" | "native" } = {},
+): string {
+	const engine = Sandblaster.create(scope({ ...wgsl.import(), ...types } as any) as any) as any;
+	const data = engine.buffer(engine.type("Case"), {
+		representation: options.representation ?? "packed",
+		...(options.count ? { count: options.count } : {}),
+	});
+	const compute = engine.compute({
+		label: "case",
+		resources: { data: options.readOnly ? { resource: data, buffer: { type: "read-only-storage" } } : data },
+		compute: { params: engine.type({ id: "global_invocation_id" }), workgroupSize: 1, code },
+	});
+	engine.link();
+	return compute.source;
+}
+
+/** Body of a generated function. */
+const bodyOf = (source: string, name: string): string => {
+	const start = source.indexOf(`fn ${name}(`);
+	return start < 0 ? "" : source.slice(start, source.indexOf("\n}", start));
+};
+
+describe("Sandblaster accessors of array elements", () => {
+	const types = {
+		Shape: { pos: "vec2f", radius: "f32", tags: "u32[] == 6" },
+		Row: "f32[] == 5",
+		Case: { head: "u32", shapes: "Shape[] == 16", rows: "Row[] == 2", tail: "f32" },
+	};
+
+	test("an array takes an index and gives one element or one of its fields", () => {
+		const source = linkCase(types, "data_set_shapes_radius(id.x, data_shapes_radius(id.x) + data_shapes_pos(1u).x); let s = data_shapes(id.x);");
+		expect(source).toContain("fn data_shapes(i: u32) -> Shape");
+		expect(source).toContain("fn data_shapes_pos(i: u32) -> vec2<f32>");
+		expect(source).toContain("fn data_set_shapes_radius(i: u32, v: f32)");
+		// Whole records of 40 bytes, from byte 8 on (vec2f aligns them to 8).
+		expect(bodyOf(source, "data_shapes_radius")).toContain("bitcast<f32>(data[4u + (i * 10u)])");
+	});
+
+	test("no accessor takes or returns a whole array", () => {
+		const accessors = linkCase(types, "_ = data_shapes(0u); _ = data_shapes_tags(0u, 1u); _ = data_rows(0u, 1u);")
+			.match(/^fn data_.*$/gm)!;
+		expect(accessors).toEqual([
+			"fn data_shapes(i: u32) -> Shape {",
+			"fn data_shapes_tags(i: u32, j: u32) -> u32 {",
+			"fn data_rows(i: u32, j: u32) -> f32 {",
+		]);
+	});
+
+	test("the index of the buffer comes first", () => {
+		const source = linkCase(types, "data_set_shapes_tags(id.x, 2u, 3u, 7u);", { count: 4 });
+		expect(source).toContain("fn data_set_shapes_tags(i: u32, j: u32, k: u32, v: u32)");
+		expect(bodyOf(source, "data_set_shapes_tags")).toContain("data[i][5u + (j * 10u) + k] = ");
+	});
+});
+
+describe("Sandblaster packed buffers with atomics", () => {
+	const types = {
+		Pair: { x: "au32", y: "ai32" },
+		Hit: { at: "vec2f", mass: "f32" },
+		Case: { deltas: "Pair[] == 100", next: "u32[] == 10", hits: "Hit[] == 4", total: "au32" },
+	};
+
+	test("are bound as flat atomic words", () => {
+		// 200 + 10 + 4 * 4 (vec2f aligns a Hit to 8 bytes) + 1, padded to 8 bytes.
+		expect(linkCase(types, "")).toContain("var<storage, read_write> data: array<atomic<u32>, 228>;");
+		expect(linkCase(types, "", { count: 3 })).toContain("var<storage, read_write> data: array<array<atomic<u32>, 228>>;");
+	});
+
+	test("atomic fields load, store and take part in atomic operations", () => {
+		const source = linkCase(types, `
+			data_set_deltas_x(id.x, data_deltas_x(id.x));
+			let old = data_deltas_x_add(id.x, 2u);
+			data_total_max(old);
+			data_deltas_y_exchange(id.x, -1);`);
+		expect(bodyOf(source, "data_deltas_x")).toContain("return bitcast<u32>(atomicLoad(&data[(i * 2u)]));");
+		expect(bodyOf(source, "data_set_deltas_x")).toContain("atomicStore(&data[(i * 2u)], bitcast<u32>(v));");
+		expect(bodyOf(source, "data_deltas_x_add")).toContain("return atomicAdd(&data[(i * 2u)], v);");
+		expect(source).toContain("fn data_total_max(v: u32) -> u32");
+		expect(bodyOf(source, "data_deltas_y_exchange"))
+			.toContain("return bitcast<i32>(atomicExchange(&data[1u + (i * 2u)], bitcast<u32>(v)));");
+	});
+
+	test("signed numbers have no min and max: the words are unsigned", () => {
+		const source = linkCase(types, "data_deltas_y_max(id.x, 1); data_deltas_y_add(id.x, 1);");
+		expect(source).not.toContain("fn data_deltas_y_max(");
+		expect(source).toContain("fn data_deltas_y_add(i: u32, v: i32) -> i32");
+	});
+
+	test("plain fields go through atomicLoad and atomicStore too", () => {
+		const source = linkCase(types, "data_set_next(id.x, data_next(id.x)); data_set_hits(id.x, data_hits(1u)); data_set_hits_mass(0u, 1.0);");
+		expect(bodyOf(source, "data_next")).toContain("atomicLoad(&data[200u + i])");
+		expect(bodyOf(source, "data_set_next")).toContain("atomicStore(&data[200u + i], bitcast<u32>(v));");
+		expect(source).toContain("fn data_hits(i: u32) -> Hit");
+		expect(bodyOf(source, "data_set_hits_mass")).toContain("atomicStore(&data[212u + (i * 4u)], bitcast<u32>(v));");
+		// A plain access to an atomic word doesn't compile.
+		for (const line of source.split("\n").filter((line) => /\bdata\[/.test(line))) {
+			expect(line).toMatch(/atomic(Load|Store)\(&data\[/);
+		}
+	});
+
+	test("a struct with atomics has no accessor of its own, only its fields do", () => {
+		expect(linkCase(types, "_ = data_deltas(0u);")).not.toContain("fn data_deltas(");
+	});
+
+	test("_word gives the index for a pointer, without the index of the buffer", () => {
+		const code = "atomicCompareExchangeWeak(&data[id.x][data_deltas_y_word(3u)], 0u, 1u);";
+		expect(bodyOf(linkCase(types, code, { count: 2 }), "data_deltas_y_word"))
+			.toBe("fn data_deltas_y_word(j: u32) -> u32 {\n\treturn 1u + (j * 2u);");
+	});
+
+	test("a field wins over an atomic operation of the same name", () => {
+		const source = linkCase({ Case: { temp: "au32", temp_max: "au32" } }, "_ = data_temp_max(); data_temp_min(1u);");
+		expect(source.match(/fn data_temp_max\(.*/g)).toEqual(["fn data_temp_max() -> u32 {"]);
+		expect(source).toContain("fn data_temp_min(v: u32) -> u32");
+	});
+
+	test("a read-only binding is plain words with getters only", () => {
+		const source = linkCase(types, "_ = data_deltas_x(0u); data_deltas_x_add(0u, 1u); _ = data_next(0u);", { readOnly: true });
+		expect(source).toContain("var<storage, read> data: array<u32, 228>;");
+		expect(source).toContain("fn data_deltas_x(i: u32) -> u32");
+		expect(source).not.toContain("fn data_deltas_x_add(");
+		expect(source).not.toContain("atomicLoad");
+	});
+
+	test("a value narrower than a word is refused where it could be written", () => {
+		const narrow = { Mark: { a: "u16", b: "u16" }, Case: { n: "au32", marks: "Mark[] == 4" } };
+		expect(() => linkCase(narrow, "")).toThrow("Case.marks[].a is narrower than a word");
+		expect(linkCase(narrow, "_ = data_marks_b(1u);", { readOnly: true })).toContain("fn data_marks_b(i: u32) -> u32");
+	});
+});
+
+describe("Sandblaster native buffers WGSL can't lay out like the plan", () => {
+	const refuse = (types: Record<string, unknown>) =>
+		expect(() => linkCase(types, "", { representation: "native" }));
+
+	test("are refused with the first field that would move", () => {
+		refuse({ Case: { a: "u8", b: "u8", tail: "u32" } }).toThrow("Case.b is at byte 1, WGSL would put it at byte 4");
+		refuse({ Case: { bytes: "u8[] == 8" } }).toThrow("an element of Case.bytes takes 1 B, WGSL would give it 4 B");
+		refuse({ In: { a: "u16", b: "u16" }, Case: { list: "In[] == 2" } }).toThrow("an element of Case.list takes 4 B, WGSL would give it 8 B");
+		refuse({ Case: { a: "i8", tail: "u32" } }).toThrow("Case.a is a signed 8-bit number");
+	});
+
+	test("a narrow unsigned field with a word to itself is fine", () => {
+		const types = { Mode: "'red' | 'green'", Case: { mode: "Mode", tail: "u32", v: "vec3f", w: "f32" } };
+		expect(linkCase(types, "", { representation: "native" })).toContain("data: Case;");
+	});
+});
+
 describe("Sandblaster field accessors on native bindings", () => {
 	const native = (codecs: boolean) => {
 		const engine = Sandblaster.create($());
 		const joints = engine.buffer(engine.type("Joint"), { representation: "native", count: 8 });
-		const bodies = engine.buffer(engine.type("Body"), { representation: "native", count: 8 });
+		const bodies = engine.buffer(engine.type("Inner"), { representation: "native", count: 8 });
 		const compute = engine.compute({
 			resources: { joints, bodies },
 			...(codecs ? { codecs: [engine.type("Joint")] } : {}),
-			compute: { workgroupSize: 1, code: "_ = joints_rope_lambda(0u); _ = joints_spring_at(0u); _ = bodies_mass(0u);" },
+			compute: { workgroupSize: 1, code: "_ = joints_rope_lambda(0u); _ = joints_spring_at(0u); _ = bodies_dt(0u);" },
 		});
 		engine.link();
 		return compute.source;
@@ -137,7 +289,7 @@ describe("Sandblaster field accessors on native bindings", () => {
 		const source = native(true);
 		expect(source).toContain("fn joints_rope_lambda(i: u32) -> f32");
 		expect(source).toContain("fn joints_spring_at(i: u32) -> Inner");
-		expect(source).not.toContain("fn bodies_mass(");
+		expect(source).not.toContain("fn bodies_dt(");
 	});
 
 	test("without codec helpers a native union keeps only accessors that need no pack/unpack", () => {

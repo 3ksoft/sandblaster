@@ -98,8 +98,12 @@ const particles = engine.buffer(engine.type("Particle"), {
   adds `COPY_SRC`; each shader use adds `STORAGE` or `UNIFORM`.
 - `representation` selects the physical memory format: `native` (a real WGSL
   struct, the default) or `packed` (schema-pop bitpacking, declared in WGSL as
-  `u32` / `array<u32, N>` words with generated pack/unpack helpers). The legacy
+  `u32` / `array<u32, N>` words with generated pack/unpack helpers and
+  [field accessors](#field-accessors-of-packed-buffers)). The legacy
   `autoPack: true` engine option flips the default for every buffer.
+- `link()` refuses a `native` buffer whose layout WGSL can't reproduce, such as
+  two `u8` fields in one word: the shader would read other bytes than the CPU
+  wrote. Use `packed` for those.
 - Types may be named scope types or anonymous inline ones
   (`engine.type("u32[] == 1024")`, `engine.type({ x: "f32" })`). Anonymous types
   get an internal plan key and never need scope registration.
@@ -113,6 +117,49 @@ Runtime methods, all available after `compile()`:
 | `readback({ index, count, dropIfBusy })` | Requires `readback: true`. Resolves to one record or an array. Returns `null` when a readback is already in flight, unless `dropIfBusy: false`. |
 | `gpu` | The underlying `GPUBuffer`. |
 | `compiledInfo` | Resolved `TypePlan`, stride, byte size and usage flags. |
+
+### Field accessors of packed buffers
+
+A shader doesn't have to unpack a whole record to use one field. For a packed
+buffer bound as `particles`, these functions exist as soon as the code calls them:
+
+| Call | What it does |
+| --- | --- |
+| `particles_pos(i)` | Reads one field of record `i`. A buffer with `count: 1` takes no `i`. |
+| `particles_set_pos(i, v)` | Writes that field and nothing around it. Writable bindings only. |
+| `sim_params_dt()` | A field of a nested struct. |
+| `sim_colliders(i)`, `sim_colliders_pos(i)` | One element of an array field, or one field of that element. |
+| `constraints_tag(i)`, `constraints_rope_length(i)` | The tag of a union, and a field of its `Rope` variant. |
+
+- Every array on the way to a field adds an index, after the one of the buffer.
+  Vectors (two to four numbers) are read whole. No accessor returns a whole
+  array: WGSL compilers limit the size of values passed by value.
+- An index past the end of an array field reaches the next field, because the
+  buffer is one flat array. Nothing clamps it.
+- Values narrower than a word share it with their neighbours, and a setter reads
+  the word and writes it back. Two invocations that set such neighbours at the
+  same time can lose one of the writes.
+
+A packed type with atomics is bound as flat `atomic<u32>` words. Getters and
+setters load and store atomically there, and atomic fields get operations too:
+
+| Call | What it does |
+| --- | --- |
+| `acc_delta_x_add(i, v)` | `atomicAdd`; returns the old value. The same for `_sub`, `_min`, `_max`, `_and`, `_or`, `_xor` and `_exchange`. |
+| `acc_delta_x_word(i)` | Index of the field's word within its record, for a pointer. |
+
+```wgsl
+// WGSL can't name the type atomicCompareExchangeWeak returns, so call it directly.
+let claimed = atomicCompareExchangeWeak(&topology[topology_edges_key_word(slot)], 0u, key);
+```
+
+- Signed fields have no `_min` and `_max`, because the words are unsigned.
+- A field called `temp_max` wins over the `max` operation on a field `temp`;
+  use `_word` for the operation.
+- Every other field has to fill whole words; `link()` refuses `u8`, `u16`,
+  enums and booleans next to atomics in a writable packed buffer.
+- A `read-only-storage` binding of the same buffer is plain `u32` words, since
+  WGSL has no read-only atomics.
 
 ## Textures and samplers
 
@@ -351,6 +398,29 @@ types (maps, dates, DTOs, anything the WGSL exporter cannot lower) can live in
 the same scope without breaking plan generation. Linked programs expose the
 module they were built from as `program.module`, and their pruned `LayoutPlan` as
 `program.plan`.
+
+## Limits for weaker devices
+
+`link()` can hold programs to limits lower than those of the machine that builds
+them. It lists everything over a limit in one error:
+
+```ts
+const engine = Sandblaster.create($, {
+  limits: {
+    maxStorageBuffersInVertexStage: 0,
+    maxStorageBuffersInFragmentStage: 4,
+    maxStorageBuffersPerShaderStage: 8,
+    maxComputeInvocationsPerWorkgroup: 128,
+    maxStructMemberOffset: 32768,
+  },
+});
+```
+
+The names are those of `GPUSupportedLimits`, except for `maxStructMemberOffset`:
+every member of a `native` struct in a storage buffer has to start before that
+byte ([Adreno 610](docs/device-quirks.md#adreno-610-struct-member-offsets-above-32-kib)).
+`packed` buffers have no struct members and always pass. A limit left out is not
+checked, and `link({ limits })` overrides single ones.
 
 ## Compile results and diagnostics
 
@@ -616,6 +686,8 @@ bun run test:gpu     # needs a GPU and Node
 | `test/link.test.ts` | Pure linking: scope resolution, binding assignment, includes, uniform uses, legacy shader adaptation. No GPU. |
 | `test/wgslEmit.test.ts` | Layout plan → WGSL: type declarations, constants, pack/unpack helpers, unions, bitfields, the by-value size limit. |
 | `test/surgical.test.ts` | Surgical scope isolation, packed vs native declarations, anonymous types, mixed engines. |
+| `test/accessors.test.ts` | Field accessors of packed buffers: bits, nested structs, array elements, unions, atomics; native layouts WGSL can't reproduce. |
+| `test/limits.test.ts` | Device limits checked by `link()`. |
 | `test/render.test.ts` | Vertex/fragment interface generation, render pipeline creation, bind visibility, render includes, location vocabulary. |
 | `test/compile.test.ts` | Lifecycle, group gaps, dispatch math, dynamic offsets, aggregated compile failures and rollback, foreign-encoder encoding. |
 | `test/artifact.test.ts` | AOT JSON roundtrip, stale-artifact rejection, and `fromArtifact()`: scope-free compile and dispatch, buffer option resolution, injected codecs. |

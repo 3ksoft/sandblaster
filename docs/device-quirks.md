@@ -7,7 +7,7 @@ consumer's notes, not here.
 
 | device | quirk | status |
 |---|---|---|
-| Adreno 610, Chrome 158 (Android 13) | [storage struct member at byte offset ≥ 32 KiB is mis-addressed](#adreno-610-struct-member-offsets-above-32-kib) | not worked around yet; planned |
+| Adreno 610, Chrome 158 (Android 13) | [storage struct member at byte offset ≥ 32 KiB is mis-addressed](#adreno-610-struct-member-offsets-above-32-kib) | avoidable with `representation: "packed"`; salina not switched yet, not measured on the device |
 | Safari, iOS 18.7 | [`atomicCompareExchangeWeak` fails to compile to Metal](#safari-ios-atomiccompareexchangeweak-does-not-compile) | not worked around; [untested leads](#untested-leads) |
 | Adreno 8xx, Chrome 158 | none found: struct layout probe and a full salina game pass | — |
 | Adreno 630, Chrome 138 (Android 9) | [no core adapter, only `featureLevel: "compatibility"`](#adreno-630-on-android-9-compatibility-adapter-only) | unsupported |
@@ -49,17 +49,18 @@ any buffer over 32 KiB with more than one field hits this. In salina `Spatials`,
 256 KiB) aliases `keys[0..]`. The result is corrupted cell lists, so a collision loop never ends,
 then the watchdog fires and Chrome reports `VK_ERROR_DEVICE_LOST` / `VK_TIMEOUT`.
 
-**Possible workarounds (none implemented):**
+**Workaround:** bind the buffer as `representation: "packed"`. It becomes one flat `array<u32>`, or
+`array<atomic<u32>>` when the type has atomics, and the shader uses field accessors instead of
+struct members (`README.md`, "Field accessors of packed buffers"). The bytes stay the same.
+`limits: { maxStructMemberOffset: 32768 }` makes `link()` list the native buffers that still have
+members past the line.
 
-1. Split each member at offset ≥ 32 KiB into its own binding of the same buffer (offset aligned
-   to 256). Simple, but buffers with many members exceed the 16 storage bindings per stage.
-2. Lower such structs to one flat `array<u32>` / `array<atomic<u32>>` with a constant base per
-   member, unpacking `f32` and nested structs to words. This works for any number of members,
-   but it is a large linker change.
+Splitting each such member into its own binding of the same buffer (offset aligned to 256) also
+works on the device, but buffers with many members exceed the 16 storage bindings per stage.
 
 On 2026-12-03 we decided not to work around this for a single old GPU. That changed on 2026-12-26:
-we now want the lowest device requirements we can reach, and workaround 2 is planned
-([stage 4 of the WGSL move](move-wgsl-to-sandblaster.md)).
+we now want the lowest device requirements we can reach. Switching salina's five buffers and
+measuring on the phone is the next step ([plan](move-wgsl-to-sandblaster.md)).
 
 ## Safari iOS: `atomicCompareExchangeWeak` does not compile
 
