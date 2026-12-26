@@ -199,8 +199,8 @@ export class BufferResourceImpl<T extends ArkType>
 
 		await this.staging.mapAsync(GPU_MAP_MODE.READ, 0, byteSize);
 		try {
-			const mapped = this.staging.getMappedRange(0, byteSize);
-			const view = new DataView(mapped);
+			// A copy: byte arrays decode to views of this memory, and unmap() detaches the mapped range.
+			const view = new DataView(this.staging.getMappedRange(0, byteSize).slice(0));
 			if (count === 1) return codec.deserialize(view, 0) as T["infer"];
 			const result: T["infer"][] = [];
 			for (let i = 0; i < count; i++) {
