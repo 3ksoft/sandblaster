@@ -97,7 +97,18 @@ Kroki 1 i 2 są zrobione (2026-12-26), opis w `README.md`: „Limits for weaker 
      - **Pełna jakość bez nadmiaru:** `sub = 4, col = 2, iter = 8` (212/212).
      - **Profil low-end:** `sub = 3, col = 1, iter = 8` (6 realnych failów brzegowych; 4× mniej `solveMeshCollisions`, 25% mniej MPM).
      - **Profil mobile „lite” (Adreno 610):** `sub = 2, col = 1, iter = 8` (6× mniej `solveMeshCollisions`, 2× mniej MPM; bez gwarancji na gęsty żwir pod wodą i ostre kąty konturu z samych krawędzi). `sub = 1` nie nadaje się do MPM.
-   - Godot (`build-shaders.ts`: 66 compute + 8 MPM render SPIR-V) zaktualizowany i przebudowany.
+   - **Profile jakości per gra i tryby MPM jako efekt (`salina`, 2026-12-27):**
+     Dodano `PHYSICS_PROFILES`, `Physics.applyProfile(name | config, overrides?)`, `getProfile()`, pola `mpmMode` (`"full" | "effect" | "ballistic"`), `mpmEveryN`, `mpmMaxParticles` oraz shader `mpmBallistic.wgsl` i flagę `MPM_FLAG_NO_XPBD_FEEDBACK` w `SimulationState.mpmFlags`. Wszystkie profile zachowują pełne XPBD oraz zrywanie więzów / pękanie brył.
+     Pomiar wall ms/krok na **Redmi 10C (Adreno 610)** (`mixed-s`: 360 P, 2032 zrywalnych C + 2000 MPM; `mpm-3k`: 3000 MPM; 0 błędów WebGPU):
+
+     | Profil | Konfiguracja | `mixed-s` (ms / FPS) | `mpm-3k` (ms / FPS) |
+     |---|---|---:|---:|
+     | `legacy` | `4/3/16, full, cap 16k` | 137,7 ms (7,3) | 79,1 ms (12,6) |
+     | `desktop` | `4/2/8, full, cap 16k` | 121,2 ms (8,3) | 77,8 ms (12,8) |
+     | `balanced` | `3/1/8, full, cap 4096` | 86,8 ms (11,5) | 61,8 ms (16,2) |
+     | `mobile` | `3/1/8, effect, every2, cap 1500` | 62,8 ms (15,9) | 28,1 ms (35,6) |
+     | `mobileLite` | `2/1/8, ballistic, every1, cap 1000` | **22,6 ms (44,4)** | **2,88 ms (347)** |
+   - Godot (`build-shaders.ts`: 67 compute + 8 MPM render SPIR-V) zaktualizowany i przebudowany.
 4. **Shadery saliny:** workgroup 128 w dwóch przebiegach, usunięcie CAS (najpierw sumy w `solveMpmXpbdCollisions` i `mpmGridSolve`, tablice haszujące na końcu), dane vertex bez `storage` tam, gdzie urządzenie go nie daje.
 5. **Adapter compatibility:** gdy `requestAdapter()` zwraca `null`, druga próba z `featureLevel: "compatibility"`. Dopiero gdy powyższe działa, bo inaczej urządzenie wystartuje i padnie na limitach.
 
