@@ -108,7 +108,15 @@ Kroki 1 i 2 są zrobione (2026-12-26), opis w `README.md`: „Limits for weaker 
      | `balanced` | `3/1/8, full, cap 4096` | 86,8 ms (11,5) | 61,8 ms (16,2) |
      | `mobile` | `3/1/8, effect, every2, cap 1500` | 62,8 ms (15,9) | 28,1 ms (35,6) |
      | `mobileLite` | `2/1/8, ballistic, every1, cap 1000` | **22,6 ms (44,4)** | **2,88 ms (347)** |
-   - Godot (`build-shaders.ts`: 67 compute + 8 MPM render SPIR-V) zaktualizowany i przebudowany.
+   - **Test live `bosho-trash` na Redmi 10C i optymalizacja pętli krawędziowych (2026-12-27):**
+     - `tearCrossedConstraints` i `resolvePenetrations`: akcesory pól + wczesny reject po grupie i AABB (zero zmian fizyki, 212/212 testów); na Adreno 610 `tearCrossedConstraints` spadło `8,5 ms → 1,7 ms`, `resolvePenetrations` `5,3 ms → 3,0 ms`.
+     - Wydzielono niskorejestrowy `solveMpmXpbdCollisionsLite.wgsl` dla trybów `"effect"` i `"ballistic"` (`xpbd_acc` jako `read-only-storage`, bez kwasu/ciepła/raportu/sił zwrotnych).
+     - Na tej samej żywej stercie 6 przedmiotów w `bosho-trash` (~570–640 P, ~2200–2500 C, ~940–1420 MPM, z `?prof` bez batchingu):
+       - `legacy (4/3/16 full)`: **172,8 ms / klatkę (5,8 FPS)** (GPU watchdog)
+       - `balanced (3/1/8 full)`: `gpuMs` **331,8 ms**, **146,3 ms / klatkę (6,8 FPS)** (`solveMpmXpbdCollisions`: 116,3 ms / ×3 = 38,8 ms/substep)
+       - `mobile (3/1/8 effect, every2, Lite)`: `gpuMs` **78,6 ms**, **67,8 ms / klatkę (14,7 FPS)** (`solveMpmXpbdCollisionsLite`: **5,59 ms / ×2 = 2,8 ms/substep — 13,9× szybciej!**)
+       - `mobileLite (2/1/8 ballistic, every1, Lite)`: `gpuMs` **51,1 ms**, **38,9 ms / klatkę (25,7 FPS)**
+   - Godot (`build-shaders.ts`: 68 compute + 8 MPM render SPIR-V) zaktualizowany i przebudowany.
 4. **Shadery saliny:** workgroup 128 w dwóch przebiegach, usunięcie CAS (najpierw sumy w `solveMpmXpbdCollisions` i `mpmGridSolve`, tablice haszujące na końcu), dane vertex bez `storage` tam, gdzie urządzenie go nie daje.
 5. **Adapter compatibility:** gdy `requestAdapter()` zwraca `null`, druga próba z `featureLevel: "compatibility"`. Dopiero gdy powyższe działa, bo inaczej urządzenie wystartuje i padnie na limitach.
 
